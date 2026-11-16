@@ -79,6 +79,12 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - The PreToolUse guard is fail-closed and denies every call in this build; the allowlist, the health metrics and the daily LLM run (T3 schedule or headless `claude -p`) are phase 1b.
 - `mayor-setup.ps1` installs, reports on and removes it; install twice and remove leave `settings.json` as it was apart from the hook entries.
 
+### 2026-11-16: the Mayor, phase 1b
+
+- The guard allowlist replaces the deny-everything build: `Read` of `~/.claude/mayor` and `BOARD.md`, and one installed `jplan` command from a fixed list. Anything else, any shell metacharacter or control character, the words `gh`, `git` and `sqlcmd`, and every error path is denied with exit code 2 and logged.
+- `jplan health`, `jplan mayor brief|verdict|done|run` and the prompt files `daily.md` and `self-review.md` make the daily run: the model only judges candidates the sensors already selected and files a digest.
+- Both runners work from one prompt: `t3` through a scheduled task the setup script prints the text for, `claude` through `jplan mayor run daily`; `-Action guard` writes the sandbox file, which for runner `t3` must come after the schedule exists.
+
 ## 6. Improvement paths
 
 - Measure first: tokens and wall time per task, review passes per ticket, findings accepted against findings raised.
