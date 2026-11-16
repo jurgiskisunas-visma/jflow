@@ -282,7 +282,7 @@ func (r *syncRun) staleSource(name string, err error) sourceState {
 	if prev.Status == "stale" && prev.Since != "" {
 		since = prev.Since
 	}
-	return sourceState{Status: "stale", LastOK: prev.LastOK, Since: since, Error: capRunes(oneLine(err.Error()), 200)}
+	return sourceState{Status: "stale", LastOK: prev.LastOK, Since: since, Error: plainText(err.Error(), 200)}
 }
 
 type ghPR struct {

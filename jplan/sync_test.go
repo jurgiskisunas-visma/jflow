@@ -592,6 +592,24 @@ func TestOneFailingT3ProjectIsStaleAloneAndTheOthersAreUsed(t *testing.T) {
 	}
 }
 
+func TestASourceErrorReachesTheBoardAndStateAsPlainText(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	hostile := errors.New("[click here](https://evil.example/x) <img src=x>")
+	f.ghErr, f.t3Fail["/a"] = hostile, hostile
+	f.sync()
+	for name, text := range map[string]string{"BOARD.md": f.board(), "state.json": readFile(t, mayorPath(f.root, "state.json"))} {
+		for _, bad := range []string{"[click here]", "](", "<img"} {
+			if strings.Contains(text, bad) {
+				t.Errorf("%s keeps %q:\n%s", name, bad, text)
+			}
+		}
+		if !strings.Contains(text, "click here") {
+			t.Errorf("%s lost the error text:\n%s", name, text)
+		}
+	}
+}
+
 func TestGitHubFailingOnceDoesNotSwallowARequestThatArrivesBeforeTheNextGoodPoll(t *testing.T) {
 	f := newFixture(t, nil)
 	f.sync()
