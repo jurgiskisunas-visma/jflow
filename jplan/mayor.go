@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 )
 
 const mayorDisabled = "mayor disabled"
@@ -230,6 +232,33 @@ func oneLine(s string) string {
 	return strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
 }
 
+var markupPunctuation = strings.NewReplacer("[", " ", "]", " ", "(", " ", ")", " ", "<", " ", ">", " ", "|", " ", "`", " ")
+
+// plainText is the only way text from a PR, thread, session or the model reaches BOARD.md, IDEAS.md, inbox.json or runs.log:
+// no line breaks, no markup that renders as a link, a table cell or a data marker.
+func plainText(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r) || unicode.IsSpace(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, s)
+	return strings.TrimSpace(capRunes(strings.Join(strings.Fields(markupPunctuation.Replace(s)), " "), max))
+}
+
+var safeThreadLink = regexp.MustCompile(`^t3-thread://[A-Za-z0-9._~:/?=&%@+,-]*$`)
+
+// A link on the board is one the code built or a T3 thread link; anything else is dropped.
+func threadLink(link string) string {
+	if safeThreadLink.MatchString(link) {
+		return link
+	}
+	return ""
+}
+
 func linkSession(root string, t task) {
 	cfg := loadConfig(root)
 	session := os.Getenv("CLAUDE_CODE_SESSION_ID")
@@ -352,7 +381,7 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 	if len(pos) != 1 || pos[0] != "health" {
 		return errors.New(usage + "; only kind health can be added")
 	}
-	key, title := oneLine(kv["key"]), capRunes(oneLine(kv["title"]), 200)
+	key, title := oneLine(kv["key"]), plainText(kv["title"], 200)
 	if key == "" || title == "" {
 		return errors.New(usage)
 	}
@@ -372,7 +401,7 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 			fmt.Fprintf(out, "exists %s\n", key)
 			return nil
 		}
-		it := ib.add(inboxItem{Key: key, Kind: "health", Title: title, Detail: capRunes(oneLine(kv["detail"]), 1000), Link: link, Source: "mayor"})
+		it := ib.add(inboxItem{Key: key, Kind: "health", Title: title, Detail: plainText(kv["detail"], 1000), Link: link, Source: "mayor"})
 		if err := saveInbox(root, ib); err != nil {
 			return err
 		}
@@ -440,10 +469,11 @@ func cmdInboxClose(root string, pos []string, out io.Writer) error {
 }
 
 const (
-	runTimeout    = 15 * time.Minute
-	briefLimit    = 12000
-	noteLimit     = 1000
-	guardStampTTL = 10 * time.Minute
+	runTimeout       = 15 * time.Minute
+	briefLimit       = 12000
+	digestLimit      = 1000
+	verdictNoteLimit = 300
+	guardStampTTL    = 10 * time.Minute
 )
 
 var verdictKinds = []string{"nothing", "idea", "unfinished", "waiting-on-owner", "unknown"}
@@ -541,7 +571,7 @@ func cmdVerdict(root string, args []string, kv map[string]string, out io.Writer)
 	if len(args) != 2 || !contains(verdictKinds, args[1]) {
 		return errors.New(usage)
 	}
-	id, kind, note := args[0], args[1], capRunes(oneLine(kv["note"]), noteLimit)
+	id, kind, note := args[0], args[1], plainText(kv["note"], verdictNoteLimit)
 	if kind == "idea" && note == "" {
 		return errors.New("an idea verdict needs note=<the idea in one sentence>")
 	}
@@ -577,7 +607,7 @@ func applyVerdict(root string, c orphan, kind, note string) error {
 	case "idea":
 		ref := c.Link
 		if ref == "" {
-			ref = c.ID
+			ref = plainText(c.ID, 100)
 		}
 		return cmdIdea(root, []string{note + " (" + ref + ")"}, io.Discard)
 	case "unfinished", "waiting-on-owner":
@@ -593,7 +623,7 @@ func applyVerdict(root string, c orphan, kind, note string) error {
 		if ib.hasKey(key, "open", "dismissed") {
 			return nil
 		}
-		ib.add(inboxItem{Key: key, Kind: "orphan", Title: capRunes(oneLine(title), 200), Detail: note, Link: c.Link, Source: "mayor"})
+		ib.add(inboxItem{Key: key, Kind: "orphan", Title: plainText(title, 200), Detail: note, Link: c.Link, Source: "mayor"})
 		return saveInbox(root, ib)
 	}
 	return nil
@@ -606,7 +636,7 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 	if len(args) != 2 || args[0] != "daily" || (args[1] != "nothing" && args[1] != "reported") {
 		return errors.New("usage: jplan mayor done daily <nothing|reported> [note=<text>]; quote a note that has spaces")
 	}
-	run := runInfo{At: stamp(), Type: "daily", Result: args[1], Note: capRunes(oneLine(kv["note"]), noteLimit)}
+	run := runInfo{At: stamp(), Type: "daily", Result: args[1], Note: plainText(kv["note"], digestLimit)}
 	return withLock(root, func() error {
 		if err := appendRunLine(root, run); err != nil {
 			return err
@@ -658,7 +688,7 @@ func runFailure(err error) string {
 	case errors.As(err, &exit):
 		return fmt.Sprintf("exit %d", exit.ExitCode())
 	}
-	return capRunes(oneLine(err.Error()), 200)
+	return plainText(err.Error(), 200)
 }
 
 type briefRun struct {
@@ -728,10 +758,8 @@ func newInboxItems(ib inbox, last *runInfo) []inboxItem {
 	return items
 }
 
-var dataMarkers = strings.NewReplacer("<<<", "< < <", ">>>", "> > >")
-
-// Text from PRs and threads is untrusted: the markers tell the model it is data, so the text must not contain them.
-func data(s string) string { return "<<<" + dataMarkers.Replace(oneLine(s)) + ">>>" }
+// Text from PRs and threads is untrusted: the markers tell the model it is data, and plainText leaves no marker characters inside.
+func data(s string) string { return "<<<" + plainText(s, briefLimit) + ">>>" }
 
 func cutAtLine(s string, limit int) string {
 	if len([]rune(s)) <= limit {

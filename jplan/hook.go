@@ -112,7 +112,7 @@ func recordSession(root string, ev hookEvent, apply func(*sessionRecord)) {
 	}
 	setIfPresent(&rec.Thread, os.Getenv("T3CODE_THREAD_ID"))
 	setIfPresent(&rec.Entry, os.Getenv("CLAUDE_CODE_ENTRYPOINT"))
-	setIfPresent(&rec.Title, ev.Title)
+	setIfPresent(&rec.Title, plainText(ev.Title, 200))
 	setIfPresent(&rec.Transcript, ev.Transcript)
 	if ev.Cwd != "" {
 		rec.Cwd, rec.Mayor = ev.Cwd, underDir(ev.Cwd, mayorDir(root))
@@ -128,7 +128,7 @@ func setIfPresent(dst *string, v string) {
 }
 
 func lastChars(s string, n int) string {
-	r := []rune(oneLine(s))
+	r := []rune(plainText(s, hookInputLimit))
 	if len(r) > n {
 		r = r[len(r)-n:]
 	}

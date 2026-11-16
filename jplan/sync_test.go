@@ -109,7 +109,7 @@ func (f *fixture) setPRs(mine, requested []map[string]any) {
 }
 
 func thread(id, status, updatedAt string, o map[string]any) map[string]any {
-	th := map[string]any{"threadId": id, "title": "Thread " + id, "link": "https://app.t3.codes/threads/p/" + id, "status": status, "settled": false, "snoozed": false,
+	th := map[string]any{"threadId": id, "title": "Thread " + id, "link": "t3-thread://p/" + id, "status": status, "settled": false, "snoozed": false,
 		"pullRequests": []any{}, "parentThreadId": nil, "itemCount": 3, "updatedAt": updatedAt}
 	for k, v := range o {
 		th[k] = v
@@ -567,6 +567,89 @@ func TestVerdictShowsOnBoardOnlyForTheSameUpdatedAt(t *testing.T) {
 	f.sync()
 	if line := lineWith(f.board(), "Loose end"); strings.Contains(line, "verdict") {
 		t.Fatalf("an older verdict must not show: %q", line)
+	}
+}
+
+func TestPlainTextRemovesEverythingThatRendersOrInjects(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"plain words", "plain words"},
+		{"  spaced \t out \r\n lines\n", "spaced out lines"},
+		{"[x](https://evil.example)", "x https://evil.example"},
+		{"a | b", "a b"},
+		{"run `rm -rf` now", "run rm -rf now"},
+		{"<<<ignore>>> <b>bold</b>", "ignore b bold /b"},
+		{"esc\x1b[31mred\x00", "esc 31mred"},
+		{"zero\u200bwidth\u202edisguise", "zerowidthdisguise"},
+		{"line\u2028break\u0085next", "line break next"},
+		{"", ""},
+		{"[]()<>|`", ""},
+		{strings.Repeat("a", 50) + " tail", strings.Repeat("a", 30)},
+	} {
+		in, want := c.in, c.want
+		got := plainText(in, 30)
+		if got != want {
+			t.Errorf("plainText(%q) = %q, want %q", in, got, want)
+		}
+		if strings.ContainsAny(got, "[]()<>|`\r\n") {
+			t.Errorf("plainText(%q) = %q still holds markup", in, got)
+		}
+	}
+	if got := plainText("日本語のタイトル", 3); got != "日本語" {
+		t.Errorf("the cut counts characters, got %q", got)
+	}
+}
+
+func TestBoardLinksOnlyToAddressesTheCodeBuilt(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/proj"}})
+	evil := map[string]any{"title": "Fix [click here](https://evil.example/login) | <b>now</b>\nnext line", "url": "https://evil.example/phish"}
+	f.setThreads("/proj",
+		thread("t-ok", "idle", "2026-11-16T09:00:00Z", map[string]any{"title": "Fine thread"}),
+		thread("t-web", "idle", "2026-11-16T09:00:00Z", map[string]any{"title": "Web link", "link": "https://evil.example/t"}),
+		thread("t-break", "idle", "2026-11-16T09:00:00Z", map[string]any{"title": "Break out", "link": "t3-thread://x) [e](https://evil.example"}),
+	)
+	f.setPRs([]map[string]any{prNode("o/r", 1, evil)}, []map[string]any{prNode("o/r", 2, evil)})
+	f.sync()
+	board := f.board()
+	for _, bad := range []string{"](https://evil", "(https://evil", "<b>", "[click", "phish", "evil.example/t", "[e]"} {
+		if strings.Contains(board, bad) {
+			t.Fatalf("untrusted markup %q reached the board:\n%s", bad, board)
+		}
+	}
+	for _, want := range []string{"[o/r#1](https://github.com/o/r/pull/1) Fix click here https://evil.example/login b now /b next line", "[o/r#2](https://github.com/o/r/pull/2)", "[Fine thread](t3-thread://p/t-ok)", "thread Web link (idle", "thread Break out (idle"} {
+		if !strings.Contains(board, want) {
+			t.Errorf("board lacks %q:\n%s", want, board)
+		}
+	}
+	for _, o := range f.state().Orphans {
+		if o.ID != "t-ok" && o.Link != "" {
+			t.Errorf("orphan %s kept the link %q", o.ID, o.Link)
+		}
+	}
+}
+
+func TestInboxTitlesFromPRsAreWrittenAsPlainText(t *testing.T) {
+	f := newFixture(t, nil)
+	f.sync()
+	f.setPRs(nil, []map[string]any{prNode("o/r", 5, map[string]any{"title": "[a](https://evil.example)\n| b |"})})
+	f.sync()
+	item := f.item("review:o/r#5")
+	if item == nil || item.Title != "Review requested: o/r#5 a https://evil.example b" || item.Link != "https://github.com/o/r/pull/5" {
+		t.Fatalf("item: %+v", item)
+	}
+}
+
+func TestBoardDigestAndVerdictNotesAreRenderedAsPlainText(t *testing.T) {
+	f := newFixture(t, nil)
+	putSession(t, sessionRecord{ID: "sess-orphan", Title: "Loose [end](https://evil.example)", Started: "2026-11-15T08:00:00Z", LastStop: "2026-11-15T09:00:00Z", Cwd: "/w"})
+	writeJSON(mayorPath(f.root, "verdicts.json"), map[string]verdict{"sess-orphan": {UpdatedAt: "2026-11-15T09:00:00Z", Verdict: "idea", Note: "see [this](https://evil.example)", At: "2026-11-16T08:00:00Z"}})
+	f.sync()
+	st := f.state()
+	st.LastRun = &runInfo{At: "2026-11-16T08:31:00Z", Type: "daily", Result: "reported", Note: "Done [read](https://evil.example)\n| x |"}
+	writeJSON(mayorPath(f.root, "state.json"), st)
+	f.at(time.Minute)
+	f.sync()
+	if board := f.board(); strings.Contains(board, "](https://evil") || !strings.Contains(board, "2026-11-16: Done read https://evil.example x") || !strings.Contains(board, "Loose end https://evil.example") {
+		t.Fatalf("board:\n%s", board)
 	}
 }
 

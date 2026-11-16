@@ -179,6 +179,7 @@ func (r *syncRun) run() error {
 
 	r.pollGitHub()
 	r.pollT3()
+	r.dropUnsafeThreadLinks()
 	r.join()
 	r.st.Orphans = r.findOrphans()
 	r.st.Candidates = r.findCandidates()
@@ -257,6 +258,11 @@ type ghPR struct {
 	} `json:"commits"`
 }
 
+// The board links only to an address built from the repository and the number, never to one the API text supplied.
+func (p prInfo) boardURL() string {
+	return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, p.Number)
+}
+
 func (p ghPR) info() prInfo {
 	checks := ""
 	if len(p.Commits.Nodes) > 0 && p.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
@@ -320,6 +326,14 @@ func (r *syncRun) pollT3() {
 	}
 	r.st.Threads, r.st.MayorThreads = threads, mayor
 	r.st.Sources["t3"] = sourceState{Status: "ok", LastOK: r.st.SyncedAt}
+}
+
+func (r *syncRun) dropUnsafeThreadLinks() {
+	for _, threads := range [][]threadInfo{r.st.Threads, r.st.MayorThreads} {
+		for i := range threads {
+			threads[i].Link = threadLink(threads[i].Link)
+		}
+	}
 }
 
 func (r *syncRun) listT3(withMayor bool) (threads, mayor []threadInfo, err error) {
@@ -476,7 +490,7 @@ func sessionTitle(rec sessionRecord) string {
 	if title == "" {
 		title = filepath.Base(rec.Cwd)
 	}
-	return oneLine(title)
+	return plainText(title, 200)
 }
 
 func sortNewestFirst(found []orphan) {
@@ -527,7 +541,7 @@ func (r *syncRun) githubConditions() []condition {
 	var conds []condition
 	for _, p := range r.st.ReviewRequests {
 		key := fmt.Sprintf("review:%s#%d", p.Repo, p.Number)
-		conds = append(conds, condition{id: key, key: key, kind: "review-request", title: fmt.Sprintf("Review requested: %s#%d %s", p.Repo, p.Number, p.Title), link: p.URL})
+		conds = append(conds, condition{id: key, key: key, kind: "review-request", title: fmt.Sprintf("Review requested: %s#%d %s", p.Repo, p.Number, p.Title), link: p.boardURL()})
 	}
 	for _, p := range r.st.PRs {
 		if p.Draft {
@@ -542,7 +556,7 @@ func (r *syncRun) githubConditions() []condition {
 		for _, flag := range []string{"checks-failed", "changes-requested", "approved", "conflict"} {
 			if flags[flag] {
 				key := fmt.Sprintf("pr:%s#%d:%s", p.Repo, p.Number, flag)
-				conds = append(conds, condition{id: key, key: key, kind: "pr-attention", title: fmt.Sprintf("%s#%d %s: %s", p.Repo, p.Number, flag, p.Title), link: p.URL})
+				conds = append(conds, condition{id: key, key: key, kind: "pr-attention", title: fmt.Sprintf("%s#%d %s: %s", p.Repo, p.Number, flag, p.Title), link: p.boardURL()})
 			}
 		}
 	}
@@ -614,7 +628,7 @@ func (r *syncRun) applyConditions(source string, conds []condition) {
 	}
 	for _, c := range conds {
 		if _, was := prior[c.id]; !was && !r.ib.hasKey(c.key, "open", "dismissed") {
-			r.ib.add(inboxItem{Key: c.key, Kind: c.kind, Title: capRunes(oneLine(c.title), 200), Link: c.link, Source: "sync"})
+			r.ib.add(inboxItem{Key: c.key, Kind: c.kind, Title: plainText(c.title, 200), Link: c.link, Source: "sync"})
 			r.created++
 			r.ibDirty = true
 		}
@@ -750,7 +764,7 @@ func digestLine(run *runInfo) string {
 	if note == "" {
 		note = run.Result
 	}
-	return day(run.At) + ": " + oneLine(note)
+	return day(run.At) + ": " + plainText(note, digestLimit)
 }
 
 func section(b *strings.Builder, title string, rows []string) {
@@ -787,7 +801,7 @@ func (r *syncRun) sourceLine(name string) string {
 func (r *syncRun) reviewRows() []string {
 	var rows []string
 	for _, p := range r.st.ReviewRequests {
-		rows = append(rows, fmt.Sprintf("[%s#%d](%s) %s (updated %s)", p.Repo, p.Number, p.URL, clip(p.Title, 100), day(p.UpdatedAt)))
+		rows = append(rows, fmt.Sprintf("[%s#%d](%s) %s (updated %s)", p.Repo, p.Number, p.boardURL(), plainText(p.Title, 100), day(p.UpdatedAt)))
 	}
 	return rows
 }
@@ -799,7 +813,7 @@ func (r *syncRun) prRows() []string {
 		if p.Draft {
 			state = "draft"
 		}
-		row := fmt.Sprintf("[%s#%d](%s) %s (%s, review %s, checks %s, %s)", p.Repo, p.Number, p.URL, clip(p.Title, 100), state, orNone(p.ReviewDecision), orNone(p.Checks), orNone(p.Mergeable))
+		row := fmt.Sprintf("[%s#%d](%s) %s (%s, review %s, checks %s, %s)", p.Repo, p.Number, p.boardURL(), plainText(p.Title, 100), state, orNone(p.ReviewDecision), orNone(p.Checks), orNone(p.Mergeable))
 		if key := r.prTask[p.URL]; key != "" {
 			row += " task " + key
 		}
@@ -833,7 +847,7 @@ func (r *syncRun) taskRows() []string {
 func (r *syncRun) orphanRows() []string {
 	var rows []string
 	for _, o := range r.st.Orphans {
-		title := clip(o.Title, 100)
+		title := plainText(o.Title, 100)
 		if o.Link != "" {
 			title = fmt.Sprintf("[%s](%s)", title, o.Link)
 		}
@@ -844,7 +858,7 @@ func (r *syncRun) orphanRows() []string {
 		if v, ok := r.verdicts[o.ID]; ok && v.UpdatedAt == o.UpdatedAt {
 			row += " verdict " + v.Verdict
 			if v.Note != "" {
-				row += ": " + clip(oneLine(v.Note), 100)
+				row += ": " + plainText(v.Note, 100)
 			}
 		}
 		rows = append(rows, row)

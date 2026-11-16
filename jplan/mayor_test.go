@@ -643,8 +643,59 @@ func TestVerdictIdeaAppendsToIdeasWithLinkOrSessionID(t *testing.T) {
 	pp(t, f.root, "mayor", "verdict", "t1", "idea", "note=Cache the board")
 	pp(t, f.root, "mayor", "verdict", "sess-ok-aaaa", "idea", "note=Try a\nsecond runner")
 	ideas := readFile(t, filepath.Join(f.root, "IDEAS.md"))
-	if !strings.Contains(ideas, "- 2026-11-16: Cache the board (https://app.t3.codes/threads/p/t1)\n") || !strings.Contains(ideas, "- 2026-11-16: Try a second runner (sess-ok-aaaa)\n") {
+	if !strings.Contains(ideas, "- 2026-11-16: Cache the board (t3-thread://p/t1)\n") || !strings.Contains(ideas, "- 2026-11-16: Try a second runner (sess-ok-aaaa)\n") {
 		t.Fatalf("IDEAS.md:\n%s", ideas)
+	}
+}
+
+func TestVerdictAndIdeaNotesAreWrittenAsPlainTextAndCappedAt300(t *testing.T) {
+	f := threadCandidateFixture(t)
+	hostile := "[x](https://evil.example) | `rm`\n<<< " + strings.Repeat("w", 400)
+	pp(t, f.root, "mayor", "verdict", "t1", "idea", "note="+hostile)
+	verdicts, _ := loadVerdicts(f.root)
+	note := verdicts["t1"].Note
+	if len([]rune(note)) != 300 || strings.ContainsAny(note, "[]()<>|`\n") || !strings.HasPrefix(note, "x https://evil.example rm www") {
+		t.Fatalf("verdict note (%d): %q", len([]rune(note)), note)
+	}
+	ideas := readFile(t, filepath.Join(f.root, "IDEAS.md"))
+	line := lineWith(ideas, "evil.example")
+	if strings.ContainsAny(strings.TrimSuffix(line, " (t3-thread://p/t1)"), "[]()<>|`") || !strings.HasSuffix(line, " (t3-thread://p/t1)") {
+		t.Fatalf("IDEAS.md line: %q", line)
+	}
+}
+
+func TestUnfinishedInboxItemTitleAndDetailAreWrittenAsPlainText(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"proj"}})
+	withGuard(t, f.root)
+	f.setThreads("proj", thread("t1", "idle", idleSince, map[string]any{"title": "Fix [it](https://evil.example)"}))
+	f.sync()
+	pp(t, f.root, "mayor", "verdict", "t1", "unfinished", "note=see [log](https://evil.example)")
+	item := f.item("orphan:t1")
+	if item == nil || item.Title != "Unfinished: Fix it https://evil.example" || item.Detail != "see log https://evil.example" {
+		t.Fatalf("item: %+v", item)
+	}
+}
+
+func TestDoneDigestIsWrittenAsPlainTextAndCappedAt1000(t *testing.T) {
+	f := newFixture(t, nil)
+	withGuard(t, f.root)
+	f.sync()
+	pp(t, f.root, "mayor", "done", "daily", "reported", "note=Two [reviews](https://evil.example)\n| wait "+strings.Repeat("z", 1200))
+	runs := readRuns(f.root)
+	if len(runs) != 1 || len([]rune(runs[0].Note)) != 1000 || strings.ContainsAny(runs[0].Note, "[]()<>|`\n") || !strings.HasPrefix(runs[0].Note, "Two reviews https://evil.example wait zzz") {
+		t.Fatalf("runs.log: %+v", runs)
+	}
+	if data, _ := os.ReadFile(mayorPath(f.root, "runs.log")); strings.Count(string(data), "\n") != 1 {
+		t.Fatalf("one line expected:\n%s", data)
+	}
+}
+
+func TestInboxAddTitleAndDetailAreWrittenAsPlainText(t *testing.T) {
+	root := guardedRoot(t)
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates [fail](https://evil.example)", "detail=Change `x`\n| a | b |")
+	item := loadInboxItems(t, root)[0]
+	if item.Title != "Gates fail https://evil.example" || item.Detail != "Change x a b" {
+		t.Fatalf("item: %+v", item)
 	}
 }
 
@@ -653,7 +704,7 @@ func TestVerdictUnfinishedAndWaitingAddInboxItemsAndDismissedKeyStays(t *testing
 	pp(t, f.root, "mayor", "verdict", "t1", "unfinished", "note=dirty tree")
 	pp(t, f.root, "mayor", "verdict", "sess-ok-aaaa", "waiting-on-owner", "note=asks which branch")
 	item := f.item("orphan:t1")
-	if item == nil || item.State != "open" || item.Kind != "orphan" || !strings.Contains(item.Title, "Thread t1") || item.Detail != "dirty tree" || item.Link != "https://app.t3.codes/threads/p/t1" || item.Source != "mayor" {
+	if item == nil || item.State != "open" || item.Kind != "orphan" || !strings.Contains(item.Title, "Thread t1") || item.Detail != "dirty tree" || item.Link != "t3-thread://p/t1" || item.Source != "mayor" {
 		t.Fatalf("item: %+v", item)
 	}
 	if other := f.item("orphan:sess-ok-aaaa"); other == nil || !strings.Contains(other.Title, "Waiting on you") {
