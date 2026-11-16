@@ -418,9 +418,10 @@ func pathExists(path string) bool {
 }
 
 func removeStaleBinaries(dir string) {
-	stale, _ := filepath.Glob(filepath.Join(dir, "*.old"))
-	for _, path := range stale {
-		os.Remove(path)
+	for _, program := range []string{"jmayor.exe", "jplan.exe", "jmayor", "jplan"} {
+		for _, suffix := range []string{".old", ".new"} {
+			os.Remove(filepath.Join(dir, program+suffix))
+		}
 	}
 }
 

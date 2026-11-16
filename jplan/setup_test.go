@@ -1589,6 +1589,28 @@ func TestRemoveLeavesAnUnrelatedEmptyEventArrayAlone(t *testing.T) {
 	}
 }
 
+func TestStaleBinaryCleanupDeletesOnlyOurLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	ours := []string{"jmayor.exe.old", "jplan.exe.old", "jmayor.old", "jplan.old", "jmayor.exe.new", "jplan.exe.new", "jmayor.new", "jplan.new"}
+	theirs := []string{"other-tool.exe.old", "notes.old", "other.new", "jmayor.exe", "jplan.exe", "jmayor.exe.bak"}
+	for _, name := range append(append([]string{}, ours...), theirs...) {
+		writeFiles(t, map[string]string{filepath.Join(dir, name): name})
+	}
+
+	removeStaleBinaries(dir)
+
+	for _, name := range ours {
+		if pathExists(filepath.Join(dir, name)) {
+			t.Errorf("%s was not deleted", name)
+		}
+	}
+	for _, name := range theirs {
+		if !pathExists(filepath.Join(dir, name)) {
+			t.Errorf("%s must stay", name)
+		}
+	}
+}
+
 func TestRemoveDropsTheHooksKeyOfAFileInstallCreated(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")
