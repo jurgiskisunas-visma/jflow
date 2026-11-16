@@ -195,13 +195,31 @@ func releaseLock(path, token string) {
 	}
 }
 
-// The stale lock is renamed away rather than removed: of several waiters only one rename succeeds, and a lock a new holder just created is put back.
-func takeOverStaleLock(path string) bool {
+func lockIsStale(path string) bool {
 	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) <= lockStale {
+	return err == nil && time.Since(info.ModTime()) > lockStale
+}
+
+// One waiter at a time takes a stale lock over, under a guard file, and renames it away instead of removing it:
+// two waiters that both saw the stale file can no longer delete the fresh lock the first of them created.
+func takeOverStaleLock(path string) bool {
+	if !lockIsStale(path) {
 		return false
 	}
+	guard := path + ".takeover"
+	f, err := os.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if lockIsStale(guard) {
+			os.Remove(guard)
+		}
+		return false
+	}
+	f.Close()
+	defer os.Remove(guard)
 	seen, _ := os.ReadFile(path)
+	if !lockIsStale(path) {
+		return false
+	}
 	moved := path + "." + randomToken() + ".stale"
 	if os.Rename(path, moved) != nil {
 		return false
