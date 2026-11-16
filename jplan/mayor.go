@@ -573,7 +573,7 @@ const (
 	briefLimit       = 12000
 	digestLimit      = 1000
 	verdictNoteLimit = 300
-	guardStampTTL    = 10 * time.Minute
+	guardStampTTL    = 2 * time.Minute
 )
 
 var verdictKinds = []string{"nothing", "idea", "unfinished", "waiting-on-owner", "unknown"}

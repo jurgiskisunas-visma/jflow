@@ -530,7 +530,7 @@ func TestGuardedCommandsRefuseWithoutAFreshStampForThisSession(t *testing.T) {
 	const other = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
 	for name, setup := range map[string]func(f *fixture){
 		"no stamp":      func(f *fixture) {},
-		"old stamp":     func(f *fixture) { putStamp(t, sid, base.Add(-guardStampTTL-time.Second)) },
+		"old stamp":     func(f *fixture) { putStamp(t, sid, base.Add(-2*time.Minute-time.Second)) },
 		"other session": func(f *fixture) { putStamp(t, other, base) },
 		"outside the Mayor folder": func(f *fixture) {
 			putStamp(t, sid, base)
@@ -559,12 +559,12 @@ func TestGuardedCommandsRefuseWithoutAFreshStampForThisSession(t *testing.T) {
 	}
 }
 
-func TestGuardedCommandsRunWithAStampAtMostTenMinutesOld(t *testing.T) {
+func TestGuardedCommandsRunWithAStampAtMostTwoMinutesOld(t *testing.T) {
 	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
 	writeGuardFile(t, f.root)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
 	chdir(t, mayorDir(f.root))
-	putStamp(t, sid, base.Add(-guardStampTTL))
+	putStamp(t, sid, base.Add(-2*time.Minute))
 	if got := f.brief(); !strings.HasPrefix(got, "NOTHING") {
 		t.Fatalf("brief: %q", got)
 	}
@@ -632,6 +632,7 @@ func TestBriefListsNewItemsOnceAndTheDoneLineEmptiesIt(t *testing.T) {
 	f.at(3 * time.Minute)
 	f.setPRs(nil, []map[string]any{prNode("o/r", 2, nil), prNode("o/r", 3, nil)})
 	f.sync()
+	putStamp(t, sid, now())
 	if out := f.brief(); !strings.Contains(out, "o/r#3") || strings.Contains(out, "o/r#2") {
 		t.Fatalf("only the item after the done line is new:\n%s", out)
 	}
@@ -1113,6 +1114,7 @@ func TestAnItemRaisedBetweenTheBriefAndTheDoneLineIsInTheNextBrief(t *testing.T)
 	}
 	f.at(3 * time.Minute)
 	f.sync()
+	putStamp(t, sid, now())
 	next := f.brief()
 	if !strings.Contains(next, "o/r#3") || strings.Contains(next, "o/r#2") {
 		t.Fatalf("the item raised after the brief is new, the printed one is not:\n%s", next)
