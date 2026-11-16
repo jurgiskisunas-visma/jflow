@@ -94,7 +94,7 @@ type verdict struct {
 }
 
 // Conditions holds, per source, the identity and inbox key of every condition seen at the last fresh poll;
-// a source that was not ok at the previous run is only baselined on its first good poll.
+// a source that never answered, or was off at the previous run, is only baselined on its first good poll.
 // BriefedThrough and ReportedThrough are inbox item ids: the highest one the brief printed, and the one the last done line acknowledged.
 type mayorState struct {
 	SyncedAt        string                       `json:"syncedAt"`
@@ -808,7 +808,8 @@ func stalledTasks(tasks []task, stallDays int) []task {
 
 // Items follow transitions: one is created when a condition appears and resolved when it is gone.
 // A stale source carries its old conditions over and decides nothing; an off source keeps none.
-// A polled source that was not ok at the previous run is baselined on its first good poll: its conditions are recorded and no item is created.
+// A polled source that never answered, or was off at the previous run, is baselined on its first good poll: its conditions are recorded and no item is created.
+// One that was stale compares against the conditions it kept.
 func (r *syncRun) applyConditions(source string, conds []condition) {
 	status := r.st.Sources[source].Status
 	prior, seen := r.prev.Conditions[source]
@@ -832,7 +833,8 @@ func (r *syncRun) applyConditions(source string, conds []condition) {
 	if !seen {
 		return
 	}
-	baselining := status != "" && r.prev.Sources[source].Status != "ok"
+	before := r.prev.Sources[source]
+	baselining := status != "" && (before.Status == "off" || before.LastOK == "")
 	for _, c := range conds {
 		if _, was := prior[c.id]; !was && !baselining && !r.ib.hasKey(c.key, "open", "dismissed") {
 			r.ib.add(inboxItem{Key: c.key, Kind: c.kind, Title: plainText(c.title, 200), Link: c.link, Source: "sync"})

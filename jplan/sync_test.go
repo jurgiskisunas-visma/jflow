@@ -572,13 +572,45 @@ func TestOneFailingT3ProjectIsStaleAloneAndTheOthersAreUsed(t *testing.T) {
 	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:40:00Z", nil))
 	delete(f.t3Fail, "/a")
 	f.tick()
-	if got := f.sync(); got != "unchanged" || f.item("waiting:t-1:2026-11-16T09:40:00Z") != nil {
-		t.Fatalf("a project that was stale is baselined on its first good poll: %q %+v", got, f.inbox().Items)
+	if got := f.sync(); got != "changed 1 0" || f.item("waiting:t-1:2026-11-16T09:40:00Z") == nil {
+		t.Fatalf("a project that was stale compares against the conditions it kept: %q %+v", got, f.inbox().Items)
 	}
 	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:40:00Z", nil), thread("t-4", "waiting", "2026-11-16T09:50:00Z", nil))
 	f.tick()
 	if got := f.sync(); got != "changed 1 0" {
-		t.Fatalf("after the baseline a new waiting thread raises an item: %q", got)
+		t.Fatalf("a further waiting thread raises an item: %q", got)
+	}
+}
+
+func TestGitHubFailingOnceDoesNotSwallowARequestThatArrivesBeforeTheNextGoodPoll(t *testing.T) {
+	f := newFixture(t, nil)
+	f.sync()
+	f.ghErr = errors.New("gh: exit status 1: network is unreachable")
+	f.at(10 * time.Minute)
+	f.sync()
+	f.ghErr = nil
+	f.setPRs(nil, []map[string]any{prNode("o/r", 5, nil)})
+	f.at(20 * time.Minute)
+	if got := f.sync(); got != "changed 1 0" || f.item("review:o/r#5") == nil {
+		t.Fatalf("the request that arrived while gh was failing: %q %+v", got, f.inbox().Items)
+	}
+	if got := f.sync(); got != "unchanged" {
+		t.Fatalf("it is raised once: %q", got)
+	}
+}
+
+func TestT3ProjectFailingOnceDoesNotSwallowAWaitingThreadThatAppearsBeforeTheNextGoodPoll(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	f.sync()
+	f.t3Fail["/a"] = errors.New("t3: exit status 1: no running server")
+	f.tick()
+	f.sync()
+	delete(f.t3Fail, "/a")
+	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:30:00Z", nil))
+	f.tick()
+	if got := f.sync(); got != "changed 1 0" || f.item("waiting:t-1:2026-11-16T09:30:00Z") == nil {
+		t.Fatalf("the thread that began waiting while T3 was failing: %q %+v", got, f.inbox().Items)
 	}
 }
 
