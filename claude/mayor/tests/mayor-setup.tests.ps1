@@ -153,11 +153,11 @@ Invoke-Setup $s remove $fast | Out-Null
 Check 'remove leaves no hooks key in a settings file install created' (@((Read-Json (Join-Path $s.Home 'settings.json')).PSObject.Properties.Name) -notcontains 'hooks')
 
 $s = New-Sandbox; $sandboxes += $s
-foreach ($bad in 'home with space', "home'quote") {
+foreach ($bad in 'home with space', "home'quote", 'a$b', "home$([char]96)tick", 'home;semi') {
     $odd = [pscustomobject]@{ Dir = $s.Dir; Home = (Join-Path $s.Dir $bad); Root = $s.Root }
     foreach ($action in 'install', 'guard') {
         $refused = Invoke-Setup $odd $action $fast
-        Check "$action refuses a ClaudeHome that is '$bad'" ($refused.Code -ne 0 -and ($refused.Text -replace '\s+', ' ') -match 'space or a quote' -and ($refused.Text -replace '\s+', ' ') -match 'Nothing was changed')
+        Check "$action refuses a ClaudeHome that is '$bad'" ($refused.Code -ne 0 -and ($refused.Text -replace '\s+', ' ') -match 'other than letters, digits' -and ($refused.Text -replace '\s+', ' ') -match 'Nothing was changed')
     }
     Check "nothing is written for '$bad'" (-not (Test-Path $odd.Home) -and -not (Test-Path $odd.Root))
 }

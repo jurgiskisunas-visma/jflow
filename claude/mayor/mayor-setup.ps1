@@ -52,8 +52,8 @@ $hookCommand = ($ClaudeHome -replace '\\', '/') + "/bin/$jmayorName hook"
 $hookEvents = 'SessionStart', 'Stop'
 
 function Assert-HookPath {
-    if ($ClaudeHome -match '[\s"'']') {
-        throw "ClaudeHome '$ClaudeHome' contains a space or a quote, so the hook command cannot be registered unquoted (PowerShell rejects a quoted program path followed by an argument). Use a path without either. Nothing was changed."
+    if ($ClaudeHome -notmatch '^[A-Za-z0-9:/\\._-]+$') {
+        throw "ClaudeHome '$ClaudeHome' holds a character other than letters, digits and : / \ . _ -, so the hook command cannot be registered unquoted (PowerShell rejects a quoted program path followed by an argument, and a shell would expand `$ or a backtick). Use a path made only of those characters. Nothing was changed."
     }
 }
 
