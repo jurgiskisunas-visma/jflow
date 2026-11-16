@@ -1548,6 +1548,47 @@ func TestInstallThenRemoveRestoresTheOriginalSettingsFile(t *testing.T) {
 	}
 }
 
+func TestInstallThenRemoveRestoresACrlfFileWithABomByteForByte(t *testing.T) {
+	sb := newSandbox(t)
+	original := string(utf8BOM) + strings.ReplaceAll(userSettingsFixture, "\n", "\r\n")
+	sb.writeSettings(t, original)
+
+	sb.mustRun(t, "install", "runner=claude")
+	installed := readText(t, sb.settingsPath())
+	sb.mustRun(t, "remove")
+
+	if !strings.HasPrefix(installed, string(utf8BOM)) || strings.Contains(strings.ReplaceAll(installed, "\r\n", ""), "\n") {
+		t.Errorf("install must keep the BOM and CRLF line endings:\n%q", installed)
+	}
+	if got := readText(t, sb.settingsPath()); got != original {
+		t.Fatalf("remove did not restore the original bytes:\n%q", got)
+	}
+}
+
+func TestInstallKeepsCrlfAndAddsNoBomToAFileWithout(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, strings.ReplaceAll(userSettingsFixture, "\n", "\r\n"))
+
+	sb.mustRun(t, "install", "runner=t3")
+
+	installed := readText(t, sb.settingsPath())
+	if strings.HasPrefix(installed, string(utf8BOM)) || strings.Contains(strings.ReplaceAll(installed, "\r\n", ""), "\n") {
+		t.Fatalf("want CRLF throughout and no BOM:\n%q", installed)
+	}
+}
+
+func TestRemoveLeavesAnUnrelatedEmptyEventArrayAlone(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, `{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "`+sb.hookCommand()+`"}]}], "Stop": []}}`)
+
+	sb.mustRun(t, "remove")
+
+	got := readText(t, sb.settingsPath())
+	if !strings.Contains(got, `"Stop": []`) || strings.Contains(got, "SessionStart") {
+		t.Fatalf("only the Mayor entry may go, the empty Stop array stays:\n%s", got)
+	}
+}
+
 func TestRemoveDropsTheHooksKeyOfAFileInstallCreated(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")

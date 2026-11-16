@@ -259,6 +259,22 @@ func (s *setup) guard() error {
 type settingsFile struct {
 	original []byte
 	obj      orderedObject
+	bom      bool
+	crlf     bool
+}
+
+func (f settingsFile) encode(obj orderedObject) ([]byte, error) {
+	data, err := obj.pretty()
+	if err != nil {
+		return nil, err
+	}
+	if f.crlf {
+		data = bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
+	}
+	if f.bom {
+		data = append(append([]byte(nil), utf8BOM...), data...)
+	}
+	return data, nil
 }
 
 // A missing or blank file reads as an empty object; anything else must be a JSON object or nothing is touched.
@@ -271,14 +287,16 @@ func readSettings(path string) (settingsFile, error) {
 		return settingsFile{}, err
 	}
 	text := bytes.TrimPrefix(data, utf8BOM)
+	file := settingsFile{original: data, obj: orderedObject{}, bom: len(text) < len(data), crlf: bytes.Contains(text, []byte("\r\n"))}
 	if len(bytes.TrimSpace(text)) == 0 {
-		return settingsFile{original: data, obj: orderedObject{}}, nil
+		return file, nil
 	}
 	obj, err := parseOrdered(text)
 	if err != nil {
 		return settingsFile{}, fmt.Errorf("%s is not a JSON object (%w); nothing was changed", path, err)
 	}
-	return settingsFile{original: data, obj: obj}, nil
+	file.obj = obj
+	return file, nil
 }
 
 func enabledPlugins(settings orderedObject) ([]string, error) {
@@ -469,7 +487,7 @@ func (s *setup) installPrompts() error {
 
 func (s *setup) installHooks(before settingsFile, after orderedObject) error {
 	s.step("Hooks in settings.json")
-	data, err := after.pretty()
+	data, err := before.encode(after)
 	if err != nil {
 		return err
 	}

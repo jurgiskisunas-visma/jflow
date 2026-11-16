@@ -101,7 +101,7 @@ func (s *setup) removeHooks(before settingsFile, after orderedObject, changed bo
 		s.say("no Mayor hook entries in %s", s.settings)
 		return nil
 	}
-	data, err := after.pretty()
+	data, err := before.encode(after)
 	if err != nil {
 		return err
 	}

@@ -186,31 +186,33 @@ func withoutMayorEntries(entries []json.RawMessage) []json.RawMessage {
 }
 
 func addMayorHooks(settings orderedObject, command string) (orderedObject, error) {
-	return editHooks(settings, func(event string, entries []json.RawMessage) ([]json.RawMessage, error) {
+	return editHooks(settings, func(event string, entries []json.RawMessage) ([]json.RawMessage, bool, error) {
 		entry := hookEntry{Hooks: []hookSpec{{Type: "command", Command: command}}}
 		if event == "SessionStart" {
 			entry.Matcher = "startup|resume"
 		}
 		raw, err := marshalJSON(entry)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return append(withoutMayorEntries(entries), raw), nil
+		return append(withoutMayorEntries(entries), raw), true, nil
 	})
 }
 
 // removeMayorHooks reports whether it removed anything, so a settings file without Mayor entries is left as the owner wrote it.
 func removeMayorHooks(settings orderedObject) (orderedObject, bool, error) {
 	changed := false
-	edited, err := editHooks(settings, func(_ string, entries []json.RawMessage) ([]json.RawMessage, error) {
+	edited, err := editHooks(settings, func(_ string, entries []json.RawMessage) ([]json.RawMessage, bool, error) {
 		kept := withoutMayorEntries(entries)
-		changed = changed || len(kept) != len(entries)
-		return kept, nil
+		removed := len(kept) != len(entries)
+		changed = changed || removed
+		return kept, removed, nil
 	})
 	return edited, changed, err
 }
 
-func editHooks(settings orderedObject, edit func(event string, entries []json.RawMessage) ([]json.RawMessage, error)) (orderedObject, error) {
+// An event array the edit reports as unchanged is left exactly as the owner wrote it, even when it is empty.
+func editHooks(settings orderedObject, edit func(event string, entries []json.RawMessage) ([]json.RawMessage, bool, error)) (orderedObject, error) {
 	hooks := orderedObject{}
 	if raw, ok := settings.get("hooks"); ok {
 		var err error
@@ -225,9 +227,12 @@ func editHooks(settings orderedObject, edit func(event string, entries []json.Ra
 				return nil, fmt.Errorf("hooks.%s is not an array: %w", event, err)
 			}
 		}
-		edited, err := edit(event, entries)
+		edited, changed, err := edit(event, entries)
 		if err != nil {
 			return nil, err
+		}
+		if !changed {
+			continue
 		}
 		if len(edited) == 0 {
 			hooks = hooks.without(event)
