@@ -30,6 +30,7 @@ const usage = `jplan - task ledger
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
   jplan root                                        print the planning root
+  jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
@@ -39,7 +40,16 @@ var (
 	statuses = []string{"active", "review", "waiting", "todo", "done", "dropped"}
 	types    = []string{"implement", "investigate", "review"}
 	now      = func() time.Time { return time.Now() }
+	execCmd  = runCommand
+	stateDir = defaultStateDir
 )
+
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
 
 type task struct {
 	dir string
@@ -62,6 +72,11 @@ func main() {
 	home, _ := os.UserHomeDir()
 	root := resolveRoot(os.Getenv("JPLAN_ROOT"), home)
 	if err := run(os.Args[1:], root, os.Stdout); err != nil {
+		var exit exitError
+		if errors.As(err, &exit) {
+			fmt.Fprintln(os.Stderr, exit.msg)
+			os.Exit(exit.code)
+		}
 		fmt.Fprintln(os.Stderr, "jplan:", err)
 		os.Exit(1)
 	}
@@ -112,6 +127,8 @@ func run(args []string, root string, out io.Writer) error {
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
+	case "inbox":
+		return cmdInbox(root, pos, kv, out)
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
 		return nil
@@ -238,7 +255,7 @@ func apply(t task, kv map[string]string) error {
 			return fmt.Errorf("status %q; use one of %s", v, strings.Join(statuses, ", "))
 		case k == "type" && !contains(types, v):
 			return fmt.Errorf("type %q; use one of %s", v, strings.Join(types, ", "))
-		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events":
+		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads":
 			return fmt.Errorf("field %q is not settable", k)
 		case v == "":
 			delete(t.m, k)
@@ -276,6 +293,7 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err := apply(t, kv); err != nil {
 		return err
 	}
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
@@ -367,6 +385,7 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err := apply(t, kv); err != nil {
 		return err
 	}
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
@@ -384,6 +403,7 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	}
 	events, _ := t.m["events"].([]any)
 	t.m["events"] = append(events, map[string]any{"class": pos[1], "note": strings.Join(pos[2:], " "), "at": stamp()})
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
