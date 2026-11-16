@@ -69,7 +69,6 @@ func (o orderedObject) get(key string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// with replaces the value in place, or appends the key when it is new.
 func (o orderedObject) with(key string, value any) (orderedObject, error) {
 	raw, err := marshalJSON(value)
 	if err != nil {
@@ -186,7 +185,6 @@ func withoutMayorEntries(entries []json.RawMessage) []json.RawMessage {
 	return kept
 }
 
-// addMayorHooks drops any earlier Mayor entry and appends a fresh one, so a re-install never doubles up.
 func addMayorHooks(settings orderedObject, command string) (orderedObject, error) {
 	return editHooks(settings, func(event string, entries []json.RawMessage) ([]json.RawMessage, error) {
 		entry := hookEntry{Hooks: []hookSpec{{Type: "command", Command: command}}}
@@ -212,7 +210,6 @@ func removeMayorHooks(settings orderedObject) (orderedObject, bool, error) {
 	return edited, changed, err
 }
 
-// editHooks touches only the SessionStart and Stop arrays inside hooks; every other member keeps its place and bytes.
 func editHooks(settings orderedObject, edit func(event string, entries []json.RawMessage) ([]json.RawMessage, error)) (orderedObject, error) {
 	hooks := orderedObject{}
 	if raw, ok := settings.get("hooks"); ok {
