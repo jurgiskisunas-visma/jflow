@@ -31,7 +31,8 @@ const usage = `jplan - task ledger
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
-  jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
+  jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
+  jplan hook                                  Claude Code hook entry point: reads the event JSON on stdin
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
@@ -132,6 +133,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdInbox(root, pos, kv, out)
 	case "hook":
 		return cmdHook(root, hookInput, out)
+	case "sync":
+		return cmdSync(root, out)
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
 		return nil
