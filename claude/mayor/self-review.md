@@ -1,12 +1,12 @@
 # Mayor self-review
 
-Read only when the brief said `HEALTH tripped`. The Mayor detects that Improve is owed; it never applies a change. Budget: 2 metrics, 1 inbox item each, at most 5 `jplan show` calls.
+Read only when the brief said `HEALTH tripped`. The Mayor detects that Improve is owed; it never applies a change. Budget: 2 metrics, 1 inbox item each, at most 5 `jmayor show` calls.
 
 ## Procedure
 
 1. Take the first two `TRIPPED` lines of the brief. Ignore the rest; they come back on the next run.
-2. Gather evidence for each with read-only commands: `jplan health`, `jplan stats`, `jplan inbox all`, and `jplan show <key>` for the tasks the line names. Never read other files.
-3. File one item per metric: `jplan inbox add health key=health:<metric>:<week> title="<what is wrong>" detail="<evidence and one proposed change>"`. The metric and the week come from the brief. An existing key is skipped, so a repeat is harmless.
+2. Gather evidence for each with read-only commands: `jmayor health`, `jmayor stats`, `jmayor inbox all`, and `jmayor show <key>` for the tasks the line names. Never read other files.
+3. File one item per metric: `jmayor inbox add health key=health:<metric>:<week> title="<what is wrong>" detail="<evidence and one proposed change>"`. The metric and the week come from the brief. An existing key is skipped, so a repeat is harmless.
 4. Mention the number of items filed in the daily digest.
 
 ## What the item says

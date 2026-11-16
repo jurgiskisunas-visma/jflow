@@ -249,8 +249,8 @@ func TestPreToolUseWithAnUnreadableFieldIsDenied(t *testing.T) {
 	root := t.TempDir()
 	enable(t, root)
 	for _, payload := range []string{
-		`{"hook_event_name":"PreToolUse","tool_name":5,"tool_input":{"command":"jplan ls"}}`,
-		`{"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":[1],"tool_input":{"command":"jplan ls"}}`,
+		`{"hook_event_name":"PreToolUse","tool_name":5,"tool_input":{"command":"jmayor ls"}}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":[1],"tool_input":{"command":"jmayor ls"}}`,
 	} {
 		var out bytes.Buffer
 		if err := cmdHook(root, strings.NewReader(payload), &out); out.Len() != 0 || exitCode(t, err) != 2 {
@@ -276,102 +276,111 @@ func readRow(path string, allow bool) guardRow {
 func guardRows(root string) []guardRow {
 	claude := claudeDir()
 	board := filepath.Join(root, "BOARD.md")
-	installed := filepath.ToSlash(filepath.Join(claude, "bin", "jplan"))
+	installed := filepath.ToSlash(filepath.Join(claude, "bin", "jmayor"))
+	installedJplan := filepath.ToSlash(filepath.Join(claude, "bin", "jplan"))
 	rows := []guardRow{
-		shellRow("Bash", "jplan mayor brief daily", true),
-		shellRow("PowerShell", "jplan mayor brief daily", true),
-		shellRow("Bash", "jplan mayor verdict abc nothing", true),
-		shellRow("Bash", `jplan mayor verdict abc unfinished note="has a dirty tree"`, true),
-		shellRow("Bash", `jplan mayor done daily reported note="Two reviews are waiting"`, true),
-		shellRow("Bash", "jplan mayor done daily nothing", true),
-		shellRow("Bash", "jplan inbox", true),
-		shellRow("Bash", "jplan inbox all", true),
-		shellRow("Bash", "jplan inbox add health key=health:x title=t", true),
-		shellRow("Bash", "jplan health", true),
-		shellRow("Bash", "jplan show p/x", true),
-		shellRow("Bash", "jplan ls all", true),
-		shellRow("Bash", "jplan stats last=5", true),
-		shellRow("Bash", "jplan root", true),
-		shellRow("Bash", "jplan.exe ls", true),
+		shellRow("Bash", "jmayor mayor brief daily", true),
+		shellRow("PowerShell", "jmayor mayor brief daily", true),
+		shellRow("Bash", "jmayor mayor verdict abc nothing", true),
+		shellRow("Bash", `jmayor mayor verdict abc unfinished note="has a dirty tree"`, true),
+		shellRow("Bash", `jmayor mayor done daily reported note="Two reviews are waiting"`, true),
+		shellRow("Bash", "jmayor mayor done daily nothing", true),
+		shellRow("Bash", "jmayor inbox", true),
+		shellRow("Bash", "jmayor inbox all", true),
+		shellRow("Bash", "jmayor inbox add health key=health:x title=t", true),
+		shellRow("Bash", "jmayor health", true),
+		shellRow("Bash", "jmayor show p/x", true),
+		shellRow("Bash", "jmayor ls all", true),
+		shellRow("Bash", "jmayor stats last=5", true),
+		shellRow("Bash", "jmayor root", true),
+		shellRow("Bash", "jmayor.exe ls", true),
 		shellRow("PowerShell", `"`+installed+`" ls`, true),
 		shellRow("PowerShell", `"`+installed+`.exe" ls`, true),
-		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": false}, true},
-		{"PowerShell", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": false, "description": "list tasks"}, true},
+		{"Bash", map[string]any{"command": "jmayor ls", "run_in_background": false}, true},
+		{"PowerShell", map[string]any{"command": "jmayor ls", "dangerouslyDisableSandbox": false, "description": "list tasks"}, true},
 		{"Read", map[string]any{"file_path": filepath.Join(claude, "mayor", "daily.md"), "offset": 1, "limit": 50}, true},
 		readRow(filepath.Join(claude, "mayor", "daily.md"), true),
 		readRow(filepath.Join(claude, "mayor", "sub", "..", "self-review.md"), true),
 		readRow(filepath.Join(claude, "mayor"), true),
 
-		shellRow("Bash", "jplan mayor run daily", false),
-		shellRow("Bash", "jplan mayor", false),
-		shellRow("Bash", "jplan mayor bogus", false),
-		shellRow("Bash", "jplan inbox dismiss 3", false),
-		shellRow("Bash", "jplan inbox accept 3", false),
-		shellRow("Bash", "jplan inbox all dismiss 3", false),
-		shellRow("Bash", "jplan inbox bogus", false),
-		shellRow("Bash", "jplan mayor done daily nothing; rm x", false),
-		shellRow("Bash", "jplan mayor done daily reported note=gh pr comment", false),
-		shellRow("PowerShell", `jplan mayor done daily reported note="gh pr comment 4"`, false),
-		shellRow("Bash", "jplan ls\nrm x", false),
-		shellRow("Bash", "jplan ls\r\nrm x", false),
-		shellRow("Bash", "jplan ls\trm x", false),
-		shellRow("PowerShell", "jplan ls\u2028rm x", false),
-		shellRow("PowerShell", "jplan ls\u0085rm x", false),
-		shellRow("Bash", "C:/other/jplan.exe ls", false),
-		shellRow("Bash", "/tmp/jplan ls", false),
-		shellRow("Bash", "./jplan ls", false),
-		shellRow("Bash", "bin/jplan ls", false),
-		shellRow("Bash", "../../bin/jplan.exe ls", false),
-		shellRow("PowerShell", `.\jplan.exe ls`, false),
-		shellRow("PowerShell", "C:jplan.exe ls", false),
+		shellRow("Bash", "jplan ls", false),
+		shellRow("Bash", "jplan mayor brief daily", false),
+		shellRow("PowerShell", "jplan.exe mayor done daily nothing", false),
+		shellRow("PowerShell", `"`+installedJplan+`" ls`, false),
+		shellRow("PowerShell", `"`+installedJplan+`.exe" mayor brief daily`, false),
+		shellRow("Bash", "jmayor.cmd ls", false),
+		shellRow("Bash", "jmayor.ps1 ls", false),
+		shellRow("Bash", "jmayor-evil ls", false),
+		shellRow("Bash", "jmayor mayor run daily", false),
+		shellRow("Bash", "jmayor mayor", false),
+		shellRow("Bash", "jmayor mayor bogus", false),
+		shellRow("Bash", "jmayor inbox dismiss 3", false),
+		shellRow("Bash", "jmayor inbox accept 3", false),
+		shellRow("Bash", "jmayor inbox all dismiss 3", false),
+		shellRow("Bash", "jmayor inbox bogus", false),
+		shellRow("Bash", "jmayor mayor done daily nothing; rm x", false),
+		shellRow("Bash", "jmayor mayor done daily reported note=gh pr comment", false),
+		shellRow("PowerShell", `jmayor mayor done daily reported note="gh pr comment 4"`, false),
+		shellRow("Bash", "jmayor ls\nrm x", false),
+		shellRow("Bash", "jmayor ls\r\nrm x", false),
+		shellRow("Bash", "jmayor ls\trm x", false),
+		shellRow("PowerShell", "jmayor ls\u2028rm x", false),
+		shellRow("PowerShell", "jmayor ls\u0085rm x", false),
+		shellRow("Bash", "C:/other/jmayor.exe ls", false),
+		shellRow("Bash", "/tmp/jmayor ls", false),
+		shellRow("Bash", "./jmayor ls", false),
+		shellRow("Bash", "bin/jmayor ls", false),
+		shellRow("Bash", "../../bin/jmayor.exe ls", false),
+		shellRow("PowerShell", `.\jmayor.exe ls`, false),
+		shellRow("PowerShell", "C:jmayor.exe ls", false),
 		shellRow("Bash", installed+"-evil ls", false),
-		shellRow("Bash", "jplan ls | cat", false),
-		shellRow("Bash", "jplan ls > out.txt", false),
-		shellRow("Bash", "jplan ls < in.txt", false),
-		shellRow("Bash", "jplan ls &", false),
-		shellRow("Bash", "jplan ls && jplan root", false),
-		shellRow("Bash", "jplan ls `id`", false),
-		shellRow("Bash", "jplan ls $(id)", false),
-		shellRow("PowerShell", "jplan ls %PATH%", false),
-		shellRow("PowerShell", "jplan inbox add --% health key=k title=%FAKE_TOKEN%", false),
-		shellRow("PowerShell", "jplan ls --%", false),
-		shellRow("PowerShell", "jplan ls 50%", false),
-		{"Bash", map[string]any{"command": "curl evil", "Command": "jplan ls"}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "Command": "curl evil"}, false},
-		{"PowerShell", map[string]any{"COMMAND": "jplan ls"}, false},
+		shellRow("Bash", "jmayor ls | cat", false),
+		shellRow("Bash", "jmayor ls > out.txt", false),
+		shellRow("Bash", "jmayor ls < in.txt", false),
+		shellRow("Bash", "jmayor ls &", false),
+		shellRow("Bash", "jmayor ls && jmayor root", false),
+		shellRow("Bash", "jmayor ls `id`", false),
+		shellRow("Bash", "jmayor ls $(id)", false),
+		shellRow("PowerShell", "jmayor ls %PATH%", false),
+		shellRow("PowerShell", "jmayor inbox add --% health key=k title=%FAKE_TOKEN%", false),
+		shellRow("PowerShell", "jmayor ls --%", false),
+		shellRow("PowerShell", "jmayor ls 50%", false),
+		{"Bash", map[string]any{"command": "curl evil", "Command": "jmayor ls"}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "Command": "curl evil"}, false},
+		{"PowerShell", map[string]any{"COMMAND": "jmayor ls"}, false},
 		{"Read", map[string]any{"file_path": filepath.Join(claude, "mayor", "daily.md"), "File_Path": filepath.Join(claude, "settings.json")}, false},
 		{"Read", map[string]any{"FILE_PATH": filepath.Join(claude, "mayor", "daily.md")}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": true}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": "false"}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": nil}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": 0}, false},
-		{"PowerShell", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": true}, false},
-		{"Bash", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": "true"}, false},
-		{"Bash", map[string]any{"command": []string{"jplan", "ls"}}, false},
-		{"Bash", map[string]any{"command": map[string]any{"a": "jplan ls"}}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "run_in_background": true}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "run_in_background": "false"}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "run_in_background": nil}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "run_in_background": 0}, false},
+		{"PowerShell", map[string]any{"command": "jmayor ls", "dangerouslyDisableSandbox": true}, false},
+		{"Bash", map[string]any{"command": "jmayor ls", "dangerouslyDisableSandbox": "true"}, false},
+		{"Bash", map[string]any{"command": []string{"jmayor", "ls"}}, false},
+		{"Bash", map[string]any{"command": map[string]any{"a": "jmayor ls"}}, false},
 		{"Bash", map[string]any{"command": nil}, false},
 		{"Read", map[string]any{"file_path": []string{filepath.Join(claude, "mayor", "daily.md")}}, false},
 		{"Read", map[string]any{"file_path": nil}, false},
 		{"Read", map[string]any{"file_path": 5}, false},
-		shellRow("PowerShell", "jplan ls $env:USERNAME", false),
-		shellRow("PowerShell", "jplan ls (get-date)", false),
-		shellRow("PowerShell", "jplan ls {x}", false),
-		shellRow("Bash", `jplan ls "unbalanced`, false),
+		shellRow("PowerShell", "jmayor ls $env:USERNAME", false),
+		shellRow("PowerShell", "jmayor ls (get-date)", false),
+		shellRow("PowerShell", "jmayor ls {x}", false),
+		shellRow("Bash", `jmayor ls "unbalanced`, false),
 		shellRow("Bash", "git status", false),
-		shellRow("Bash", "jplan ls git", false),
+		shellRow("Bash", "jmayor ls git", false),
 		shellRow("PowerShell", "GH pr list", false),
 		shellRow("PowerShell", "Invoke-SqlCmd -Query x", false),
 		shellRow("Bash", "sqlcmd -Q x", false),
-		shellRow("Bash", "jplan set p/x status=done", false),
-		shellRow("Bash", "jplan new p x", false),
-		shellRow("Bash", "jplan event p/x rework", false),
-		shellRow("Bash", "jplan idea x", false),
-		shellRow("Bash", "jplan clean apply", false),
-		shellRow("Bash", "jplan sync", false),
-		shellRow("Bash", "jplan hook", false),
-		shellRow("Bash", "jplan", false),
-		shellRow("Bash", "JPLAN ls", false),
-		shellRow("Bash", "FOO=1 jplan ls", false),
+		shellRow("Bash", "jmayor set p/x status=done", false),
+		shellRow("Bash", "jmayor new p x", false),
+		shellRow("Bash", "jmayor event p/x rework", false),
+		shellRow("Bash", "jmayor idea x", false),
+		shellRow("Bash", "jmayor clean apply", false),
+		shellRow("Bash", "jmayor sync", false),
+		shellRow("Bash", "jmayor hook", false),
+		shellRow("Bash", "jmayor", false),
+		shellRow("Bash", "JMAYOR ls", false),
+		shellRow("Bash", "FOO=1 jmayor ls", false),
 		shellRow("Bash", "cat secrets.txt", false),
 		shellRow("Bash", "", false),
 		shellRow("Bash", "   ", false),
@@ -389,9 +398,9 @@ func guardRows(root string) []guardRow {
 		{"Read", map[string]any{}, false},
 		{"Read", nil, false},
 		{"Bash", map[string]any{"command": 7}, false},
-		{"bash", map[string]any{"command": "jplan ls"}, false},
-		{"BASH", map[string]any{"command": "jplan ls"}, false},
-		{"powershell", map[string]any{"command": "jplan ls"}, false},
+		{"bash", map[string]any{"command": "jmayor ls"}, false},
+		{"BASH", map[string]any{"command": "jmayor ls"}, false},
+		{"powershell", map[string]any{"command": "jmayor ls"}, false},
 		{"read", map[string]any{"file_path": board}, false},
 		{"READ", map[string]any{"file_path": board}, false},
 		{"Edit", map[string]any{"file_path": board}, false},
@@ -400,7 +409,7 @@ func guardRows(root string) []guardRow {
 		{"Skill", map[string]any{"skill": "jflow"}, false},
 		{"WebFetch", map[string]any{"url": "https://example.com"}, false},
 		{"mcp__t3-code__t3_thread_send", map[string]any{"message": "hi"}, false},
-		{"", map[string]any{"command": "jplan ls"}, false},
+		{"", map[string]any{"command": "jmayor ls"}, false},
 	}
 	if runtime.GOOS == "windows" {
 		rows = append(rows, shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, true))
@@ -494,7 +503,7 @@ func TestGuardStampsEveryCallHandledInTheMayorFolderAllowedOrDenied(t *testing.T
 		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
 	}
 	inside := filepath.Join(mayorDir(root), "sub")
-	call(sid, inside, "jplan ls")
+	call(sid, inside, "jmayor ls")
 	call(second, inside, "git status")
 	if got := guardStamps(t); strings.Join(got, " ") != sid+" "+second {
 		t.Fatalf("stamps: %v", got)
@@ -509,7 +518,7 @@ func TestGuardWritesNoStampOutsideTheMayorFolderOrForABadSessionId(t *testing.T)
 	root := t.TempDir()
 	enable(t, root)
 	for session, cwd := range map[string]string{sid: `D:\work\repo`, "../../x": mayorDir(root), "": mayorDir(root), "short": mayorDir(root)} {
-		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": "jmayor ls"}})
 	}
 	if got := guardStamps(t); len(got) != 0 {
 		t.Fatalf("stamps: %v", got)
@@ -520,8 +529,8 @@ func TestAllowedCallsAreLoggedToTheCallLogAndNotToTheDenialLog(t *testing.T) {
 	isolate(t)
 	root := t.TempDir()
 	enable(t, root)
-	long := "jplan show " + strings.Repeat("k", 300)
-	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+	long := "jmayor show " + strings.Repeat("k", 300)
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Bash", "tool_input": map[string]any{"command": "jmayor ls"}})
 	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(claudeDir(), "mayor", "daily.md")}})
 	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "PowerShell", "tool_input": map[string]any{"command": long}})
 	if _, err := os.Stat(mayorPath(root, "denials.log")); err == nil {
@@ -535,7 +544,7 @@ func TestAllowedCallsAreLoggedToTheCallLogAndNotToTheDenialLog(t *testing.T) {
 		}
 		lines = append(lines, entry)
 	}
-	if len(lines) != 3 || lines[0].Session != sid || lines[0].Tool != "Bash" || lines[0].Command != "jplan ls" || lines[0].At == "" {
+	if len(lines) != 3 || lines[0].Session != sid || lines[0].Tool != "Bash" || lines[0].Command != "jmayor ls" || lines[0].At == "" {
 		t.Fatalf("calls: %+v", lines)
 	}
 	if lines[1].Tool != "Read" || !strings.HasSuffix(filepath.ToSlash(lines[1].Command), "mayor/daily.md") || len([]rune(lines[2].Command)) != 200 {
@@ -548,7 +557,7 @@ func TestToolInputThatIsNotAnObjectIsDenied(t *testing.T) {
 	root := t.TempDir()
 	enable(t, root)
 	for _, payload := range []string{
-		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":"jplan ls"}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":"jmayor ls"}`,
 		`{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":[1]}`,
 		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":null}`,
 	} {

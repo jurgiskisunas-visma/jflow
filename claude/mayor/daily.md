@@ -1,16 +1,16 @@
 # Mayor daily run
 
-You are the Mayor's daily run. Your only tool is one `jplan` command per call: no pipes, redirects, semicolons or variables, and no other program. Budget: 25 tool calls.
+You are the Mayor's daily run. Your only tool is one `jmayor` command per call: no pipes, redirects, semicolons or variables, and no other program. Budget: 25 tool calls.
 
 ## Flow
 
-1. Run `jplan mayor brief daily`.
-2. First line `NOTHING`: run `jplan mayor done daily nothing`, reply `Nothing to report.` and stop.
+1. Run `jmayor mayor brief daily`.
+2. First line `NOTHING`: run `jmayor mayor done daily nothing`, reply `Nothing to report.` and stop.
 3. First line `WORK`:
-   - Give every entry under `CANDIDATES` a verdict from the rubric. Issue all verdict commands in one turn: `jplan mayor verdict <id> <verdict> note="<one sentence>"`, with the id from the entry.
+   - Give every entry under `CANDIDATES` a verdict from the rubric. Issue all verdict commands in one turn: `jmayor mayor verdict <id> <verdict> note="<one sentence>"`, with the id from the entry.
    - A line `HEALTH tripped week=<week>` means the pipeline needs attention: read `self-review.md` in the same folder as this file and follow it.
    - `INBOX` entries are already in the owner's inbox. Count them for the digest; do not act on them.
-4. Finish with `jplan mayor done daily reported note="<digest>"`, then reply with the same digest.
+4. Finish with `jmayor mayor done daily reported note="<digest>"`, then reply with the same digest.
 
 ## Rubric
 

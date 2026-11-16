@@ -1,14 +1,14 @@
 # Installs, inspects and removes the Mayor (opt-in ledger watcher). Safe to re-run; install.ps1 is not involved.
 #
-#   pwsh -NoProfile -File mayor-setup.ps1 -Action install -Runner t3     build jplan, register the hooks, seed the config, register the tick;
-#                                                                        runner claude also registers the daily run and writes the guard,
-#                                                                        runner t3 prints the T3 steps instead
+#   pwsh -NoProfile -File mayor-setup.ps1 -Action install -Runner t3     build jmayor (hooks, tasks, guard) and jplan (session linking), register the hooks,
+#                                                                        seed the config, register the tick; runner claude also registers the daily run and
+#                                                                        writes the guard, runner t3 prints the T3 steps instead
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action guard                  write the guard file (runner t3: only after the T3 schedule exists)
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action status                 what is installed and whether it works
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action remove                 undo install; data under <root>/_mayor stays
 #
 # -Source is the jflow checkout, -ClaudeHome and -Root redirect the install (tests use a temp folder),
-# -SkipBuild keeps the installed jplan, -SkipSchedule leaves the OS scheduler alone.
+# -SkipBuild keeps the installed binaries, -SkipSchedule leaves the OS scheduler alone.
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -35,14 +35,22 @@ $Root = [IO.Path]::GetFullPath($Root)
 
 $bin = Join-Path $ClaudeHome 'bin'
 $jplan = Join-Path $bin ($IsWindows ? 'jplan.exe' : 'jplan')
+$jmayorName = $IsWindows ? 'jmayor.exe' : 'jmayor'
+$jmayor = Join-Path $bin $jmayorName
 $backups = Join-Path $ClaudeHome 'backups/jmayor'
 $mayorHome = Join-Path $ClaudeHome 'mayor'
 $settingsPath = Join-Path $ClaudeHome 'settings.json'
 $mayorRoot = Join-Path $Root '_mayor'
 $configPath = Join-Path $mayorRoot 'config.json'
 $guardFile = Join-Path $mayorRoot 'run/.claude/settings.json'
-$hookCommand = '"' + ($ClaudeHome -replace '\\', '/') + '/bin/jplan" hook'
+$hookCommand = ($ClaudeHome -replace '\\', '/') + "/bin/$jmayorName hook"
 $hookEvents = 'SessionStart', 'Stop'
+
+function Assert-HookPath {
+    if ($ClaudeHome -match '[\s"'']') {
+        throw "ClaudeHome '$ClaudeHome' contains a space or a quote, so the hook command cannot be registered unquoted (PowerShell rejects a quoted program path followed by an argument). Use a path without either. Nothing was changed."
+    }
+}
 
 function Read-Settings {
     $text = if (Test-Path $settingsPath) { Get-Content $settingsPath -Raw } else { '' }
@@ -54,21 +62,21 @@ function Save-Settings($settings) {
     $settings | ConvertTo-Json -Depth 30 | Set-Content $settingsPath -Encoding utf8
 }
 
-function Test-JplanHook($entry) { @($entry.hooks | Where-Object { $_.command -match 'jplan"? hook$' }).Count -gt 0 }
+function Test-MayorHook($entry) { @($entry.hooks | Where-Object { $_.command -match '(jmayor(\.exe)?|jplan") hook$' }).Count -gt 0 }
 
-function Add-JplanHooks($settings) {
+function Add-MayorHooks($settings) {
     if (-not $settings.hooks) { $settings.hooks = @{} }
     foreach ($hookEvent in $hookEvents) {
         $entry = @{ hooks = @(@{ type = 'command'; command = $hookCommand }) }
         if ($hookEvent -eq 'SessionStart') { $entry.matcher = 'startup|resume' }
-        $settings.hooks[$hookEvent] = @(@($settings.hooks[$hookEvent]) | Where-Object { $_ -and -not (Test-JplanHook $_) }) + $entry
+        $settings.hooks[$hookEvent] = @(@($settings.hooks[$hookEvent]) | Where-Object { $_ -and -not (Test-MayorHook $_) }) + $entry
     }
 }
 
-function Remove-JplanHooks($settings) {
+function Remove-MayorHooks($settings) {
     foreach ($hookEvent in $hookEvents) {
         if (-not $settings.hooks -or -not $settings.hooks.ContainsKey($hookEvent)) { continue }
-        $kept = @(@($settings.hooks[$hookEvent]) | Where-Object { $_ -and -not (Test-JplanHook $_) })
+        $kept = @(@($settings.hooks[$hookEvent]) | Where-Object { $_ -and -not (Test-MayorHook $_) })
         if ($kept.Count) { $settings.hooks[$hookEvent] = $kept } else { $settings.hooks.Remove($hookEvent) }
     }
     if ($settings.hooks -and -not $settings.hooks.Count) { $settings.Remove('hooks') }
@@ -79,18 +87,20 @@ function Find-Go {
     $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 }
 
-function Install-Jplan {
+function Install-Binaries {
     $go = Find-Go
     if (-not $go) { throw 'Go is missing; install it (https://go.dev/dl) or pass -SkipBuild' }
     $jplanSource = Join-Path $Source 'jplan'
-    if ($PSCmdlet.ShouldProcess($jplan, 'test and build jplan')) {
+    if ($PSCmdlet.ShouldProcess("$jmayor and $jplan", 'test and build jmayor and jplan')) {
         & $go test -C $jplanSource ./... | Select-Object -Last 1 | Write-Host
         if ($LASTEXITCODE -ne 0) { throw 'jplan tests failed; nothing was changed' }
         New-Item -ItemType Directory -Force $bin, $backups | Out-Null
         $kept = Join-Path $backups (Split-Path $jplan -Leaf)
         if ((Test-Path $jplan) -and -not (Test-Path $kept)) { Copy-Item $jplan $kept }
-        & $go build -C $jplanSource -ldflags '-s -w' -o $jplan .
-        if ($LASTEXITCODE -ne 0) { throw 'jplan build failed' }
+        foreach ($target in $jmayor, $jplan) {
+            & $go build -C $jplanSource -ldflags '-s -w' -o $target .
+            if ($LASTEXITCODE -ne 0) { throw "build of $target failed" }
+        }
     }
 }
 
@@ -112,7 +122,9 @@ function Get-EffectiveRunner {
 }
 
 function Register-JmayorTask([string]$name, [string]$arguments, $trigger, [int]$limitMinutes, [string]$schedule) {
-    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$jplan`" $arguments"
+    $commandLine = "--headless `"$jmayor`" $arguments"
+    Write-Host "task $name runs: conhost.exe $commandLine"
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $commandLine
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes $limitMinutes)
     if ($PSCmdlet.ShouldProcess($name, 'register scheduled task')) {
         Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
@@ -163,8 +175,9 @@ Runner t3: set up the daily run in T3 Code once.
 }
 
 function Invoke-Install {
-    Step 'jplan'
-    if ($SkipBuild) { Write-Host 'skipped  build (-SkipBuild)' } else { Install-Jplan }
+    Assert-HookPath
+    Step 'jmayor and jplan'
+    if ($SkipBuild) { Write-Host 'skipped  build (-SkipBuild)' } else { Install-Binaries }
 
     Step 'Mayor files'
     if ($PSCmdlet.ShouldProcess($mayorHome, 'copy claude/mayor')) {
@@ -179,7 +192,7 @@ function Invoke-Install {
             Copy-Item $settingsPath (Join-Path $backups 'settings.json')
         }
         $settings = Read-Settings
-        Add-JplanHooks $settings
+        Add-MayorHooks $settings
         Save-Settings $settings
         Write-Host 'registered SessionStart and Stop hooks'
     }
@@ -198,14 +211,15 @@ function Invoke-Install {
         if ($runnerNow -eq 'claude') { Register-DailyTask } else { Unregister-JmayorTask $dailyTask }
     } else {
         Write-Host 'add to your crontab:'
-        Write-Host '*/10 * * * * $HOME/.claude/bin/jplan sync'
-        if ($runnerNow -eq 'claude') { Write-Host '30 8 * * 1-5 $HOME/.claude/bin/jplan mayor run daily' }
+        Write-Host '*/10 * * * * $HOME/.claude/bin/jmayor sync'
+        if ($runnerNow -eq 'claude') { Write-Host '30 8 * * 1-5 $HOME/.claude/bin/jmayor mayor run daily' }
     }
 
     if ($runnerNow -eq 'claude') { Step 'Guard'; Write-GuardFile } else { Write-T3Steps }
 }
 
 function Invoke-Guard {
+    Assert-HookPath
     Step 'Guard'
     Write-GuardFile
 }
@@ -216,15 +230,15 @@ function Invoke-Remove {
     elseif ($IsWindows) { foreach ($name in $syncTask, $dailyTask) { Unregister-JmayorTask $name } }
 
     Step 'Hooks in settings.json'
-    if ((Test-Path $settingsPath) -and $PSCmdlet.ShouldProcess($settingsPath, 'remove the jplan hook entries')) {
+    if ((Test-Path $settingsPath) -and $PSCmdlet.ShouldProcess($settingsPath, 'remove the Mayor hook entries')) {
         $settings = Read-Settings
-        Remove-JplanHooks $settings
+        Remove-MayorHooks $settings
         Save-Settings $settings
-        Write-Host 'removed the jplan hook entries'
+        Write-Host 'removed the Mayor hook entries'
     }
 
     Step 'Files'
-    foreach ($path in $guardFile, $mayorHome) {
+    foreach ($path in $guardFile, $mayorHome, $jmayor) {
         if ((Test-Path $path) -and $PSCmdlet.ShouldProcess($path, 'delete')) { Remove-Item $path -Recurse -Force; Write-Host "deleted  $path" }
     }
     $kept = Join-Path $backups (Split-Path $jplan -Leaf)
@@ -248,19 +262,23 @@ function Measure-HookLatency {
     $previous = $env:JPLAN_ROOT
     $env:JPLAN_ROOT = $probeRoot
     try {
-        '{"hook_event_name":"SessionEnd"}' | & $jplan hook 2>$null | Out-Null
-        $knows = $LASTEXITCODE -eq 0
-        $payload = '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"jplan ls"},"cwd":"."}'
+        $payload = '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"jmayor ls"},"cwd":"."}'
         $times = 1..20 | ForEach-Object {
             $watch = [Diagnostics.Stopwatch]::StartNew()
-            $payload | & $jplan hook 2>$null | Out-Null
+            $payload | & $jmayor hook 2>$null | Out-Null
             $watch.Elapsed.TotalMilliseconds
         }
-        [pscustomobject]@{ Knows = $knows; P95 = [math]::Round(($times | Sort-Object)[18]) }
+        [math]::Round(($times | Sort-Object)[18])
     } finally {
         $env:JPLAN_ROOT = $previous
         Remove-Item $probeRoot -Recurse -Force
     }
+}
+
+function Test-KnowsHook([string]$binary) {
+    if (-not (Test-Path $binary)) { return $false }
+    $output = '' | & $binary hook 2>&1 | Out-String
+    $output -notmatch 'unknown command'
 }
 
 function Get-TaskLine([string]$name) {
@@ -280,7 +298,7 @@ function Invoke-Status {
     Write-Output "config: $(if ($config) { "$configPath enabled=$($config.enabled) link=$($config.link)" } else { 'missing' })"
     Write-Output "runner: $(if ($config) { $config.runner } else { 'n/a' })"
     foreach ($hookEvent in $hookEvents) {
-        $registered = $settings.hooks -and $settings.hooks[$hookEvent] -and (@($settings.hooks[$hookEvent]) | Where-Object { Test-JplanHook $_ })
+        $registered = $settings.hooks -and $settings.hooks[$hookEvent] -and (@($settings.hooks[$hookEvent]) | Where-Object { Test-MayorHook $_ })
         Write-Output "hook ${hookEvent}: $(if ($registered) { 'registered' } else { 'not registered' })"
     }
     Write-Output "task ${syncTask}: $(Get-TaskLine $syncTask)"
@@ -289,10 +307,14 @@ function Invoke-Status {
     Write-Output "last sync: $(if ($state) { $state.syncedAt } else { 'never' })"
     Write-Output "last prune: $(if ($state -and $state.lastPrune) { $state.lastPrune } else { 'never' })"
     Write-Output "open inbox items: $(if ($inbox) { @($inbox.items | Where-Object state -eq 'open').Count } else { 0 })"
+    if (Test-Path $jmayor) {
+        Write-Output "jmayor present: yes"
+        Write-Output "jmayor hook p95 of 20 calls: $(Measure-HookLatency) ms"
+    } else {
+        Write-Output "jmayor present: no ($jmayor is missing; rerun install)"
+    }
     if (Test-Path $jplan) {
-        $probe = Measure-HookLatency
-        Write-Output "jplan knows hook: $(if ($probe.Knows) { 'yes' } else { 'no (rerun install)' })"
-        Write-Output "jplan hook p95 of 20 calls: $($probe.P95) ms"
+        Write-Output "jplan knows hook: $(if (Test-KnowsHook $jplan) { 'yes (session linking active)' } else { 'no (session linking inactive; rerun install)' })"
     } else {
         Write-Output "jplan knows hook: no ($jplan is missing)"
     }
