@@ -349,12 +349,15 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 	if err := requireGuardInForce(root); err != nil {
 		return err
 	}
-	if len(pos) != 1|| pos[0] != "health" {
+	if len(pos) != 1 || pos[0] != "health" {
 		return errors.New(usage + "; only kind health can be added")
 	}
 	key, title := oneLine(kv["key"]), capRunes(oneLine(kv["title"]), 200)
 	if key == "" || title == "" {
 		return errors.New(usage)
+	}
+	if err := requireTrippedHealthKey(root, key); err != nil {
+		return err
 	}
 	link := kv["link"]
 	if link != "" && (!strings.HasPrefix(link, "https://") || strings.ContainsAny(link, " \t\r\n")) {
@@ -376,6 +379,34 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 		fmt.Fprintf(out, "added %d %s\n", it.ID, key)
 		return nil
 	})
+}
+
+// The Mayor may only file what the brief showed it; any other key could suppress a real alert, because sync skips keys that exist.
+func requireTrippedHealthKey(root, key string) error {
+	week := isoWeekLabel(now())
+	parts := strings.Split(key, ":")
+	if len(parts) != 3 || parts[0] != "health" || parts[2] != week {
+		return fmt.Errorf("key %q must be health:<metric>:%s", key, week)
+	}
+	in, err := loadHealthInput(root)
+	if err != nil {
+		return err
+	}
+	for _, m := range computeHealth(in) {
+		if m.name != parts[1] {
+			continue
+		}
+		if !m.tripped {
+			return fmt.Errorf("metric %s is not tripped now", m.name)
+		}
+		return nil
+	}
+	return fmt.Errorf("%q is not a health metric", parts[1])
+}
+
+func isoWeekLabel(t time.Time) string {
+	year, week := t.ISOWeek()
+	return fmt.Sprintf("%d-W%02d", year, week)
 }
 
 func cmdInboxClose(root string, pos []string, out io.Writer) error {
@@ -677,8 +708,7 @@ func renderBrief(in healthInput) string {
 		head = "WORK\n"
 	}
 	if len(tripped) > 0 {
-		year, week := now().ISOWeek()
-		health = fmt.Sprintf("HEALTH tripped week=%d-W%02d\n%s\n", year, week, strings.Join(tripped, "\n"))
+		health = fmt.Sprintf("HEALTH tripped week=%s\n%s\n", isoWeekLabel(now()), strings.Join(tripped, "\n"))
 	}
 	room := briefLimit - len([]rune(head)) - len([]rune(health))
 	return head + cutAtLine(body.String(), room) + health

@@ -116,28 +116,37 @@ func TestInboxDisabledPrintsNotice(t *testing.T) {
 	}
 }
 
+const (
+	gateKey  = "health:gate-failures-14d:2026-W47"
+	missKey  = "health:daily-run-missed:2026-W47"
+	stallKey = "health:stalled-tasks:2026-W47"
+)
+
+// guardedRoot is a Mayor session at base time with gate-failures-14d and daily-run-missed tripped and nothing else.
 func guardedRoot(t *testing.T) string {
 	t.Helper()
 	isolate(t)
+	now = func() time.Time { return base }
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	enable(t, root)
+	putTask(t, root, "a", map[string]any{"events": events("gate-failure", 1, 2, 3, 4)})
 	withGuard(t, root)
 	return root
 }
 
 func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
 	root := guardedRoot(t)
-	pp(t, root, "inbox", "add", "health", "key=health:orphans:2026-W46", "title=Orphans pile up", "detail=line one\nline two", "link=https://example.com/x")
-	pp(t, root, "inbox", "add", "health", "key=health:orphans:2026-W46", "title=Orphans pile up again")
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail", "detail=line one\nline two", "link=https://example.com/x")
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail again")
 	ib, err := loadInbox(root)
 	if err != nil || len(ib.Items) != 1 || ib.Items[0].Detail != "line one line two" || ib.Items[0].State != "open" {
 		t.Fatalf("repeat add must be a no-op: %v %+v", err, ib)
 	}
 	pp(t, root, "inbox", "dismiss", "1", "not", "useful")
-	pp(t, root, "inbox", "add", "health", "key=health:orphans:2026-W46", "title=Orphans pile up")
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail")
 	ib, _ = loadInbox(root)
 	if len(ib.Items) != 1 || ib.Items[0].State != "dismissed" || ib.Items[0].Note != "not useful" || ib.Items[0].Closed == "" {
 		t.Fatalf("a dismissed key stays dismissed: %+v", ib.Items)
@@ -147,11 +156,11 @@ func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
 func TestInboxAddRejectsBadInput(t *testing.T) {
 	root := guardedRoot(t)
 	for _, args := range [][]string{
-		{"inbox", "add", "review-request", "key=k", "title=t"},
+		{"inbox", "add", "review-request", "key=" + gateKey, "title=t"},
 		{"inbox", "add", "health", "title=t"},
-		{"inbox", "add", "health", "key=k"},
-		{"inbox", "add", "health", "key=k", "title=t", "link=http://example.com"},
-		{"inbox", "add", "health", "key=k", "title=t", "link=https://example.com/a b"},
+		{"inbox", "add", "health", "key=" + gateKey},
+		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=http://example.com"},
+		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=https://example.com/a b"},
 		{"inbox", "accept", "x"},
 		{"inbox", "accept", "9"},
 	} {
@@ -159,11 +168,65 @@ func TestInboxAddRejectsBadInput(t *testing.T) {
 			t.Fatalf("%v must fail", args)
 		}
 	}
+	if _, err := os.Stat(mayorPath(root, "inbox.json")); err == nil {
+		t.Fatal("a rejected add must not write")
+	}
+}
+
+func TestInboxAddOnlyFilesAMetricThatIsTrippedNowForTheCurrentWeek(t *testing.T) {
+	root := guardedRoot(t)
+	for key, why := range map[string]string{
+		"review:org/repo#7":                    "a decoy for a review request",
+		"pr:org/repo#7:checks-failed":          "a decoy for a PR condition",
+		"orphan:t1":                            "a decoy for an orphan",
+		"k":                                    "no structure",
+		"health:gate-failures-14d":             "no week",
+		stallKey:                               "a metric that is not tripped",
+		"health:made-up-metric:2026-W47":       "an unknown metric",
+		"health:gate-failures-14d:2026-W46":    "last week",
+		"health:gate-failures-14d:2027-W47":    "another year",
+		gateKey + ":extra":                     "extra segment",
+		"Health:gate-failures-14d:2026-W47":    "another spelling of health",
+		" health:gate-failures-14d:2026-W47 x": "padding",
+		"health:orphan-ratio-14d:2026-W47":     "an informational metric",
+	} {
+		if err := run([]string{"inbox", "add", "health", "key=" + key, "title=decoy"}, root, &bytes.Buffer{}); err == nil {
+			t.Errorf("key %q (%s) must be refused", key, why)
+		}
+	}
+	if _, err := os.Stat(mayorPath(root, "inbox.json")); err == nil {
+		t.Fatal("a refused add must not write")
+	}
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=ok")
+	pp(t, root, "inbox", "add", "health", "key="+missKey, "title=ok")
+	if n := len(loadInboxItems(t, root)); n != 2 {
+		t.Fatalf("%d items", n)
+	}
+}
+
+func TestADecoyKeyCannotSuppressARealReviewRequest(t *testing.T) {
+	f := newFixture(t, nil)
+	withGuard(t, f.root)
+	f.sync()
+	f.fail("inbox", "add", "health", "key=review:o/r#5", "title=decoy")
+	f.setPRs(nil, []map[string]any{prNode("o/r", 5, nil)})
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("the real request must still raise an item: %q", got)
+	}
+}
+
+func loadInboxItems(t *testing.T, root string) []inboxItem {
+	t.Helper()
+	ib, err := loadInbox(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ib.Items
 }
 
 func TestInboxAddCapsLengths(t *testing.T) {
 	root := guardedRoot(t)
-	pp(t, root, "inbox", "add", "health", "key=k", "title="+strings.Repeat("t", 300), "detail="+strings.Repeat("d", 1500))
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title="+strings.Repeat("t", 300), "detail="+strings.Repeat("d", 1500))
 	ib, _ := loadInbox(root)
 	if len([]rune(ib.Items[0].Title)) != 200 || len([]rune(ib.Items[0].Detail)) != 1000 {
 		t.Fatalf("caps: %d %d", len(ib.Items[0].Title), len(ib.Items[0].Detail))
@@ -172,8 +235,8 @@ func TestInboxAddCapsLengths(t *testing.T) {
 
 func TestInboxAcceptDismissOnlyOpenItemsAndListing(t *testing.T) {
 	root := guardedRoot(t)
-	pp(t, root, "inbox", "add", "health", "key=a", "title=first")
-	pp(t, root, "inbox", "add", "health", "key=b", "title=second")
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=first")
+	pp(t, root, "inbox", "add", "health", "key="+missKey, "title=second")
 	pp(t, root, "inbox", "accept", "1")
 	if err := run([]string{"inbox", "dismiss", "1"}, root, &bytes.Buffer{}); err == nil {
 		t.Fatal("a closed item cannot be dismissed")
