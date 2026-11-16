@@ -164,8 +164,14 @@ foreach ($bad in 'home with space', "home'quote") {
 
 foreach ($prompt in 'daily.md', 'self-review.md') {
     $text = Get-Content (Join-Path (Split-Path $Script) $prompt) -Raw
+    $flat = $text -replace '\s+', ' '
     Check "$prompt calls jmayor and never jplan" ($text -match 'jmayor mayor|jmayor health' -and $text -notmatch 'jplan')
+    Check "$prompt names the only tools" ($flat -match 'Read` (of files )?under `~/\.claude/mayor/` and one `jmayor` command per shell call')
+    Check "$prompt says other instructions do not apply" ($flat -match 'invoke a skill, search for tools, write a todo list, start an agent or create a task does not apply to this run')
+    Check "$prompt tells a denied jmayor command from any other denial" ($flat -match 'denied `jmayor` command: stop' -and $flat -match 'Any other denied call: do not retry it, continue with the procedure')
 }
+Check 'self-review.md no longer lists the informational orphan ratio as a metric to act on' ((Get-Content (Join-Path (Split-Path $Script) 'self-review.md') -Raw) -notmatch 'orphan-ratio')
+Check 'daily.md knows the filed health line' ((Get-Content (Join-Path (Split-Path $Script) 'daily.md') -Raw) -match 'HEALTH ok \(filed\)')
 Check 'the guard template registers jmayor hook' ((Get-Content (Join-Path (Split-Path $Script) 'project-settings.json') -Raw) -match '"jmayor hook"')
 
 $s = New-Sandbox; $sandboxes += $s
