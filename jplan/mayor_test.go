@@ -13,14 +13,15 @@ import (
 // isolate points the Mayor's home-folder state at a temp folder and fails any external command that a test did not stub.
 func isolate(t *testing.T) {
 	t.Helper()
-	realState, realExec, realNow := stateDir, execCmd, now
+	realState, realClaude, realExec, realNow := stateDir, claudeDir, execCmd, now
 	home := t.TempDir()
-	stateDir = func() string { return filepath.Join(home, ".claude", "state", "jmayor") }
+	claudeDir = func() string { return filepath.Join(home, ".claude") }
+	stateDir = func() string { return filepath.Join(claudeDir(), "state", "jmayor") }
 	execCmd = func(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
 		t.Errorf("unexpected command %s %v", name, args)
 		return nil, os.ErrInvalid
 	}
-	t.Cleanup(func() { stateDir, execCmd, now = realState, realExec, realNow })
+	t.Cleanup(func() { stateDir, claudeDir, execCmd, now = realState, realClaude, realExec, realNow })
 }
 
 func writeConfig(t *testing.T, root string, cfg map[string]any) {

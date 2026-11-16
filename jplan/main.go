@@ -39,11 +39,12 @@ Statuses: todo, active, waiting, review, done, dropped.
 `
 
 var (
-	statuses = []string{"active", "review", "waiting", "todo", "done", "dropped"}
-	types    = []string{"implement", "investigate", "review"}
-	now      = func() time.Time { return time.Now() }
-	execCmd  = runCommand
-	stateDir = defaultStateDir
+	statuses  = []string{"active", "review", "waiting", "todo", "done", "dropped"}
+	types     = []string{"implement", "investigate", "review"}
+	now       = func() time.Time { return time.Now() }
+	execCmd   = runCommand
+	stateDir  = defaultStateDir
+	claudeDir = defaultClaudeDir
 )
 
 type exitError struct {

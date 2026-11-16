@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -188,34 +189,216 @@ func TestUnknownEventIsSilentAndUnreadablePayloadIsDenied(t *testing.T) {
 	}
 }
 
-func TestPreToolUseDeniesEverythingUntilTheGuardIsBuilt(t *testing.T) {
+type guardRow struct {
+	tool  string
+	input map[string]any
+	allow bool
+}
+
+func shellRow(tool, command string, allow bool) guardRow {
+	return guardRow{tool, map[string]any{"command": command}, allow}
+}
+
+func readRow(path string, allow bool) guardRow {
+	return guardRow{"Read", map[string]any{"file_path": path}, allow}
+}
+
+func guardRows(root string) []guardRow {
+	claude := claudeDir()
+	board := filepath.Join(root, "BOARD.md")
+	installed := filepath.ToSlash(filepath.Join(claude, "bin", "jplan"))
+	rows := []guardRow{
+		shellRow("Bash", "jplan mayor brief daily", true),
+		shellRow("PowerShell", "jplan mayor brief daily", true),
+		shellRow("Bash", "jplan mayor verdict abc nothing", true),
+		shellRow("Bash", `jplan mayor verdict abc unfinished note="has a dirty tree"`, true),
+		shellRow("Bash", `jplan mayor done daily reported note="Two reviews are waiting"`, true),
+		shellRow("Bash", "jplan mayor done daily nothing", true),
+		shellRow("Bash", "jplan inbox", true),
+		shellRow("Bash", "jplan inbox all", true),
+		shellRow("Bash", "jplan inbox add health key=health:x title=t", true),
+		shellRow("Bash", "jplan health", true),
+		shellRow("Bash", "jplan show p/x", true),
+		shellRow("Bash", "jplan ls all", true),
+		shellRow("Bash", "jplan stats last=5", true),
+		shellRow("Bash", "jplan root", true),
+		shellRow("Bash", "jplan.exe ls", true),
+		shellRow("PowerShell", `"`+installed+`" ls`, true),
+		shellRow("PowerShell", `"`+installed+`.exe" ls`, true),
+		readRow(board, true),
+		readRow(filepath.Join(claude, "mayor", "daily.md"), true),
+		readRow(filepath.Join(claude, "mayor", "sub", "..", "self-review.md"), true),
+		readRow(filepath.Join(claude, "mayor"), true),
+
+		shellRow("Bash", "jplan mayor run daily", false),
+		shellRow("Bash", "jplan mayor", false),
+		shellRow("Bash", "jplan mayor bogus", false),
+		shellRow("Bash", "jplan inbox dismiss 3", false),
+		shellRow("Bash", "jplan inbox accept 3", false),
+		shellRow("Bash", "jplan inbox all dismiss 3", false),
+		shellRow("Bash", "jplan inbox bogus", false),
+		shellRow("Bash", "jplan mayor done daily nothing; rm x", false),
+		shellRow("Bash", "jplan mayor done daily reported note=gh pr comment", false),
+		shellRow("PowerShell", `jplan mayor done daily reported note="gh pr comment 4"`, false),
+		shellRow("Bash", "jplan ls\nrm x", false),
+		shellRow("Bash", "jplan ls\r\nrm x", false),
+		shellRow("Bash", "jplan ls\trm x", false),
+		shellRow("PowerShell", "jplan ls\u2028rm x", false),
+		shellRow("PowerShell", "jplan ls\u0085rm x", false),
+		shellRow("Bash", "C:/other/jplan.exe ls", false),
+		shellRow("Bash", "/tmp/jplan ls", false),
+		shellRow("Bash", "./jplan ls", false),
+		shellRow("Bash", "bin/jplan ls", false),
+		shellRow("Bash", "../../bin/jplan.exe ls", false),
+		shellRow("PowerShell", `.\jplan.exe ls`, false),
+		shellRow("PowerShell", "C:jplan.exe ls", false),
+		shellRow("Bash", installed+"-evil ls", false),
+		shellRow("Bash", "jplan ls | cat", false),
+		shellRow("Bash", "jplan ls > out.txt", false),
+		shellRow("Bash", "jplan ls < in.txt", false),
+		shellRow("Bash", "jplan ls &", false),
+		shellRow("Bash", "jplan ls && jplan root", false),
+		shellRow("Bash", "jplan ls `id`", false),
+		shellRow("Bash", "jplan ls $(id)", false),
+		shellRow("PowerShell", "jplan ls $env:USERNAME", false),
+		shellRow("PowerShell", "jplan ls (get-date)", false),
+		shellRow("PowerShell", "jplan ls {x}", false),
+		shellRow("Bash", `jplan ls "unbalanced`, false),
+		shellRow("Bash", "git status", false),
+		shellRow("Bash", "jplan ls git", false),
+		shellRow("PowerShell", "GH pr list", false),
+		shellRow("PowerShell", "Invoke-SqlCmd -Query x", false),
+		shellRow("Bash", "sqlcmd -Q x", false),
+		shellRow("Bash", "jplan set p/x status=done", false),
+		shellRow("Bash", "jplan new p x", false),
+		shellRow("Bash", "jplan event p/x rework", false),
+		shellRow("Bash", "jplan idea x", false),
+		shellRow("Bash", "jplan clean apply", false),
+		shellRow("Bash", "jplan sync", false),
+		shellRow("Bash", "jplan hook", false),
+		shellRow("Bash", "jplan", false),
+		shellRow("Bash", "JPLAN ls", false),
+		shellRow("Bash", "FOO=1 jplan ls", false),
+		shellRow("Bash", "cat secrets.txt", false),
+		shellRow("Bash", "", false),
+		shellRow("Bash", "   ", false),
+		readRow(filepath.Join(claude, "mayor", "..", "settings.json"), false),
+		readRow(filepath.Join(claude, "mayor", "sub", "..", "..", "settings.json"), false),
+		readRow(filepath.Join(claude, "mayor-evil", "x.md"), false),
+		readRow(filepath.Join(root, "OTHER.md"), false),
+		readRow(filepath.Join(root, "BOARD.md.bak"), false),
+		readRow(filepath.Join(board, "..", "p", "x", "task.json"), false),
+		readRow(filepath.Join(claude, "settings.json"), false),
+		readRow("BOARD.md", false),
+		readRow("", false),
+		{"Read", map[string]any{}, false},
+		{"Read", nil, false},
+		{"Bash", map[string]any{"command": 7}, false},
+		{"bash", map[string]any{"command": "jplan ls"}, false},
+		{"BASH", map[string]any{"command": "jplan ls"}, false},
+		{"powershell", map[string]any{"command": "jplan ls"}, false},
+		{"read", map[string]any{"file_path": board}, false},
+		{"READ", map[string]any{"file_path": board}, false},
+		{"Edit", map[string]any{"file_path": board}, false},
+		{"Write", map[string]any{"file_path": board, "content": "x"}, false},
+		{"Agent", map[string]any{}, false},
+		{"Skill", map[string]any{"skill": "jflow"}, false},
+		{"WebFetch", map[string]any{"url": "https://example.com"}, false},
+		{"mcp__t3-code__t3_thread_send", map[string]any{"message": "hi"}, false},
+		{"", map[string]any{"command": "jplan ls"}, false},
+	}
+	if runtime.GOOS == "windows" {
+		rows = append(rows, readRow(strings.ToUpper(board), true), shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, true))
+	} else {
+		rows = append(rows, readRow(strings.ToUpper(board), false), shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, false))
+	}
+	return rows
+}
+
+func TestGuardAllowlistTable(t *testing.T) {
 	isolate(t)
 	root := t.TempDir()
 	enable(t, root)
-	calls := []map[string]any{
-		{"tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(root, "BOARD.md")}},
-		{"tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}},
-		{"tool_name": "PowerShell", "tool_input": map[string]any{"command": "jplan mayor brief daily"}},
-		{"tool_name": "Edit", "tool_input": map[string]any{"file_path": "x"}},
-		{"tool_name": "Agent", "tool_input": map[string]any{}},
-		{"tool_name": "mcp__t3-code__t3_thread_send", "tool_input": map[string]any{"message": "hi"}},
-		{"tool_name": "Read"},
+	rows := guardRows(root)
+	if len(rows) < 25 {
+		t.Fatalf("the guard table has %d rows, want at least 25", len(rows))
 	}
-	for _, call := range calls {
-		call["hook_event_name"] = "PreToolUse"
-		out, err := fire(t, root, call)
-		if exitCode(t, err) != 2 || out != "" || !strings.Contains(err.Error(), "jmayor guard") {
-			t.Fatalf("%v: out=%q err=%v", call["tool_name"], out, err)
+	denied := 0
+	for _, row := range rows {
+		ev := map[string]any{"hook_event_name": "PreToolUse", "tool_name": row.tool}
+		if row.input != nil {
+			ev["tool_input"] = row.input
+		}
+		out, err := fire(t, root, ev)
+		if row.allow {
+			if err != nil || out != allowDecision {
+				t.Errorf("%s %v must be allowed: out=%q err=%v", row.tool, row.input, out, err)
+			}
+			continue
+		}
+		denied++
+		if out != "" || err == nil || exitCode(t, err) != 2 || !strings.HasPrefix(err.Error(), "jmayor guard: ") {
+			t.Errorf("%s %v must be denied: out=%q err=%v", row.tool, row.input, out, err)
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(readFile(t, mayorPath(root, "denials.log"))), "\n")
-	if len(lines) != len(calls) {
-		t.Fatalf("%d denials logged for %d calls", len(lines), len(calls))
+	if len(lines) != denied {
+		t.Fatalf("%d denials logged for %d denied calls", len(lines), denied)
 	}
-	var first struct{ At, Tool, Reason, Input string }
-	json.Unmarshal([]byte(lines[0]), &first)
-	if first.Tool != "Read" || first.At == "" || first.Reason == "" || !strings.Contains(first.Input, "BOARD.md") {
-		t.Fatalf("denial line: %s", lines[0])
+}
+
+func TestAllowDecisionIsTheDocumentedJSON(t *testing.T) {
+	var decision struct {
+		HookSpecificOutput struct {
+			HookEventName            string `json:"hookEventName"`
+			PermissionDecision       string `json:"permissionDecision"`
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(allowDecision), &decision); err != nil {
+		t.Fatal(err)
+	}
+	if got := decision.HookSpecificOutput; got.HookEventName != "PreToolUse" || got.PermissionDecision != "allow" || got.PermissionDecisionReason != "jmayor allowlist" {
+		t.Fatalf("decision: %+v", got)
+	}
+}
+
+func TestDeniedCallIsLoggedWithToolReasonAndInput(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "git status"}})
+	var line struct{ At, Tool, Reason, Input string }
+	json.Unmarshal([]byte(strings.TrimSpace(readFile(t, mayorPath(root, "denials.log")))), &line)
+	if line.Tool != "Bash" || line.At == "" || !strings.Contains(line.Reason, "git") || !strings.Contains(line.Input, "git status") {
+		t.Fatalf("denial line: %+v", line)
+	}
+}
+
+func TestAllowedCallIsNotLogged(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+	if _, err := os.Stat(mayorPath(root, "denials.log")); err == nil {
+		t.Fatal("an allowed call must not be logged")
+	}
+}
+
+func TestToolInputThatIsNotAnObjectIsDenied(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	for _, payload := range []string{
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":"jplan ls"}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":[1]}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":null}`,
+	} {
+		var out bytes.Buffer
+		err := cmdHook(root, strings.NewReader(payload), &out)
+		if out.Len() != 0 || exitCode(t, err) != 2 {
+			t.Fatalf("%s: out=%q err=%v", payload, out.String(), err)
+		}
 	}
 }
 
@@ -231,6 +414,25 @@ func TestDisabledGuardDeniesAndLongInputIsCut(t *testing.T) {
 	json.Unmarshal([]byte(strings.TrimSpace(readFile(t, mayorPath(root, "denials.log")))), &line)
 	if len([]rune(line.Input)) != 200 {
 		t.Fatalf("input cut to %d runes", len([]rune(line.Input)))
+	}
+}
+
+func TestDisabledGuardDeniesEvenAllowlistedCalls(t *testing.T) {
+	isolate(t)
+	for name, cfg := range map[string]map[string]any{"absent": nil, "disabled": {"enabled": false}, "broken": {"enabled": "yes"}} {
+		root := t.TempDir()
+		if cfg != nil {
+			writeConfig(t, root, cfg)
+		}
+		for _, row := range guardRows(root) {
+			if !row.allow {
+				continue
+			}
+			ev := map[string]any{"hook_event_name": "PreToolUse", "tool_name": row.tool, "tool_input": row.input}
+			if out, err := fire(t, root, ev); out != "" || exitCode(t, err) != 2 {
+				t.Fatalf("%s: %s %v must be denied: out=%q err=%v", name, row.tool, row.input, out, err)
+			}
+		}
 	}
 }
 

@@ -50,10 +50,12 @@ func mayorPath(root string, parts ...string) string {
 
 func mayorDir(root string) string { return mayorPath(root, "run") }
 
-func defaultStateDir() string {
+func defaultClaudeDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "jmayor")
+	return filepath.Join(home, ".claude")
 }
+
+func defaultStateDir() string { return filepath.Join(defaultClaudeDir(), "state", "jmayor") }
 
 func runCommand(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	if timeout <= 0 {
@@ -178,20 +180,27 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-func underDir(path, dir string) bool {
-	p, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	d, err := filepath.Abs(dir)
-	if err != nil {
-		return false
+func comparablePaths(a, b string) (string, string, bool) {
+	pa, errA := filepath.Abs(a)
+	pb, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return "", "", false
 	}
 	if runtime.GOOS == "windows" {
-		p, d = strings.ToLower(p), strings.ToLower(d)
+		pa, pb = strings.ToLower(pa), strings.ToLower(pb)
 	}
+	return pa, pb, true
+}
+
+func samePath(a, b string) bool {
+	pa, pb, ok := comparablePaths(a, b)
+	return ok && pa == pb
+}
+
+func underDir(path, dir string) bool {
+	p, d, ok := comparablePaths(path, dir)
 	sep := string(filepath.Separator)
-	return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, sep)+sep)
+	return ok && (p == d || strings.HasPrefix(p, strings.TrimSuffix(d, sep)+sep))
 }
 
 func capRunes(s string, n int) string {
