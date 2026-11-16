@@ -193,6 +193,9 @@ func (s *setup) install() error {
 	if err != nil {
 		return fmt.Errorf("locate the running program: %w", err)
 	}
+	if err := s.checkSettingsWritable(); err != nil {
+		return err
+	}
 	if err := s.installBinaries(exe); err != nil {
 		return err
 	}
@@ -214,6 +217,27 @@ func (s *setup) install() error {
 	}
 	s.printT3Steps()
 	return nil
+}
+
+func (s *setup) checkSettingsWritable() error {
+	if s.dry || !pathExists(filepath.Dir(s.settings)) {
+		return nil
+	}
+	probe := s.settings + ".jmayor-probe"
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		return fmt.Errorf("cannot write next to %s: %w; nothing was changed", s.settings, err)
+	}
+	if err := os.Remove(probe); err != nil {
+		return fmt.Errorf("cannot delete %s: %w; nothing was changed", probe, err)
+	}
+	if !pathExists(s.settings) {
+		return nil
+	}
+	f, err := os.OpenFile(s.settings, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("cannot write %s: %w; nothing was changed", s.settings, err)
+	}
+	return f.Close()
 }
 
 func (s *setup) guard() error {

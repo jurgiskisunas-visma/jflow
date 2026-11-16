@@ -532,6 +532,56 @@ func TestSettingsThatIsNotAJSONObjectStopsWithNoChange(t *testing.T) {
 	}
 }
 
+func TestInstallStopsBeforeAnyChangeWhenSettingsCannotBeWritten(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, userSettingsFixture)
+	if err := os.Chmod(sb.settingsPath(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(sb.settingsPath(), 0o644) })
+	if f, err := os.OpenFile(sb.settingsPath(), os.O_WRONLY, 0); err == nil {
+		f.Close()
+		t.Skip("file permissions are not enforced for this user")
+	}
+	before := snapshot(t, sb.dir)
+
+	_, err := sb.run("install", "runner=claude")
+
+	if err == nil || !strings.Contains(err.Error(), "settings.json") {
+		t.Fatalf("want an error naming settings.json, got %v", err)
+	}
+	if after := snapshot(t, sb.dir); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatalf("a refused install changed the machine:\n%v", after)
+	}
+}
+
+func TestInstallLeavesNoProbeFileBehind(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, userSettingsFixture)
+
+	sb.mustRun(t, "install", "runner=claude")
+
+	if pathExists(sb.settingsPath() + ".jmayor-probe") {
+		t.Fatal("the write probe was not deleted")
+	}
+}
+
+func TestFailedAtomicWriteRemovesItsTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(filepath.Join(target, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeFileAtomic(target, []byte("x")); err == nil {
+		t.Fatal("renaming a file over a folder must fail")
+	}
+
+	if pathExists(target + ".tmp") {
+		t.Fatal("the temporary file was left behind")
+	}
+}
+
 func TestBlankSettingsFileIsTreatedAsEmpty(t *testing.T) {
 	sb := newSandbox(t)
 	sb.writeSettings(t, "\n")
