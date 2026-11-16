@@ -20,6 +20,7 @@ query { mine: search(query: "is:pr is:open author:@me archived:false", type: ISS
 	logLines        = 500
 	inboxRetainDays = 90
 	pruneEvery      = 24 * time.Hour
+	staleItemAfter  = 60 * time.Minute
 	boardStampLine  = "Updated: "
 )
 
@@ -62,7 +63,19 @@ type orphan struct {
 type sourceState struct {
 	Status string `json:"status"`
 	LastOK string `json:"lastOk,omitempty"`
+	Since  string `json:"since,omitempty"`
 	Error  string `json:"error,omitempty"`
+}
+
+// A source that never answered has no last-ok time, so the start of its stale run stands in.
+func (s sourceState) staleSince() string {
+	if s.LastOK != "" {
+		return s.LastOK
+	}
+	if s.Since != "" {
+		return s.Since
+	}
+	return "never"
 }
 
 type runInfo struct {
@@ -89,7 +102,7 @@ type mayorState struct {
 	Threads        []threadInfo                 `json:"threads"`
 	MayorThreads   []threadInfo                 `json:"mayorThreads"`
 	Orphans        []orphan                     `json:"orphans"`
-	Candidates     []orphan                     `json:"candidates"`
+	Candidates     []candidate                  `json:"candidates"`
 	Conditions     map[string]map[string]string `json:"conditions"`
 	LastRun        *runInfo                     `json:"lastRun,omitempty"`
 	LastPrune      string                       `json:"lastPrune,omitempty"`
@@ -186,6 +199,7 @@ func (r *syncRun) run() error {
 	r.applyConditions("gh", r.githubConditions())
 	r.applyConditions("t3", r.threadConditions())
 	r.applyConditions("ledger", r.stalledConditions())
+	r.applyConditions("sources", r.sourceConditions())
 	r.prune()
 
 	if r.ibDirty {
@@ -231,7 +245,12 @@ func loadSessions() []sessionFile {
 }
 
 func (r *syncRun) staleSource(name string, err error) sourceState {
-	return sourceState{Status: "stale", LastOK: r.prev.Sources[name].LastOK, Error: capRunes(oneLine(err.Error()), 200)}
+	prev := r.prev.Sources[name]
+	since := r.st.SyncedAt
+	if prev.Status == "stale" && prev.Since != "" {
+		since = prev.Since
+	}
+	return sourceState{Status: "stale", LastOK: prev.LastOK, Since: since, Error: capRunes(oneLine(err.Error()), 200)}
 }
 
 type ghPR struct {
@@ -503,7 +522,7 @@ func sortNewestFirst(found []orphan) {
 
 var busyStatuses = []string{"running", "queued", "starting", "preparing", "waiting"}
 
-func (r *syncRun) findCandidates() []orphan {
+func (r *syncRun) findCandidates() []candidate {
 	since := r.cfg.orphanSince()
 	idle := time.Duration(r.cfg.OrphanIdleHours) * time.Hour
 	eligible := func(id, updatedAt string) bool {
@@ -534,7 +553,12 @@ func (r *syncRun) findCandidates() []orphan {
 	if len(found) > r.cfg.MaxOrphansPerRun {
 		found = found[:r.cfg.MaxOrphansPerRun]
 	}
-	return found
+	candidates := make([]candidate, len(found))
+	for i, o := range found {
+		candidates[i] = candidate{orphan: o}
+	}
+	r.enrichCandidates(candidates)
+	return candidates
 }
 
 func (r *syncRun) githubConditions() []condition {
@@ -578,6 +602,26 @@ func (r *syncRun) threadConditions() []condition {
 				conds = append(conds, condition{id: id, key: id + ":" + th.UpdatedAt, kind: "mayor-blocked", title: "Mayor thread is blocked on an approval: " + th.Title, link: th.Link})
 			}
 		}
+	}
+	return conds
+}
+
+func (r *syncRun) sourceConditions() []condition {
+	names := make([]string, 0, len(r.st.Sources))
+	for name := range r.st.Sources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var conds []condition
+	for _, name := range names {
+		s := r.st.Sources[name]
+		since, ok := parseTime(s.staleSince())
+		if s.Status != "stale" || !ok || now().Sub(since) <= staleItemAfter {
+			continue
+		}
+		id := "source:" + name
+		title := fmt.Sprintf("Source %s has been stale since %s: %s", name, s.staleSince(), s.Error)
+		conds = append(conds, condition{id: id, key: id + ":" + s.staleSince(), kind: "source-stale", title: title})
 	}
 	return conds
 }

@@ -4,8 +4,8 @@ You are the Mayor's daily run. Your only tool is one `jmayor` command per call: 
 
 ## Flow
 
-1. Run `jmayor mayor brief daily`.
-2. First line `NOTHING`: run `jmayor mayor done daily nothing`, reply `Nothing to report.` and stop.
+1. Run `jmayor mayor brief daily`. It reads what the last sync wrote. After the first line come `SYNC age=<minutes>m` and one `STALE <source> since <time>` line per source that failed its last poll.
+2. First line `NOTHING`: run `jmayor mayor done daily nothing`, reply `Nothing to report.` and stop. When the sync age is over 30 minutes, or a `STALE` line is present, add `note="<one sentence saying which data is old>"` to the done command and reply with that sentence instead.
 3. First line `WORK`:
    - Give every entry under `CANDIDATES` a verdict from the rubric. Issue all verdict commands in one turn: `jmayor mayor verdict <id> <verdict> note="<one sentence>"`, with the id from the entry.
    - A line `HEALTH tripped week=<week>` means the pipeline needs attention: read `self-review.md` in the same folder as this file and follow it.
@@ -22,7 +22,7 @@ You are the Mayor's daily run. Your only tool is one `jmayor` command per call: 
 
 ## Digest
 
-At most 120 words, one line of plain words: how many new inbox items and of which kinds, how many verdicts of each kind, how many health items filed. No brackets, symbols or lists.
+At most 120 words, one line of plain words: how many new inbox items and of which kinds, how many verdicts of each kind, how many health items filed. When the sync age is over 30 minutes, or a `STALE` line is present, the first sentence says which data is old and since when. No brackets, symbols or lists.
 
 ## Rules
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,11 @@ func newFixture(t *testing.T, cfg map[string]any) *fixture {
 
 func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
 	f.t.Helper()
-	f.calls = append(f.calls, name+" "+strings.Join(args[:min(len(args), 4)], " "))
+	shown := args[:min(len(args), 4)]
+	if name == "git" {
+		shown = args
+	}
+	f.calls = append(f.calls, name+" "+strings.Join(shown, " "))
 	switch name {
 	case "gh":
 		if f.ghErr != nil {
@@ -72,10 +77,11 @@ func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...s
 			return []byte(fmt.Sprintf(`{"thread":{"pendingRequestCount":%d}}`, f.pending[id])), nil
 		}
 	case "git":
-		if out, ok := f.gits[args[1]]; ok {
+		dir := args[slices.Index(args, "-C")+1]
+		if out, ok := f.gits[dir]; ok {
 			return []byte(out), nil
 		}
-		return nil, fmt.Errorf("not a git folder: %s", args[1])
+		return nil, fmt.Errorf("not a git folder: %s", dir)
 	}
 	f.t.Errorf("unexpected command %s %v", name, args)
 	return nil, errors.New("unexpected command")
@@ -286,6 +292,67 @@ func TestFirstPollFailingThenOkIsStillOnlyABaseline(t *testing.T) {
 	f.setPRs(nil, []map[string]any{prNode("o/r", 5, nil)})
 	if got := f.sync(); got != "unchanged" || len(f.inbox().Items) != 0 {
 		t.Fatalf("first fresh poll must baseline: %q", got)
+	}
+}
+
+func TestSourceStaleForMoreThanAnHourRaisesOneItemAndResolvesWhenOkAgain(t *testing.T) {
+	f := newFixture(t, nil)
+	f.sync()
+	f.ghErr = errors.New("gh: exit status 1: HTTP 502")
+	f.at(10 * time.Minute)
+	f.sync()
+	f.at(time.Hour)
+	if got := f.sync(); got != "unchanged" {
+		t.Fatalf("an hour after the last good poll is not yet more than an hour: %q", got)
+	}
+	f.at(time.Hour + time.Minute)
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("stale for more than 60 minutes: %q", got)
+	}
+	item := f.item("source:gh:2026-11-16T10:00:00Z")
+	if item == nil || item.Kind != "source-stale" || item.State != "open" || !strings.Contains(item.Title, "HTTP 502") {
+		t.Fatalf("item: %+v", item)
+	}
+	f.at(3 * time.Hour)
+	if got := f.sync(); got != "unchanged" || len(f.inbox().Items) != 1 {
+		t.Fatalf("one item per stale run: %q %+v", got, f.inbox().Items)
+	}
+	f.ghErr = nil
+	f.at(3*time.Hour + 10*time.Minute)
+	if got := f.sync(); got != "changed 0 1" || f.item("source:gh:2026-11-16T10:00:00Z").State != "resolved" {
+		t.Fatalf("the item resolves when the source is ok again: %q %+v", got, f.item("source:gh:2026-11-16T10:00:00Z"))
+	}
+}
+
+func TestSourceThatNeverAnsweredIsTimedFromItsFirstFailure(t *testing.T) {
+	f := newFixture(t, nil)
+	f.ghErr = errors.New("gh: not logged in")
+	f.sync()
+	f.at(60 * time.Minute)
+	if got := f.sync(); got != "unchanged" {
+		t.Fatalf("exactly an hour is not more: %q", got)
+	}
+	f.at(61 * time.Minute)
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("more than an hour from the first failure: %q", got)
+	}
+	st := f.state().Sources["gh"]
+	if st.LastOK != "" || st.Since != "2026-11-16T10:00:00Z" || f.item("source:gh:2026-11-16T10:00:00Z") == nil {
+		t.Fatalf("source %+v, items %+v", st, f.inbox().Items)
+	}
+}
+
+func TestSyncedAtMovesOnEveryTickEvenWhenTheBoardStaysTheSame(t *testing.T) {
+	f := newFixture(t, nil)
+	f.sync()
+	board := f.board()
+	f.at(7 * time.Minute)
+	f.sync()
+	if f.board() != board {
+		t.Fatal("the board must not be rewritten")
+	}
+	if got := f.state().SyncedAt; got != "2026-11-16T10:07:00Z" {
+		t.Fatalf("syncedAt %s", got)
 	}
 }
 

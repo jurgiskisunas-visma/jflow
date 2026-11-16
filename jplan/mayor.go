@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -565,7 +566,7 @@ func appendRunLine(root string, run runInfo) error {
 func (s mayorState) candidate(id string) (orphan, bool) {
 	for _, c := range s.Candidates {
 		if c.ID == id {
-			return c, true
+			return c.orphan, true
 		}
 	}
 	return orphan{}, false
@@ -669,6 +670,9 @@ func cmdRun(root string, args []string) error {
 	if err := requireGuard(root); err != nil {
 		return err
 	}
+	if err := cmdSync(root, io.Discard); err != nil {
+		return failDaily(root, "sync: "+plainText(err.Error(), 200))
+	}
 	before := countDailyDone(root)
 	prompt := "Read " + filepath.ToSlash(filepath.Join(claudeDir(), "mayor", "daily.md")) + " and follow it exactly."
 	stdout, err := execCmd(mayorDir(root), runTimeout, loadConfig(root).ClaudeCommand,
@@ -677,7 +681,10 @@ func cmdRun(root string, args []string) error {
 	if countDailyDone(root) > before {
 		return writeErr
 	}
-	note := runFailure(err)
+	return failDaily(root, runFailure(err))
+}
+
+func failDaily(root, note string) error {
 	if logErr := withLock(root, func() error {
 		return appendRunLine(root, runInfo{At: stamp(), Type: "daily", Result: "failed", Note: note})
 	}); logErr != nil {
@@ -699,19 +706,12 @@ func runFailure(err error) string {
 	return plainText(err.Error(), 200)
 }
 
-type briefRun struct {
-	cfg      mayorConfig
-	sessions []sessionFile
-}
-
+// The brief only reads files the last sync wrote: it runs no sync, no t3 and no git.
 func cmdBrief(root string, args []string, out io.Writer) error {
 	if len(args) != 1 || args[0] != "daily" {
 		return errors.New("usage: jplan mayor brief daily")
 	}
 	if err := requireGuardInForce(root); err != nil {
-		return err
-	}
-	if err := cmdSync(root, io.Discard); err != nil {
 		return err
 	}
 	in, err := loadHealthInput(root)
@@ -736,9 +736,8 @@ func renderBrief(in healthInput) string {
 	}
 	if len(candidates) > 0 {
 		fmt.Fprintf(&body, "CANDIDATES (%d)\n", len(candidates))
-		r := briefRun{cfg: in.cfg, sessions: in.sessions}
 		for _, c := range candidates {
-			body.WriteString(r.describe(c))
+			body.WriteString(describe(c))
 		}
 	}
 	head, health := "NOTHING\n", "HEALTH ok\n"
@@ -748,8 +747,28 @@ func renderBrief(in healthInput) string {
 	if len(tripped) > 0 {
 		health = fmt.Sprintf("HEALTH tripped week=%s\n%s\n", isoWeekLabel(now()), strings.Join(tripped, "\n"))
 	}
-	room := briefLimit - len([]rune(head)) - len([]rune(health))
-	return head + cutAtLine(body.String(), room) + health
+	freshness := syncLines(in.state)
+	room := briefLimit - len([]rune(head)) - len([]rune(freshness)) - len([]rune(health))
+	return head + freshness + cutAtLine(body.String(), room) + health
+}
+
+func syncLines(st mayorState) string {
+	age := "never"
+	if at, ok := parseTime(st.SyncedAt); ok {
+		age = fmt.Sprintf("%dm", max(0, int(now().Sub(at).Minutes())))
+	}
+	lines := "SYNC age=" + age + "\n"
+	names := make([]string, 0, len(st.Sources))
+	for name := range st.Sources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if s := st.Sources[name]; s.Status == "stale" {
+			lines += fmt.Sprintf("STALE %s since %s\n", name, s.staleSince())
+		}
+	}
+	return lines
 }
 
 func newInboxItems(ib inbox, last *runInfo) []inboxItem {
@@ -781,131 +800,14 @@ func cutAtLine(s string, limit int) string {
 	return cut + mark
 }
 
-type threadShow struct {
-	Thread struct {
-		Branch       string        `json:"branch"`
-		WorktreePath string        `json:"worktreePath"`
-		Pending      int           `json:"pendingRequestCount"`
-		Messages     []threadReply `json:"messages"`
-	} `json:"thread"`
-	Messages []threadReply `json:"messages"`
-}
-
-type threadReply struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-}
-
-func (s threadShow) assistantTail() string {
-	messages := s.Messages
-	if len(messages) == 0 {
-		messages = s.Thread.Messages
-	}
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == "assistant" {
-			return messages[i].Text
-		}
-	}
-	return ""
-}
-
-type candidateView struct {
-	tail, dir, branch string
-	pending           *int
-	git               *gitState
-}
-
-func (v candidateView) facts() string {
-	var facts []string
-	if v.branch != "" {
-		facts = append(facts, "branch="+v.branch)
-	}
-	if v.git != nil {
-		facts = append(facts, fmt.Sprintf("dirty=%d", v.git.dirty), fmt.Sprintf("ahead=%d", v.git.ahead))
-	}
-	if v.pending != nil {
-		facts = append(facts, fmt.Sprintf("pending=%d", *v.pending))
-	}
-	return strings.Join(facts, " ")
-}
-
-func (r briefRun) describe(c orphan) string {
-	rec := r.record(c)
-	view := candidateView{tail: rec.Tail, dir: rec.Cwd}
-	if c.Kind == "thread" {
-		r.showThread(c.ID, &view)
-	}
-	if g, ok := gitStatus(view.dir); ok {
-		view.git = &g
-		if view.branch == "" {
-			view.branch = g.branch
-		}
-	}
+func describe(c candidate) string {
 	head := fmt.Sprintf("- %s %s updated=%s", c.Kind, c.ID, c.UpdatedAt)
 	if c.Status != "" {
 		head += " status=" + c.Status
 	}
 	text := head + "\n  title: " + data(c.Title) + "\n"
-	if facts := view.facts(); facts != "" {
+	if facts := c.facts(); facts != "" {
 		text += "  " + facts + "\n"
 	}
-	return text + "  tail: " + data(view.tail) + "\n"
-}
-
-// A thread T3 cannot show keeps the session record's data; the brief still lists it.
-func (r briefRun) showThread(id string, view *candidateView) {
-	out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", id)
-	var shown threadShow
-	if err != nil || json.Unmarshal(out, &shown) != nil {
-		return
-	}
-	view.branch = shown.Thread.Branch
-	view.pending = &shown.Thread.Pending
-	if shown.Thread.WorktreePath != "" {
-		view.dir = shown.Thread.WorktreePath
-	}
-	if text := shown.assistantTail(); text != "" {
-		view.tail = text
-	}
-}
-
-func (r briefRun) record(c orphan) sessionRecord {
-	var found sessionFile
-	for _, sf := range r.sessions {
-		if (c.Kind == "session" && sf.rec.ID == c.ID) || (c.Kind == "thread" && sf.rec.Thread == c.ID && sf.activity().After(found.activity())) {
-			found = sf
-		}
-	}
-	return found.rec
-}
-
-type gitState struct {
-	branch       string
-	dirty, ahead int
-}
-
-func gitStatus(dir string) (gitState, bool) {
-	if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
-		return gitState{}, false
-	}
-	out, err := execCmd("", 0, "git", "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no")
-	if err != nil {
-		return gitState{}, false
-	}
-	var g gitState
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimRight(line, "\r")
-		var behind int
-		switch {
-		case line == "":
-		case strings.HasPrefix(line, "# branch.head "):
-			g.branch = strings.TrimPrefix(line, "# branch.head ")
-		case strings.HasPrefix(line, "# branch.ab "):
-			fmt.Sscanf(line, "# branch.ab +%d -%d", &g.ahead, &behind)
-		case strings.HasPrefix(line, "#"):
-		default:
-			g.dirty++
-		}
-	}
-	return g, true
+	return text + "  tail: " + data(c.Tail) + "\n"
 }
