@@ -119,7 +119,11 @@ func (s *setup) removeHooks(before settingsFile, after orderedObject, changed bo
 
 func (s *setup) removeFiles() error {
 	s.step("Files")
-	for _, path := range []string{s.guardFile, s.mayorHome, filepath.Join(s.root, "BOARD.md")} {
+	paths := []string{s.guardFile, s.mayorHome, filepath.Join(s.root, "BOARD.md")}
+	if s.purge && !s.rootHoldsMayor() {
+		paths = []string{s.mayorHome}
+	}
+	for _, path := range paths {
 		if err := s.deletePath(path); err != nil {
 			return err
 		}
@@ -203,16 +207,23 @@ func (s *setup) disableConfig(config orderedObject) error {
 	})
 }
 
+type purgeTarget struct{ path, within string }
+
+func (s *setup) rootHoldsMayor() bool { return pathExists(s.configPath) }
+
 // Both paths are checked before anything is deleted: a link in the way could otherwise send the recursive delete outside home or root.
 func (s *setup) purgeTargets() ([]string, error) {
 	if !s.purge {
 		return nil, nil
 	}
+	targets := []purgeTarget{{filepath.Join(s.home, "state", "jmayor"), s.home}}
+	if s.rootHoldsMayor() {
+		targets = append(targets, purgeTarget{s.mayorRoot, s.root})
+	} else {
+		s.say("nothing of the Mayor under %s (no _mayor/config.json); nothing under it is deleted", s.root)
+	}
 	var found []string
-	for _, target := range []struct{ path, within string }{
-		{filepath.Join(s.home, "state", "jmayor"), s.home},
-		{s.mayorRoot, s.root},
-	} {
+	for _, target := range targets {
 		if _, err := os.Lstat(target.path); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {

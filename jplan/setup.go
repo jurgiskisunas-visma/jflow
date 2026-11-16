@@ -86,6 +86,8 @@ func cmdSetup(root string, pos []string, kv map[string]string, out io.Writer) er
 	if err != nil {
 		return err
 	}
+	s.say("home: %s", s.home)
+	s.say("root: %s", s.root)
 	return action.run(s)
 }
 

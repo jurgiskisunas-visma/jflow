@@ -1421,8 +1421,8 @@ func TestStatusFailsOnAConfigOrSettingsFileItCannotRead(t *testing.T) {
 	if err := os.WriteFile(sb.configPath(), []byte(`{"enabled": `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := sb.run("status"); err == nil || out != "" {
-		t.Fatalf("a broken config must fail before any output: %v %q", err, out)
+	if out, err := sb.run("status"); err == nil || out != "home: "+sb.home+"\nroot: "+sb.root+"\n" {
+		t.Fatalf("a broken config must fail before any output beyond home and root: %v %q", err, out)
 	}
 	if err := os.WriteFile(sb.configPath(), []byte(`{"enabled": false}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -1840,6 +1840,45 @@ func TestPurgeDeletesOnlyTheStateFolderAndTheMayorRoot(t *testing.T) {
 	}
 }
 
+func TestEverySetupActionPrintsTheResolvedHomeAndRootFirst(t *testing.T) {
+	for _, args := range [][]string{{"install", "runner=t3", "schedule=off"}, {"guard"}, {"status"}, {"remove", "schedule=off"}, {"remove", "purge", "dry-run"}} {
+		sb := newSandbox(t)
+
+		out := sb.mustRun(t, args...)
+
+		lines := strings.Split(out, "\n")
+		if lines[0] != "home: "+sb.home || lines[1] != "root: "+sb.root {
+			t.Errorf("%v: first lines are %q", args, lines[:2])
+		}
+	}
+}
+
+func TestPurgeLeavesTheRootAloneWhenItHoldsNoMayorConfig(t *testing.T) {
+	sb := newSandbox(t)
+	kept := map[string]string{
+		filepath.Join(sb.root, "_mayor", "notes.txt"): "keep",
+		filepath.Join(sb.root, "BOARD.md"):            "# board",
+		filepath.Join(sb.root, "project", "task.json"): "{}",
+	}
+	writeFiles(t, kept)
+	stateFile := filepath.Join(sb.home, "state", "jmayor", "sessions", "x.json")
+	writeFiles(t, map[string]string{stateFile: "{}"})
+
+	out := sb.mustRun(t, "remove", "purge")
+
+	for path, text := range kept {
+		if readText(t, path) != text {
+			t.Errorf("%s changed", path)
+		}
+	}
+	if pathExists(stateFile) {
+		t.Error("the session records under home must still be purged")
+	}
+	if !strings.Contains(out, "nothing of the Mayor under "+sb.root) {
+		t.Errorf("output lacks the explanation:\n%s", out)
+	}
+}
+
 func TestPurgeRefusesAFolderThatResolvesOutsideHomeAndChangesNothing(t *testing.T) {
 	sb := newSandbox(t)
 	sb.writeSettings(t, userSettingsFixture)
@@ -1866,7 +1905,7 @@ func TestPurgeRemovesALinkWithoutFollowingIt(t *testing.T) {
 	sb := newSandbox(t)
 	outside := sb.path("outside")
 	sentinel := filepath.Join(outside, "keep.txt")
-	writeFiles(t, map[string]string{sentinel: "keep", filepath.Join(sb.root, "other.txt"): "other"})
+	writeFiles(t, map[string]string{sentinel: "keep", filepath.Join(outside, "config.json"): "{}", filepath.Join(sb.root, "other.txt"): "other"})
 	makeLink(t, filepath.Join(sb.root, "_mayor"), outside)
 
 	sb.mustRun(t, "remove", "purge")
