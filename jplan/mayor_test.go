@@ -1171,7 +1171,7 @@ func TestRunPassesTheRunnerArgumentsAndKeepsTheOutput(t *testing.T) {
 	}
 	c := calls[0]
 	prompt := "Read " + filepath.ToSlash(filepath.Join(claudeDir(), "mayor", "daily.md")) + " and follow it exactly."
-	wantArgs := []string{"-p", prompt, "--model", "sonnet", "--permission-mode", "dontAsk", "--max-budget-usd", "1", "--output-format", "json"}
+	wantArgs := []string{"-p", prompt, "--model", "sonnet", "--permission-mode", "dontAsk", "--max-budget-usd", "1", "--output-format", "json", "--strict-mcp-config", "--tools", "Bash,PowerShell,Read"}
 	if c.name != "claude-test" || c.dir != mayorDir(f.root) || c.timeout != 15*time.Minute || strings.Join(c.args, "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Fatalf("call: %+v\nwant args %q", c, wantArgs)
 	}

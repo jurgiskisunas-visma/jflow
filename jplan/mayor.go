@@ -726,7 +726,8 @@ func cmdRun(root string, args []string) error {
 	before := countDailyDone(root)
 	prompt := "Read " + filepath.ToSlash(filepath.Join(claudeDir(), "mayor", "daily.md")) + " and follow it exactly."
 	stdout, err := execCmd(mayorDir(root), runTimeout, loadConfig(root).ClaudeCommand,
-		"-p", prompt, "--model", "sonnet", "--permission-mode", "dontAsk", "--max-budget-usd", "1", "--output-format", "json")
+		"-p", prompt, "--model", "sonnet", "--permission-mode", "dontAsk", "--max-budget-usd", "1", "--output-format", "json",
+		"--strict-mcp-config", "--tools", "Bash,PowerShell,Read")
 	writeErr := writeFileAtomic(mayorPath(root, "last-run.json"), stdout)
 	if countDailyDone(root) > before {
 		return writeErr
