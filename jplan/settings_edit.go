@@ -201,6 +201,17 @@ func addMayorHooks(settings orderedObject, command string) (orderedObject, error
 	})
 }
 
+// removeMayorHooks reports whether it removed anything, so a settings file without Mayor entries is left as the owner wrote it.
+func removeMayorHooks(settings orderedObject) (orderedObject, bool, error) {
+	changed := false
+	edited, err := editHooks(settings, func(_ string, entries []json.RawMessage) ([]json.RawMessage, error) {
+		kept := withoutMayorEntries(entries)
+		changed = changed || len(kept) != len(entries)
+		return kept, nil
+	})
+	return edited, changed, err
+}
+
 // editHooks touches only the SessionStart and Stop arrays inside hooks; every other member keeps its place and bytes.
 func editHooks(settings orderedObject, edit func(event string, entries []json.RawMessage) ([]json.RawMessage, error)) (orderedObject, error) {
 	hooks := orderedObject{}

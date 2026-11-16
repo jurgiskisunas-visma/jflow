@@ -18,7 +18,8 @@ import (
 const setupUsage = `usage:
   jmayor setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
   jmayor setup guard   [home=<dir>] [root=<dir>]
-  jmayor setup status  [home=<dir>] [root=<dir>]`
+  jmayor setup status  [home=<dir>] [root=<dir>]
+  jmayor setup remove  [purge] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]`
 
 var (
 	executablePath = os.Executable
@@ -36,11 +37,13 @@ var setupActions = map[string]setupAction{
 	"install": {keys: []string{"runner", "time", "home", "root", "schedule"}, flags: []string{"dry-run"}, run: (*setup).install},
 	"guard":   {keys: []string{"home", "root"}, run: (*setup).guard},
 	"status":  {keys: []string{"home", "root"}, run: (*setup).status},
+	"remove":  {keys: []string{"home", "root", "schedule"}, flags: []string{"purge", "dry-run"}, run: (*setup).remove},
 }
 
 type setup struct {
 	out         io.Writer
 	dry         bool
+	purge       bool
 	scheduleOff bool
 	runner      string
 	dailyTime   string
@@ -79,14 +82,14 @@ func cmdSetup(root string, pos []string, kv map[string]string, out io.Writer) er
 			return fmt.Errorf("setup %s does not take %q", pos[0], flag)
 		}
 	}
-	s, err := newSetup(root, kv, contains(pos[1:], "dry-run"), out)
+	s, err := newSetup(root, kv, pos[1:], out)
 	if err != nil {
 		return err
 	}
 	return action.run(s)
 }
 
-func newSetup(root string, kv map[string]string, dry bool, out io.Writer) (*setup, error) {
+func newSetup(root string, kv map[string]string, flags []string, out io.Writer) (*setup, error) {
 	home, homeGiven, err := pathArg(kv, "home", claudeDir())
 	if err != nil {
 		return nil, err
@@ -95,7 +98,7 @@ func newSetup(root string, kv map[string]string, dry bool, out io.Writer) (*setu
 	if err != nil {
 		return nil, err
 	}
-	s := &setup{out: out, dry: dry, homeGiven: homeGiven, rootGiven: rootGiven, home: home, root: planningRoot, dailyTime: "09:30"}
+	s := &setup{out: out, dry: contains(flags, "dry-run"), purge: contains(flags, "purge"), homeGiven: homeGiven, rootGiven: rootGiven, home: home, root: planningRoot, dailyTime: "09:30"}
 	if v, ok := kv["time"]; ok {
 		if !dailyTimeForm.MatchString(v) {
 			return nil, fmt.Errorf("time=%q is not HH:MM", v)

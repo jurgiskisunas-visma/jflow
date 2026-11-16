@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1383,5 +1384,368 @@ func TestStatusTaskLineSurvivesALocalisedQuery(t *testing.T) {
 
 	if out := sb.mustRun(t, "status"); !strings.Contains(out, "task jmayor-sync: registered") {
 		t.Fatalf("output:\n%s", out)
+	}
+}
+
+func makeLink(t *testing.T, link, target string) {
+	t.Helper()
+	if os.Symlink(target, link) == nil {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Skipf("cannot create a link: %v %s", err, out)
+		}
+		return
+	}
+	t.Skip("cannot create a link here")
+}
+
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			files[path] = "<link>"
+			return nil
+		}
+		if d.IsDir() {
+			files[path] = "<dir>"
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		files[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func writeFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func lastLines(text string, n int) []string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return lines[len(lines)-n:]
+}
+
+func TestRemoveStripsTheMayorEntriesAndKeepsEverythingElse(t *testing.T) {
+	sb := newSandbox(t)
+	oldJplan := `\"` + strings.ReplaceAll(sb.home, `\`, `/`) + `/bin/jplan\" hook`
+	sb.writeSettings(t, settingsWithExistingEvents(oldJplan))
+	sb.mustRun(t, "install", "runner=t3")
+
+	sb.mustRun(t, "remove")
+
+	hooks := readSettingsView(t, sb.settingsPath()).Hooks
+	if got := commandsOf(hooks["SessionStart"]); len(got) != 1 || got[0] != "other-start" {
+		t.Errorf("SessionStart = %v", got)
+	}
+	if got := commandsOf(hooks["Stop"]); len(got) != 1 || got[0] != "other-stop" {
+		t.Errorf("Stop = %v", got)
+	}
+	if got := commandsOf(hooks["PreToolUse"]); len(got) != 2 {
+		t.Errorf("PreToolUse = %v", got)
+	}
+	if keys := topLevelKeys(t, readText(t, sb.settingsPath())); strings.Join(keys, ",") != "permissions,hooks,enabledPlugins,statusLine,env" {
+		t.Errorf("keys = %v", keys)
+	}
+}
+
+func TestInstallThenRemoveRestoresTheOriginalSettingsFile(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, userSettingsFixture)
+	sb.mustRun(t, "install", "runner=claude")
+	installed := readText(t, sb.settingsPath())
+
+	sb.mustRun(t, "remove")
+
+	if got := readText(t, sb.settingsPath()); got != userSettingsFixture {
+		t.Fatalf("remove did not restore the file:\n%s", got)
+	}
+	backups, _ := filepath.Glob(filepath.Join(sb.home, "backups", "jmayor", "settings.json.*"))
+	found := false
+	for _, backup := range backups {
+		found = found || readText(t, backup) == installed
+	}
+	if len(backups) != 2 || !found {
+		t.Fatalf("remove must back up the installed file first, backups: %v", backups)
+	}
+}
+
+func TestRemoveDropsTheHooksKeyOfAFileInstallCreated(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3")
+
+	sb.mustRun(t, "remove")
+
+	if keys := topLevelKeys(t, readText(t, sb.settingsPath())); len(keys) != 0 {
+		t.Fatalf("keys = %v", keys)
+	}
+}
+
+func TestRemoveLeavesASettingsFileWithoutMayorEntriesByteForByte(t *testing.T) {
+	sb := newSandbox(t)
+	original := "{\n    \"model\":   \"sonnet\",\n    \"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"other-stop\"}]}]}\n}"
+	sb.writeSettings(t, original)
+
+	out := sb.mustRun(t, "remove")
+
+	if readText(t, sb.settingsPath()) != original || pathExists(filepath.Join(sb.home, "backups")) {
+		t.Fatal("a file without Mayor entries must stay as it was, without a backup")
+	}
+	if !strings.Contains(out, "no Mayor hook entries") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+func TestRemoveDeletesWhatInstallCreatedAndKeepsTheData(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=claude")
+	sb.editConfig(t, func(cfg map[string]any) { cfg["enabled"] = true })
+	stateFile := filepath.Join(sb.home, "state", "jmayor", "sessions", "x.json")
+	board := filepath.Join(sb.root, "BOARD.md")
+	writeFiles(t, map[string]string{stateFile: "{}", board: "# board"})
+
+	out := sb.mustRun(t, "remove")
+
+	for _, gone := range []string{sb.guardPath(), filepath.Join(sb.home, "mayor"), filepath.Join(sb.home, "bin", "jmayor"+exeSuffix()), board} {
+		if pathExists(gone) {
+			t.Errorf("%s was not deleted", gone)
+		}
+	}
+	for _, kept := range []string{stateFile, sb.configPath(), filepath.Join(sb.home, "bin", "jplan"+exeSuffix())} {
+		if !pathExists(kept) {
+			t.Errorf("%s must stay", kept)
+		}
+	}
+	var cfg mayorConfig
+	readInto(t, sb.configPath(), &cfg)
+	if cfg.Enabled {
+		t.Error("remove must set enabled to false")
+	}
+	notice := lastLines(out, 3)
+	for _, line := range notice {
+		if !strings.HasPrefix(line, "!! ") {
+			t.Errorf("notice line %q is not marked", line)
+		}
+	}
+	if joined := strings.Join(notice, " "); !strings.Contains(joined, "MANUAL STEP") || !strings.Contains(joined, "jmayor: daily") {
+		t.Errorf("notice = %v", notice)
+	}
+}
+
+func TestRemoveTwiceIsHarmless(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=claude")
+	sb.mustRun(t, "remove")
+	sb.mustRun(t, "remove")
+}
+
+func TestRemoveWithNothingInstalledCreatesNothing(t *testing.T) {
+	sb := newSandbox(t)
+
+	out := sb.mustRun(t, "remove", "purge")
+
+	if pathExists(sb.home) || pathExists(sb.root) || !strings.Contains(out, "MANUAL STEP") {
+		t.Fatalf("home %v root %v\n%s", pathExists(sb.home), pathExists(sb.root), out)
+	}
+}
+
+func TestRemoveRestoresTheBackedUpJplanAndLeavesAnUnbackedOneInPlace(t *testing.T) {
+	sb := newSandbox(t)
+	installed := filepath.Join(sb.home, "bin", "jplan"+exeSuffix())
+	backup := filepath.Join(sb.home, "backups", "jmayor", "jplan"+exeSuffix())
+	old := readText(t, fakeProgram(t, false))
+	writeFiles(t, map[string]string{installed: old})
+	sb.mustRun(t, "install", "runner=t3")
+
+	out := sb.mustRun(t, "remove")
+
+	if readText(t, installed) != old || pathExists(backup) || !strings.Contains(out, "restored the previous jplan") {
+		t.Fatalf("the old jplan must come back and its backup go:\n%s", out)
+	}
+
+	other := newSandbox(t)
+	other.mustRun(t, "install", "runner=t3")
+	other.mustRun(t, "remove")
+	if !pathExists(filepath.Join(other.home, "bin", "jplan"+exeSuffix())) {
+		t.Fatal("a jplan that was never backed up must stay in place")
+	}
+}
+
+func TestPurgeDeletesOnlyTheStateFolderAndTheMayorRoot(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3")
+	keep := map[string]string{
+		filepath.Join(sb.home, "state", "other", "keep.txt"):   "keep",
+		filepath.Join(sb.root, "project", "task", "task.json"): "{}",
+		filepath.Join(sb.root, "IDEAS.md"):                     "ideas",
+	}
+	writeFiles(t, keep)
+	gone := map[string]string{
+		filepath.Join(sb.home, "state", "jmayor", "sessions", "x.json"): "{}",
+		filepath.Join(sb.root, "_mayor", "inbox.json"):                  "{}",
+		filepath.Join(sb.root, "BOARD.md"):                              "# board",
+	}
+	writeFiles(t, gone)
+
+	out := sb.mustRun(t, "remove", "purge")
+
+	for path := range gone {
+		if pathExists(path) {
+			t.Errorf("%s was not purged", path)
+		}
+	}
+	for _, path := range []string{filepath.Join(sb.home, "state", "jmayor"), filepath.Join(sb.root, "_mayor")} {
+		if pathExists(path) {
+			t.Errorf("%s was not purged", path)
+		}
+	}
+	for path, text := range keep {
+		if readText(t, path) != text {
+			t.Errorf("%s changed", path)
+		}
+	}
+	if last := lastLines(out, 1)[0]; !strings.HasPrefix(last, "!! ") || !strings.Contains(last, "jmayor: daily") {
+		t.Errorf("a purge must still end with the T3 notice, got %q", last)
+	}
+}
+
+func TestPurgeRefusesAFolderThatResolvesOutsideHomeAndChangesNothing(t *testing.T) {
+	sb := newSandbox(t)
+	sb.writeSettings(t, userSettingsFixture)
+	sb.mustRun(t, "install", "runner=claude")
+	outside := sb.path("outside")
+	writeFiles(t, map[string]string{filepath.Join(outside, "jmayor", "keep.txt"): "keep"})
+	makeLink(t, filepath.Join(sb.home, "state"), outside)
+	before := snapshot(t, sb.dir)
+
+	_, err := sb.run("remove", "purge")
+
+	if err == nil || !strings.Contains(err.Error(), "refusing to purge") {
+		t.Fatalf("want a refusal, got %v", err)
+	}
+	if after := snapshot(t, sb.dir); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatal("a refused purge changed the machine")
+	}
+	if readText(t, filepath.Join(outside, "jmayor", "keep.txt")) != "keep" {
+		t.Fatal("the folder outside home was touched")
+	}
+}
+
+func TestPurgeRemovesALinkWithoutFollowingIt(t *testing.T) {
+	sb := newSandbox(t)
+	outside := sb.path("outside")
+	sentinel := filepath.Join(outside, "keep.txt")
+	writeFiles(t, map[string]string{sentinel: "keep", filepath.Join(sb.root, "other.txt"): "other"})
+	makeLink(t, filepath.Join(sb.root, "_mayor"), outside)
+
+	sb.mustRun(t, "remove", "purge")
+
+	if _, err := os.Lstat(filepath.Join(sb.root, "_mayor")); err == nil {
+		t.Error("the link was not removed")
+	}
+	if readText(t, sentinel) != "keep" || readText(t, filepath.Join(sb.root, "other.txt")) != "other" {
+		t.Fatal("the purge walked through the link")
+	}
+}
+
+func TestRemoveDryRunChangesNothingAndStillPrintsTheNotice(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	sb.writeSettings(t, userSettingsFixture)
+	sb.mustRun(t, "install", "runner=claude")
+	writeFiles(t, map[string]string{filepath.Join(sb.home, "state", "jmayor", "s.json"): "{}", filepath.Join(sb.root, "BOARD.md"): "b"})
+	before, calls := snapshot(t, sb.dir), len(sb.tasks.calls)
+
+	out := sb.mustRun(t, "remove", "purge", "dry-run")
+
+	if after := snapshot(t, sb.dir); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatal("dry-run changed files")
+	}
+	if len(sb.tasks.calls) != calls {
+		t.Fatalf("dry-run called the scheduler: %v", sb.tasks.calls[calls:])
+	}
+	for _, want := range []string{"dry-run: would delete " + sb.guardPath(), "dry-run: would remove the Mayor hook entries", "dry-run: would set enabled to false", "MANUAL STEP"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestRemoveUnregistersTheTasksThatExistAndScheduleOffSkipsThem(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	sb.tasks.registered[syncTask] = true
+
+	out := sb.mustRun(t, "remove")
+
+	if sb.tasks.registered[syncTask] || !strings.Contains(out, "unregistered jmayor-sync") || strings.Contains(out, "unregistered jmayor-daily") {
+		t.Fatalf("output:\n%s", out)
+	}
+	if got := sb.tasks.callsTo("/Delete"); len(got) != 1 {
+		t.Fatalf("deletes = %v", got)
+	}
+
+	sb.tasks.registered[syncTask] = true
+	calls := len(sb.tasks.calls)
+	off := sb.mustRun(t, "remove", "schedule=off")
+	if len(sb.tasks.calls) != calls || !strings.Contains(off, "skipped  scheduled tasks") {
+		t.Fatalf("schedule=off still called the scheduler:\n%s", off)
+	}
+}
+
+func TestRemoveRenamesTheRunningJmayorOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows cannot delete a running program")
+	}
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3")
+	running := filepath.Join(sb.home, "bin", "jmayor.exe")
+	executablePath = func() (string, error) { return running, nil }
+
+	out := sb.mustRun(t, "remove")
+
+	if pathExists(running) || !pathExists(running+".old") || !strings.Contains(out, "cannot delete itself") {
+		t.Fatalf("output:\n%s", out)
+	}
+	executablePath = func() (string, error) { return fakeProgram(t, true), nil }
+	sb.mustRun(t, "remove")
+	if pathExists(running + ".old") {
+		t.Fatal("the next run must delete jmayor.exe.old")
+	}
+}
+
+func TestRemoveRefusesAnUnreadableSettingsFileBeforeAnyChange(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=claude")
+	sb.writeSettings(t, `[]`)
+	before := snapshot(t, sb.dir)
+
+	if _, err := sb.run("remove", "purge"); err == nil {
+		t.Fatal("remove must fail")
+	}
+	if after := snapshot(t, sb.dir); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Fatal("a refused remove changed the machine")
 	}
 }
