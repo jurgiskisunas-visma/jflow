@@ -816,7 +816,7 @@ func TestSyncReadsACandidateOnceUntilItChanges(t *testing.T) {
 	f.setThreads("proj", thread("t1", "idle", idleSince, nil))
 	f.shows["t1"] = fmt.Sprintf(`{"thread":{"branch":"feat/x","worktreePath":%q}}`, worktree)
 	f.gits[worktree] = "feat/x\n"
-	count :=func(prefix string) int {
+	count := func(prefix string) int {
 		n := 0
 		for _, c := range f.calls {
 			if strings.HasPrefix(c, prefix) {
