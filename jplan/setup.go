@@ -17,7 +17,8 @@ import (
 
 const setupUsage = `usage:
   jmayor setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
-  jmayor setup guard   [home=<dir>] [root=<dir>]`
+  jmayor setup guard   [home=<dir>] [root=<dir>]
+  jmayor setup status  [home=<dir>] [root=<dir>]`
 
 var (
 	executablePath = os.Executable
@@ -34,6 +35,7 @@ type setupAction struct {
 var setupActions = map[string]setupAction{
 	"install": {keys: []string{"runner", "time", "home", "root", "schedule"}, flags: []string{"dry-run"}, run: (*setup).install},
 	"guard":   {keys: []string{"home", "root"}, run: (*setup).guard},
+	"status":  {keys: []string{"home", "root"}, run: (*setup).status},
 }
 
 type setup struct {

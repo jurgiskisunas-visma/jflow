@@ -1192,3 +1192,196 @@ func TestSchtasksAcceptsTheTaskXML(t *testing.T) {
 		t.Fatalf("the query does not show the task:\n%s", out)
 	}
 }
+
+func (sb sandbox) editConfig(t *testing.T, edit func(map[string]any)) {
+	t.Helper()
+	cfg := map[string]any{}
+	readInto(t, sb.configPath(), &cfg)
+	edit(cfg)
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sb.configPath(), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusReportsConfigRunnerHooksAndGuardWithoutBinaries(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=claude", "schedule=off")
+	sb.editConfig(t, func(cfg map[string]any) { cfg["enabled"] = true })
+	if err := os.RemoveAll(filepath.Join(sb.home, "bin")); err != nil {
+		t.Fatal(err)
+	}
+
+	out := sb.mustRun(t, "status")
+
+	for _, want := range []string{
+		"config: " + sb.configPath() + " enabled=True link=True", "runner: claude",
+		"hook SessionStart: registered", "hook Stop: registered", "guard file: present",
+		"last sync: never", "last prune: never", "open inbox items: 0",
+		"jmayor present: no", "jplan knows hook: no",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestStatusWithNothingInstalled(t *testing.T) {
+	sb := newSandbox(t)
+
+	out := sb.mustRun(t, "status")
+
+	for _, want := range []string{"config: missing", "runner: n/a", "hook SessionStart: not registered", "hook Stop: not registered", "guard file: missing", "jmayor present: no", "jplan knows hook: no"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if pathExists(sb.home) || pathExists(sb.root) {
+		t.Error("status wrote something")
+	}
+}
+
+func TestStatusReportsGuardMissingBeforeTheGuardActionForT3(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3", "schedule=off")
+	if out := sb.mustRun(t, "status"); !strings.Contains(out, "guard file: missing") {
+		t.Fatalf("before the guard action:\n%s", out)
+	}
+	sb.mustRun(t, "guard")
+	if out := sb.mustRun(t, "status"); !strings.Contains(out, "guard file: present") {
+		t.Fatalf("after the guard action:\n%s", out)
+	}
+}
+
+func TestStatusMeasuresTheInstalledHookAndNoticesAStaleJplan(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3", "schedule=off")
+
+	out := sb.mustRun(t, "status")
+	if !regexp.MustCompile(`jmayor present: yes`).MatchString(out) || !regexp.MustCompile(`jmayor hook p95 of 20 calls: \d+ ms`).MatchString(out) || !strings.Contains(out, "jplan knows hook: yes (session linking active)") {
+		t.Fatalf("status after install:\n%s", out)
+	}
+
+	stale := filepath.Join(sb.home, "bin", "jplan"+exeSuffix())
+	if err := os.WriteFile(stale, []byte(readText(t, fakeProgram(t, false))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out = sb.mustRun(t, "status")
+	if !strings.Contains(out, "jplan knows hook: no (session linking inactive; rerun install)") || !strings.Contains(out, "jmayor present: yes") || !strings.Contains(out, "p95 of 20 calls") {
+		t.Fatalf("status with a stale jplan:\n%s", out)
+	}
+}
+
+func TestStatusReportsEachT3ProjectOkDuplicateOrFailed(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3", "schedule=off")
+	sb.editConfig(t, func(cfg map[string]any) {
+		cfg["t3Command"] = "fake-t3"
+		cfg["t3Projects"] = []string{"a", "b", "c", "empty", "empty2", "bad", "garbled"}
+	})
+	failure := exitFailure(t)
+	execCmd = func(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
+		if name != "fake-t3" {
+			return runCommand(dir, timeout, name, args...)
+		}
+		if strings.Join(args[:3], " ") != "thread list --project" || args[4] != "--json" {
+			t.Errorf("unexpected t3 call %v", args)
+		}
+		switch args[3] {
+		case "a":
+			return []byte(`[{"threadId":"t1"},{"threadId":"t2"}]`), nil
+		case "b":
+			return []byte(`[{"threadId":"t2"},{"threadId":"t1"}]`), nil
+		case "c":
+			return []byte(`[{"threadId":"t9"}]`), nil
+		case "empty", "empty2":
+			return []byte(`[]`), nil
+		case "garbled":
+			return []byte(`not json`), nil
+		}
+		return []byte("No T3 project matches " + args[3] + "\nsecond line"), failure
+	}
+
+	out := sb.mustRun(t, "status")
+
+	for _, want := range []string{
+		"t3 project a: ok (2 threads)", "t3 project b: duplicate of a", "t3 project c: ok (1 threads)",
+		"t3 project empty: ok (0 threads)", "t3 project empty2: ok (0 threads)",
+		"t3 project bad: error: No T3 project matches bad\n", "t3 project garbled: error: invalid character",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestStatusShowsTheTaskStateOnWindowsAndNotApplicableElsewhere(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	sb.tasks.registered[syncTask] = true
+
+	out := sb.mustRun(t, "status")
+
+	if !strings.Contains(out, "task jmayor-sync: Ready, last result 0") || !strings.Contains(out, "task jmayor-daily: not registered") {
+		t.Fatalf("on Windows:\n%s", out)
+	}
+	if got := sb.tasks.callsTo("/Query"); len(got) != 2 || got[0] != "/Query /TN jmayor-sync /FO LIST /V" {
+		t.Fatalf("queries = %v", got)
+	}
+
+	hostOS = "linux"
+	if out := sb.mustRun(t, "status"); !strings.Contains(out, "task jmayor-sync: n/a") || !strings.Contains(out, "task jmayor-daily: n/a") {
+		t.Fatalf("elsewhere:\n%s", out)
+	}
+}
+
+func TestStatusReportsLastSyncPruneAndOpenInboxItems(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3", "schedule=off")
+	state := `{"syncedAt": "2026-11-16T08:00:00+01:00", "lastPrune": "2026-11-10T08:00:00+01:00"}`
+	inbox := `{"next": 4, "items": [{"id": 1, "state": "open"}, {"id": 2, "state": "accepted"}, {"id": 3, "state": "open"}]}`
+	for name, text := range map[string]string{"state.json": state, "inbox.json": inbox} {
+		if err := os.WriteFile(filepath.Join(sb.root, "_mayor", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := sb.mustRun(t, "status")
+
+	for _, want := range []string{"last sync: 2026-11-16T08:00:00+01:00", "last prune: 2026-11-10T08:00:00+01:00", "open inbox items: 2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestStatusFailsOnAConfigOrSettingsFileItCannotRead(t *testing.T) {
+	sb := newSandbox(t)
+	sb.mustRun(t, "install", "runner=t3", "schedule=off")
+	if err := os.WriteFile(sb.configPath(), []byte(`{"enabled": `), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := sb.run("status"); err == nil || out != "" {
+		t.Fatalf("a broken config must fail before any output: %v %q", err, out)
+	}
+	if err := os.WriteFile(sb.configPath(), []byte(`{"enabled": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sb.writeSettings(t, `[]`)
+	if _, err := sb.run("status"); err == nil {
+		t.Fatal("a settings file that is not an object must fail")
+	}
+}
+
+func TestStatusTaskLineSurvivesALocalisedQuery(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	schtasks = func(...string) ([]byte, error) { return []byte("Tillstand: Klar\r\n"), nil }
+
+	if out := sb.mustRun(t, "status"); !strings.Contains(out, "task jmayor-sync: registered") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
