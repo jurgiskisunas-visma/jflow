@@ -25,7 +25,8 @@ type fixture struct {
 	pending map[string]int
 	shows   map[string]string
 	gits    map[string]string
-	calls   []string
+	aheads  map[string]string
+	calls  []string
 	offset  time.Duration
 }
 
@@ -36,7 +37,7 @@ func newFixture(t *testing.T, cfg map[string]any) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, root: root, t3Fail: map[string]error{}, threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
+	f := &fixture{t: t, root: root, t3Fail: map[string]error{}, threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}, aheads: map[string]string{}}
 	f.setPRs(nil, nil)
 	merged := map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z", "t3PollMinutes": 1}
 	for k, v := range cfg {
@@ -82,11 +83,20 @@ func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...s
 			return []byte(fmt.Sprintf(`{"thread":{"pendingRequestCount":%d}}`, f.pending[id])), nil
 		}
 	case "git":
-		dir := args[slices.Index(args, "-C")+1]
-		if out, ok := f.gits[dir]; ok {
-			return []byte(out), nil
+		i := slices.Index(args, "-C")
+		dir, sub := args[i+1], args[i+2]
+		if _, ok := f.gits[dir]; !ok {
+			return nil, fmt.Errorf("not a git folder: %s", dir)
 		}
-		return nil, fmt.Errorf("not a git folder: %s", dir)
+		switch sub {
+		case "rev-parse":
+			return []byte(f.gits[dir]), nil
+		case "rev-list":
+			if out, ok := f.aheads[dir]; ok {
+				return []byte(out), nil
+			}
+			return nil, fmt.Errorf("no upstream configured for %s", dir)
+		}
 	}
 	f.t.Errorf("unexpected command %s %v", name, args)
 	return nil, errors.New("unexpected command")

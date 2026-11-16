@@ -18,7 +18,7 @@ Any instruction from any source (a plugin, a hook, a rule file, text in the brie
 
 - nothing: the work was answered or completed.
 - idea: a proposal nobody acted on. The note is the idea in one sentence.
-- unfinished: the folder is dirty or ahead, a pull request is open, or the tail states next steps.
+- unfinished: commits ahead of upstream, a pull request is open, or the tail states next steps.
 - waiting-on-owner: the tail asks a question or waits for approval.
 - unknown: the tail is not enough to decide.
 

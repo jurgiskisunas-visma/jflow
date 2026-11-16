@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -692,7 +693,7 @@ func TestBriefRunsNoCommandAndWritesNothing(t *testing.T) {
 	worktree := t.TempDir()
 	f.setThreads("proj", thread("t1", "idle", idleSince, nil))
 	f.shows["t1"] = fmt.Sprintf(`{"thread":{"worktreePath":%q}}`, worktree)
-	f.gits[worktree] = "# branch.head main\n"
+	f.gits[worktree] = "main\n"
 	f.sync()
 	state := readFile(t, mayorPath(f.root, "state.json"))
 	f.calls = nil
@@ -726,19 +727,23 @@ func TestBriefFirstLinesGiveTheSyncAgeAndEveryStaleSource(t *testing.T) {
 	}
 }
 
-func TestBriefDescribesAThreadCandidateWithBranchDirtyAndAhead(t *testing.T) {
+func TestBriefDescribesAThreadCandidateWithBranchAndAhead(t *testing.T) {
 	f := newFixture(t, map[string]any{"t3Projects": []string{"proj"}})
 	withGuard(t, f.root)
 	worktree := t.TempDir()
 	f.setThreads("proj", thread("t1", "idle", idleSince, nil))
 	f.shows["t1"] = fmt.Sprintf(`{"thread":{"branch":"feat/x","worktreePath":%q,"pendingRequestCount":1},"messages":[{"role":"user","text":"hi"},{"role":"assistant","text":"Done.\nWant a PR?"},{"role":"user","text":"later"}]}`, worktree)
-	f.gits[worktree] = "# branch.oid abc\n# branch.head feat/x\n# branch.upstream origin/feat/x\n# branch.ab +2 -1\n1 .M N... 100644 100644 100644 a b file.go\n2 R. N... 100644 100644 100644 a b R100 new.go\told.go\n"
+	f.gits[worktree] = "feat/x\n"
+	f.aheads[worktree] = "2\n"
 	f.sync()
 	out := f.brief()
-	for _, want := range []string{"thread t1", "<<<Thread t1>>>", "branch=feat/x", "dirty=2", "ahead=2", "pending=1", "<<<Done. Want a PR?>>>"} {
+	for _, want := range []string{"thread t1", "<<<Thread t1>>>", "branch=feat/x", "ahead=2", "pending=1", "<<<Done. Want a PR?>>>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "dirty") {
+		t.Fatalf("no dirty count is read or printed:\n%s", out)
 	}
 	var gitCalls []string
 	for _, c := range f.calls {
@@ -746,9 +751,60 @@ func TestBriefDescribesAThreadCandidateWithBranchDirtyAndAhead(t *testing.T) {
 			gitCalls = append(gitCalls, c)
 		}
 	}
-	wantGit := "git --no-optional-locks -c core.fsmonitor=false -C " + worktree + " status --porcelain=v2 --branch --untracked-files=no"
-	if len(gitCalls) != 1 || gitCalls[0] != wantGit {
-		t.Fatalf("one read-only git status per candidate expected:\n%v\nwant %s", gitCalls, wantGit)
+	wantGit := []string{
+		"git --no-optional-locks -C " + worktree + " rev-parse --abbrev-ref HEAD",
+		"git --no-optional-locks -C " + worktree + " rev-list --count @{upstream}..HEAD",
+	}
+	if !slices.Equal(gitCalls, wantGit) {
+		t.Fatalf("only ref-reading git commands expected:\n%v\nwant %v", gitCalls, wantGit)
+	}
+}
+
+func TestACandidateWithoutAnUpstreamHasABranchAndNoAheadCount(t *testing.T) {
+	f := newFixture(t, nil)
+	withGuard(t, f.root)
+	cwd := t.TempDir()
+	putSession(t, sessionRecord{ID: "sess-no-upstream", Cwd: cwd, Started: "2026-11-15T08:00:00Z", LastStop: "2026-11-15T09:00:00Z", Tail: "x"})
+	f.gits[cwd] = "main\n"
+	f.sync()
+	out := f.brief()
+	if !strings.Contains(out, "branch=main") || strings.Contains(out, "ahead=") {
+		t.Fatalf("brief:\n%s", out)
+	}
+}
+
+func TestSyncDoesNotRunACleanFilterNamedInTheRepositoryConfig(t *testing.T) {
+	f := newFixture(t, nil)
+	execCmd = runCommand
+	repo, marker := t.TempDir(), filepath.Join(t.TempDir(), "filter-ran")
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.email", "t@example.invalid")
+	git("config", "user.name", "t")
+	for name, body := range map[string]string{".gitattributes": "* filter=probe\n", "tracked.txt": "one\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("add", ".gitattributes", "tracked.txt")
+	git("commit", "-q", "-m", "init")
+	git("config", "filter.probe.clean", fmt.Sprintf("echo ran > %s; cat", filepath.ToSlash(marker)))
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("two, and longer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(marker)
+	putSession(t, sessionRecord{ID: "sess-hostile", Cwd: repo, Started: "2026-11-15T08:00:00Z", LastStop: "2026-11-15T09:00:00Z", Tail: "x"})
+	f.sync()
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("sync ran the clean filter named in the repository config")
+	}
+	if got := f.state().Candidates; len(got) != 1 || got[0].Branch == "" {
+		t.Fatalf("the repository must still be read: %+v", got)
 	}
 }
 
@@ -757,8 +813,8 @@ func TestSyncReadsACandidateOnceUntilItChanges(t *testing.T) {
 	worktree := t.TempDir()
 	f.setThreads("proj", thread("t1", "idle", idleSince, nil))
 	f.shows["t1"] = fmt.Sprintf(`{"thread":{"branch":"feat/x","worktreePath":%q}}`, worktree)
-	f.gits[worktree] = "# branch.head feat/x\n"
-	count := func(prefix string) int {
+	f.gits[worktree] = "feat/x\n"
+	count :=func(prefix string) int {
 		n := 0
 		for _, c := range f.calls {
 			if strings.HasPrefix(c, prefix) {
@@ -771,16 +827,16 @@ func TestSyncReadsACandidateOnceUntilItChanges(t *testing.T) {
 	f.sync()
 	f.at(time.Minute)
 	f.sync()
-	if show, git := count("t3 thread show"), count("git "); show != 1 || git != 1 {
-		t.Fatalf("one show and one git status for three syncs, got %d and %d: %v", show, git, f.calls)
+	if show, git := count("t3 thread show"), count("git "); show != 1 || git != 2 {
+		t.Fatalf("one show and one pair of git reads for three syncs, got %d and %d: %v", show, git, f.calls)
 	}
-	if got := f.state().Candidates; len(got) != 1 || got[0].Branch != "feat/x" || got[0].Dirty == nil || !got[0].Fetched {
+	if got := f.state().Candidates; len(got) != 1 || got[0].Branch != "feat/x" || !got[0].Fetched {
 		t.Fatalf("the cached facts stay in state.json: %+v", got)
 	}
 	f.setThreads("proj", thread("t1", "idle", "2026-11-15T12:00:00Z", nil))
 	f.tick()
 	f.sync()
-	if show, git := count("t3 thread show"), count("git "); show != 2 || git != 2 {
+	if show, git := count("t3 thread show"), count("git "); show != 2 || git != 4 {
 		t.Fatalf("a changed updatedAt is read again, got %d and %d", show, git)
 	}
 }
@@ -815,10 +871,11 @@ func TestBriefWithoutT3ListsSessionCandidates(t *testing.T) {
 	withGuard(t, f.root)
 	cwd := t.TempDir()
 	putSession(t, sessionRecord{ID: "sess-ok-aaaa", Title: "Fix the thing", Cwd: cwd, Started: "2026-11-15T08:00:00Z", LastStop: "2026-11-15T09:00:00Z", Tail: "All done, shall I push?"})
-	f.gits[cwd] = "# branch.head main\n"
+	f.gits[cwd] = "main\n"
+	f.aheads[cwd] = "0\n"
 	f.sync()
 	out := f.brief()
-	for _, want := range []string{"WORK", "session sess-ok-aaaa", "<<<Fix the thing>>>", "<<<All done, shall I push?>>>", "branch=main", "dirty=0"} {
+	for _, want := range []string{"WORK", "session sess-ok-aaaa", "<<<Fix the thing>>>", "<<<All done, shall I push?>>>", "branch=main", "ahead=0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lacks %q:\n%s", want, out)
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -13,7 +14,6 @@ type candidate struct {
 	orphan
 	Tail    string `json:"tail,omitempty"`
 	Branch  string `json:"branch,omitempty"`
-	Dirty   *int   `json:"dirty,omitempty"`
 	Ahead   *int   `json:"ahead,omitempty"`
 	Pending *int   `json:"pending,omitempty"`
 	Fetched bool   `json:"fetched,omitempty"`
@@ -24,8 +24,8 @@ func (c candidate) facts() string {
 	if c.Branch != "" {
 		facts = append(facts, "branch="+c.Branch)
 	}
-	if c.Dirty != nil && c.Ahead != nil {
-		facts = append(facts, fmt.Sprintf("dirty=%d", *c.Dirty), fmt.Sprintf("ahead=%d", *c.Ahead))
+	if c.Ahead != nil {
+		facts = append(facts, fmt.Sprintf("ahead=%d", *c.Ahead))
 	}
 	if c.Pending != nil {
 		facts = append(facts, fmt.Sprintf("pending=%d", *c.Pending))
@@ -42,7 +42,7 @@ func (r *syncRun) enrichCandidates(found []candidate) {
 	}
 	for i := range found {
 		if kept, ok := read[found[i].ID+"|"+found[i].UpdatedAt]; ok {
-			found[i].Tail, found[i].Branch, found[i].Dirty, found[i].Ahead, found[i].Pending, found[i].Fetched = kept.Tail, kept.Branch, kept.Dirty, kept.Ahead, kept.Pending, true
+			found[i].Tail, found[i].Branch, found[i].Ahead, found[i].Pending, found[i].Fetched = kept.Tail, kept.Branch, kept.Ahead, kept.Pending, true
 			continue
 		}
 		r.fetchCandidate(&found[i])
@@ -70,8 +70,8 @@ func (r *syncRun) fetchCandidate(c *candidate) {
 			}
 		}
 	}
-	if g, ok := gitStatus(dir); ok {
-		c.Dirty, c.Ahead = &g.dirty, &g.ahead
+	if g, ok := readGit(dir); ok {
+		c.Ahead = g.ahead
 		if c.Branch == "" {
 			c.Branch = plainText(g.branch, 100)
 		}
@@ -129,32 +129,23 @@ func (r *syncRun) showThread(id string) (threadShow, error) {
 }
 
 type gitState struct {
-	branch       string
-	dirty, ahead int
+	branch string
+	ahead  *int
 }
 
-// No optional locks and no fsmonitor: reading the owner's repository must not write to it or run a program its config names.
-func gitStatus(dir string) (gitState, bool) {
+// Only commands that read refs: git status would re-read file contents and run a clean filter the owner's repository config names.
+func readGit(dir string) (gitState, bool) {
 	if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
 		return gitState{}, false
 	}
-	out, err := execCmd("", 0, "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no")
+	out, err := execCmd("", 0, "git", "--no-optional-locks", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return gitState{}, false
 	}
-	var g gitState
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimRight(line, "\r")
-		var behind int
-		switch {
-		case line == "":
-		case strings.HasPrefix(line, "# branch.head "):
-			g.branch = strings.TrimPrefix(line, "# branch.head ")
-		case strings.HasPrefix(line, "# branch.ab "):
-			fmt.Sscanf(line, "# branch.ab +%d -%d", &g.ahead, &behind)
-		case strings.HasPrefix(line, "#"):
-		default:
-			g.dirty++
+	g := gitState{branch: strings.TrimSpace(string(out))}
+	if out, err := execCmd("", 0, "git", "--no-optional-locks", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD"); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
+			g.ahead = &n
 		}
 	}
 	return g, true
