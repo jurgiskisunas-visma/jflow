@@ -16,7 +16,7 @@ import (
 )
 
 const setupUsage = `usage:
-  jmayor setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [dry-run]
+  jmayor setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
   jmayor setup guard   [home=<dir>] [root=<dir>]`
 
 var (
@@ -32,28 +32,29 @@ type setupAction struct {
 }
 
 var setupActions = map[string]setupAction{
-	"install": {keys: []string{"runner", "time", "home", "root"}, flags: []string{"dry-run"}, run: (*setup).install},
+	"install": {keys: []string{"runner", "time", "home", "root", "schedule"}, flags: []string{"dry-run"}, run: (*setup).install},
 	"guard":   {keys: []string{"home", "root"}, run: (*setup).guard},
 }
 
 type setup struct {
-	out        io.Writer
-	dry        bool
-	runner     string
-	dailyTime  string
-	homeGiven  bool
-	rootGiven  bool
-	home       string
-	root       string
-	bin        string
-	jmayor     string
-	jplan      string
-	backups    string
-	mayorHome  string
-	mayorRoot  string
-	configPath string
-	guardFile  string
-	settings   string
+	out         io.Writer
+	dry         bool
+	scheduleOff bool
+	runner      string
+	dailyTime   string
+	homeGiven   bool
+	rootGiven   bool
+	home        string
+	root        string
+	bin         string
+	jmayor      string
+	jplan       string
+	backups     string
+	mayorHome   string
+	mayorRoot   string
+	configPath  string
+	guardFile   string
+	settings    string
 
 	hookCommand string
 }
@@ -98,6 +99,12 @@ func newSetup(root string, kv map[string]string, dry bool, out io.Writer) (*setu
 			return nil, fmt.Errorf("time=%q is not HH:MM", v)
 		}
 		s.dailyTime = v
+	}
+	if v, ok := kv["schedule"]; ok {
+		if v != "off" {
+			return nil, fmt.Errorf("schedule=%q; the only value is off", v)
+		}
+		s.scheduleOff = true
 	}
 	if v, ok := kv["runner"]; ok {
 		if v != "t3" && v != "claude" {
@@ -191,6 +198,9 @@ func (s *setup) install() error {
 		return err
 	}
 	if err := s.installConfig(config); err != nil {
+		return err
+	}
+	if err := s.scheduleTasks(runner); err != nil {
 		return err
 	}
 	if runner == "claude" {

@@ -41,7 +41,7 @@ const usage = `jplan - task ledger
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
   jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily
                                                     Mayor daily run (opt-in); run starts the headless claude runner
-  jplan setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [dry-run]
+  jplan setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
   jplan setup guard [home=<dir>] [root=<dir>]       install or inspect the Mayor on this machine; not gated by "enabled"
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.

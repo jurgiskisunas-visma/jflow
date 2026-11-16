@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 const fakeProgramSource = `package main
@@ -99,20 +103,104 @@ func exeSuffix() string {
 	return ""
 }
 
-type sandbox struct{ dir, home, root string }
+type sandbox struct {
+	dir, home, root string
+	tasks           *fakeScheduler
+}
 
 func newSandbox(t *testing.T) sandbox {
 	t.Helper()
 	isolate(t)
 	execCmd = runCommand
-	realExecutable := executablePath
+	realExecutable, realSchtasks, realHost := executablePath, schtasks, hostOS
 	executablePath = func() (string, error) { return fakeProgram(t, true), nil }
-	t.Cleanup(func() { executablePath = realExecutable })
+	tasks := &fakeScheduler{t: t, documents: map[string]string{}, registered: map[string]bool{}}
+	schtasks = tasks.run
+	t.Cleanup(func() { executablePath, schtasks, hostOS = realExecutable, realSchtasks, realHost })
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sandbox{dir: dir, home: filepath.Join(dir, "home"), root: filepath.Join(dir, "root")}
+	return sandbox{dir: dir, home: filepath.Join(dir, "home"), root: filepath.Join(dir, "root"), tasks: tasks}
+}
+
+// fakeScheduler records schtasks calls so no test ever registers a real task.
+type fakeScheduler struct {
+	t          *testing.T
+	calls      []string
+	documents  map[string]string
+	files      []string
+	registered map[string]bool
+	failCreate error
+}
+
+func (f *fakeScheduler) run(args ...string) ([]byte, error) {
+	f.t.Helper()
+	f.calls = append(f.calls, strings.Join(args, " "))
+	if len(args) < 3 || args[1] != "/TN" {
+		f.t.Errorf("unexpected schtasks call %v", args)
+		return nil, os.ErrInvalid
+	}
+	name := args[2]
+	switch args[0] {
+	case "/Create":
+		if f.failCreate != nil {
+			return nil, f.failCreate
+		}
+		f.files = append(f.files, args[4])
+		f.documents[name] = decodeTaskFile(f.t, args[4])
+		f.registered[name] = true
+		return nil, nil
+	case "/Query":
+		if !f.registered[name] {
+			return nil, fmt.Errorf("schtasks.exe: %w: ERROR: the system cannot find the file specified", exitFailure(f.t))
+		}
+		return []byte("TaskName: \\" + name + "\r\nStatus: Ready\r\nLast Result: 0\r\n"), nil
+	case "/Delete":
+		if !f.registered[name] {
+			f.t.Errorf("delete of %s, which is not registered", name)
+		}
+		delete(f.registered, name)
+		return nil, nil
+	}
+	f.t.Errorf("unexpected schtasks call %v", args)
+	return nil, os.ErrInvalid
+}
+
+func (f *fakeScheduler) callsTo(verb string) []string {
+	var found []string
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, verb+" ") {
+			found = append(found, call)
+		}
+	}
+	return found
+}
+
+func exitFailure(t *testing.T) error {
+	t.Helper()
+	err := exec.Command(fakeProgram(t, false)).Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("want an exit error, got %v", err)
+	}
+	return err
+}
+
+func decodeTaskFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < 2 || data[0] != 0xFF || data[1] != 0xFE || len(data)%2 != 0 {
+		t.Fatalf("task file %s is not UTF-16LE with a BOM", path)
+	}
+	units := make([]uint16, 0, len(data)/2)
+	for i := 2; i < len(data); i += 2 {
+		units = append(units, uint16(data[i])|uint16(data[i+1])<<8)
+	}
+	return string(utf16.Decode(units))
 }
 
 func (sb sandbox) run(args ...string) (string, error) {
@@ -831,5 +919,276 @@ func TestOrderedObjectKeepsKeyOrderAndRawValues(t *testing.T) {
 	var back map[string]json.RawMessage
 	if json.Unmarshal(compact, &back) != nil {
 		t.Fatal("compact output is not valid JSON")
+	}
+}
+
+type taskDoc struct {
+	Triggers struct {
+		Time *struct {
+			Repetition    struct{ Interval, Duration string }
+			StartBoundary string
+			Enabled       bool
+		} `xml:"TimeTrigger"`
+		Calendar *struct {
+			StartBoundary  string
+			Enabled        bool
+			ScheduleByWeek struct {
+				DaysOfWeek struct {
+					Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday *struct{}
+				}
+				WeeksInterval int
+			}
+		} `xml:"CalendarTrigger"`
+	}
+	Principals struct {
+		Principal struct{ LogonType, RunLevel string }
+	}
+	Settings struct {
+		MultipleInstancesPolicy                            string
+		DisallowStartIfOnBatteries, StopIfGoingOnBatteries bool
+		StartWhenAvailable, Enabled                        bool
+		ExecutionTimeLimit                                 string
+	}
+	Actions struct {
+		Exec struct{ Command, Arguments string }
+	}
+}
+
+func parseTaskDoc(t *testing.T, text string) taskDoc {
+	t.Helper()
+	if !strings.HasPrefix(text, `<?xml version="1.0" encoding="UTF-16"?>`) {
+		t.Fatalf("task XML must declare UTF-16:\n%s", text)
+	}
+	var doc taskDoc
+	if err := xml.Unmarshal([]byte(strings.Replace(text, `encoding="UTF-16"`, `encoding="UTF-8"`, 1)), &doc); err != nil {
+		t.Fatalf("task XML does not parse: %v\n%s", err, text)
+	}
+	return doc
+}
+
+func onWindows(t *testing.T) {
+	t.Helper()
+	hostOS = "windows"
+}
+
+func freezeNow(t *testing.T) {
+	t.Helper()
+	now = func() time.Time { return time.Date(2026, 11, 16, 8, 15, 0, 0, time.Local) }
+}
+
+func TestSyncTaskRunsEveryTenMinutesWithoutADuration(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	freezeNow(t)
+
+	sb.mustRun(t, "install", "runner=t3")
+
+	doc := parseTaskDoc(t, sb.tasks.documents[syncTask])
+	jmayor := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
+	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jmayor+`" sync` {
+		t.Errorf("action = %+v", doc.Actions.Exec)
+	}
+	trigger := doc.Triggers.Time
+	if trigger == nil || doc.Triggers.Calendar != nil || trigger.Repetition.Interval != "PT10M" || trigger.Repetition.Duration != "" || !trigger.Enabled || trigger.StartBoundary != "2026-11-16T08:15:00" {
+		t.Errorf("trigger = %+v", trigger)
+	}
+	want := taskDoc{}
+	want.Settings.MultipleInstancesPolicy, want.Settings.StartWhenAvailable, want.Settings.ExecutionTimeLimit, want.Settings.Enabled = "IgnoreNew", true, "PT5M", true
+	if doc.Settings != want.Settings {
+		t.Errorf("settings = %+v", doc.Settings)
+	}
+	if doc.Principals.Principal.LogonType != "InteractiveToken" || doc.Principals.Principal.RunLevel != "LeastPrivilege" {
+		t.Errorf("principal = %+v", doc.Principals.Principal)
+	}
+}
+
+func TestDailyTaskRunsOnWeekdaysAtTheGivenTime(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	freezeNow(t)
+
+	out := sb.mustRun(t, "install", "runner=claude", "time=07:45")
+
+	doc := parseTaskDoc(t, sb.tasks.documents[dailyTask])
+	jmayor := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
+	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jmayor+`" mayor run daily` {
+		t.Errorf("action = %+v", doc.Actions.Exec)
+	}
+	trigger := doc.Triggers.Calendar
+	if trigger == nil || doc.Triggers.Time != nil || trigger.StartBoundary != "2026-11-16T07:45:00" || !trigger.Enabled || trigger.ScheduleByWeek.WeeksInterval != 1 {
+		t.Fatalf("trigger = %+v", trigger)
+	}
+	days := trigger.ScheduleByWeek.DaysOfWeek
+	if days.Monday == nil || days.Tuesday == nil || days.Wednesday == nil || days.Thursday == nil || days.Friday == nil || days.Saturday != nil || days.Sunday != nil {
+		t.Errorf("days = %+v", days)
+	}
+	if doc.Settings.ExecutionTimeLimit != "PT20M" || doc.Settings.MultipleInstancesPolicy != "IgnoreNew" || !doc.Settings.StartWhenAvailable || doc.Settings.DisallowStartIfOnBatteries || doc.Settings.StopIfGoingOnBatteries {
+		t.Errorf("settings = %+v", doc.Settings)
+	}
+	for _, want := range []string{"task jmayor-sync runs: conhost.exe --headless", "task jmayor-daily schedule: Monday to Friday 07:45", "registered jmayor-sync (every 10 minutes)", "registered jmayor-daily"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if regexp.MustCompile(`runs: conhost\.exe --headless "[^"]*jplan`).MatchString(out) {
+		t.Errorf("the tasks must run jmayor, never jplan:\n%s", out)
+	}
+}
+
+func TestDailyTaskDefaultsToHalfPastNine(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+
+	out := sb.mustRun(t, "install", "runner=claude")
+
+	if !strings.Contains(out, "task jmayor-daily schedule: Monday to Friday 09:30") || !strings.HasSuffix(parseTaskStart(t, sb.tasks.documents[dailyTask]), "T09:30:00") {
+		t.Fatalf("daily task is not at 09:30:\n%s", out)
+	}
+}
+
+func parseTaskStart(t *testing.T, text string) string {
+	t.Helper()
+	doc := parseTaskDoc(t, text)
+	if doc.Triggers.Calendar == nil {
+		t.Fatal("no calendar trigger")
+	}
+	return doc.Triggers.Calendar.StartBoundary
+}
+
+func TestTaskFilesAreDeletedAfterTheCall(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+
+	sb.mustRun(t, "install", "runner=claude")
+
+	if len(sb.tasks.files) != 2 {
+		t.Fatalf("want two task files, got %v", sb.tasks.files)
+	}
+	for _, file := range sb.tasks.files {
+		if pathExists(file) {
+			t.Errorf("%s was left behind", file)
+		}
+	}
+}
+
+func TestT3RunnerUnregistersTheDailyTaskOnlyWhenItExists(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+
+	sb.mustRun(t, "install", "runner=t3")
+	if got := sb.tasks.callsTo("/Delete"); len(got) != 0 {
+		t.Fatalf("nothing to delete, got %v", got)
+	}
+
+	sb.tasks.registered[dailyTask] = true
+	out := sb.mustRun(t, "install", "runner=t3")
+	if sb.tasks.registered[dailyTask] || !strings.Contains(out, "unregistered jmayor-daily") {
+		t.Fatalf("the daily task must be gone:\n%s", out)
+	}
+	if got := sb.tasks.callsTo("/Delete"); len(got) != 1 || got[0] != "/Delete /TN jmayor-daily /F" {
+		t.Fatalf("delete calls = %v", got)
+	}
+	if got := sb.tasks.callsTo("/Create"); len(got) != 2 {
+		t.Fatalf("the t3 runner registers only the sync task, got %v", got)
+	}
+}
+
+func TestScheduleOffAndDryRunMakeNoSchedulerCall(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+
+	off := sb.mustRun(t, "install", "runner=claude", "schedule=off")
+	dry := sb.mustRun(t, "install", "runner=claude", "dry-run")
+
+	if len(sb.tasks.calls) != 0 {
+		t.Fatalf("scheduler calls: %v", sb.tasks.calls)
+	}
+	if !strings.Contains(off, "skipped  scheduled tasks") {
+		t.Errorf("schedule=off must say so:\n%s", off)
+	}
+	for _, want := range []string{"task jmayor-sync runs: conhost.exe --headless", "dry-run: would register scheduled task jmayor-daily"} {
+		if !strings.Contains(dry, want) {
+			t.Errorf("dry-run output lacks %q:\n%s", want, dry)
+		}
+	}
+}
+
+func TestDryRunMakesNoUnregisterCallEither(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+
+	out := sb.mustRun(t, "install", "runner=t3", "dry-run")
+
+	if len(sb.tasks.calls) != 0 || !strings.Contains(out, "would unregister scheduled task jmayor-daily") {
+		t.Fatalf("calls %v\n%s", sb.tasks.calls, out)
+	}
+}
+
+func TestAFailedTaskRegistrationNamesTheTask(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	sb.tasks.failCreate = errors.New("schtasks.exe: access denied")
+
+	_, err := sb.run("install", "runner=t3")
+
+	if err == nil || !strings.Contains(err.Error(), "jmayor-sync") || !strings.Contains(err.Error(), "access denied") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTaskDocumentEscapesTheCommandLine(t *testing.T) {
+	def := taskDefinition{command: "conhost.exe", arguments: `--headless "C:\a & b\<x>.exe" sync`, trigger: taskTrigger{start: time.Now(), interval: "PT10M"}, limit: "PT5M"}
+
+	text, err := def.document()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := parseTaskDoc(t, text).Actions.Exec.Arguments; got != def.arguments {
+		t.Fatalf("arguments came back as %q", got)
+	}
+}
+
+func TestNonWindowsHostsPrintCrontabLinesAndRegisterNothing(t *testing.T) {
+	sb := newSandbox(t)
+	hostOS = "linux"
+
+	claude := sb.mustRun(t, "install", "runner=claude", "time=07:05")
+	t3 := sb.mustRun(t, "install", "runner=t3")
+
+	for _, want := range []string{"add to your crontab:", "*/10 * * * * $HOME/.claude/bin/jmayor sync", "5 7 * * 1-5 $HOME/.claude/bin/jmayor mayor run daily"} {
+		if !strings.Contains(claude, want) {
+			t.Errorf("claude output lacks %q:\n%s", want, claude)
+		}
+	}
+	if strings.Contains(t3, "mayor run daily") || !strings.Contains(t3, "jmayor sync") {
+		t.Errorf("t3 output must hold only the sync line:\n%s", t3)
+	}
+	if len(sb.tasks.calls) != 0 {
+		t.Errorf("scheduler calls: %v", sb.tasks.calls)
+	}
+}
+
+func TestSchtasksAcceptsTheTaskXML(t *testing.T) {
+	if runtime.GOOS != "windows" || os.Getenv("JMAYOR_SCHTASKS_TEST") != "1" {
+		t.Skip("set JMAYOR_SCHTASKS_TEST=1 on Windows to register and delete one disabled task")
+	}
+	name := "jmayor-selftest-" + randomToken()
+	t.Cleanup(func() {
+		out, err := runSchtasks("/Delete", "/TN", name, "/F")
+		t.Logf("schtasks /Delete /TN %s /F -> err=%v out=%q", name, err, out)
+	})
+	def := taskDefinition{command: "cmd.exe", arguments: "/c exit 0", trigger: taskTrigger{start: time.Now().Add(24 * time.Hour), interval: "PT10M", disabled: true}, limit: "PT5M"}
+
+	if err := createTask(name, def); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSchtasks("/Query", "/TN", name, "/FO", "LIST", "/V")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("schtasks /Query /TN %s /FO LIST /V ->\n%s", name, out)
+	if !strings.Contains(string(out), name) {
+		t.Fatalf("the query does not show the task:\n%s", out)
 	}
 }
