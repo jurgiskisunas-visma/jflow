@@ -161,7 +161,7 @@ func reworkMaxPerTask(in healthInput) healthMetric {
 		}
 		n := 0
 		for _, e := range taskEvents(t) {
-			if e.class == "rework" {
+			if e.class == "rework" && within(e.at, healthDays) {
 				n++
 			}
 		}

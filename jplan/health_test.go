@@ -132,6 +132,18 @@ func TestReworkMaxPerTaskIgnoresTasksNotUpdatedIn14Days(t *testing.T) {
 	}
 }
 
+func TestReworkMaxPerTaskCountsOnlyEventsFromTheLast14Days(t *testing.T) {
+	root := healthFixture(t)
+	putTask(t, root, "busy", map[string]any{"updated": ago(1), "events": events("rework", 30, 28, 25, 22, 20, 1)})
+	if m := metricFor(t, root, "rework-max-per-task"); m.tripped || m.value != "1" {
+		t.Fatalf("five old reworks and one recent one must not trip: %+v", m)
+	}
+	putTask(t, root, "busy", map[string]any{"updated": ago(1), "events": events("rework", 30, 28, 25, 3, 2, 1)})
+	if m := metricFor(t, root, "rework-max-per-task"); !m.tripped || m.value != "3" {
+		t.Fatalf("three recent reworks must trip: %+v", m)
+	}
+}
+
 func TestStalledTasksTripOverTwoAndIgnoreFinishedOnes(t *testing.T) {
 	root := healthFixture(t)
 	putTask(t, root, "a", map[string]any{"updated": ago(5)})
