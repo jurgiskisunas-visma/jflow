@@ -83,11 +83,16 @@ func runCommand(dir string, timeout time.Duration, name string, args ...string) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	killProcessTreeOnCancel(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return out, fmt.Errorf("%s timed out after %s: %w", name, timeout, context.DeadlineExceeded)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
 	}
 	if err != nil {
 		return out, fmt.Errorf("%s: %w: %s", name, err, capRunes(strings.TrimSpace(stderr.String()), 300))
