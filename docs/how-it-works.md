@@ -77,13 +77,13 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - Branch `trial/jmayor`, built from a plan in the ledger (`personal/jmayor`). Not merged into `main` until a ten-day trial has passed.
 - Zero-token sensors first: `jplan hook` writes one record per Claude session, `jplan sync` polls GitHub and the T3 CLI every 10 minutes and writes `BOARD.md` and the inbox only on observed transitions, and a failed source goes stale instead of resolving anything. State is pruned once a day, so nothing under `_mayor` or the session folder grows without bound.
 - The PreToolUse guard is fail-closed and denies every call in this build; the allowlist, the health metrics and the daily LLM run (T3 schedule or headless `claude -p`) are phase 1b.
-- `mayor-setup.ps1` installs, reports on and removes it; install twice and remove leave `settings.json` as it was apart from the hook entries.
+- `jmayor setup install|status|remove` installs, reports on and removes it; install twice and remove leave `settings.json` as it was apart from the hook entries.
 
 ### 2026-11-16: the Mayor, phase 1b
 
 - The guard allowlist replaces the deny-everything build: `Read` of `~/.claude/mayor` and `BOARD.md`, and one installed `jplan` command from a fixed list. Anything else, any shell metacharacter or control character, the words `gh`, `git` and `sqlcmd`, and every error path is denied with exit code 2 and logged.
 - `jplan health`, `jplan mayor brief|verdict|done|run` and the prompt files `daily.md` and `self-review.md` make the daily run: the model only judges candidates the sensors already selected and files a digest.
-- Both runners work from one prompt: `t3` through a scheduled task the setup script prints the text for, `claude` through `jplan mayor run daily`; `-Action guard` writes the sandbox file, which for runner `t3` must come after the schedule exists.
+- Both runners work from one prompt: `t3` through a scheduled task that `setup install` prints the text for, `claude` through `jplan mayor run daily`; `setup guard` writes the sandbox file, which for runner `t3` must come after the schedule exists.
 
 ### 2026-11-16: the Mayor, fix round 1
 
@@ -94,6 +94,14 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - The brief reads files only; `sync` fetches the candidates, reports its age, flags stale sources and raises an item after an hour. T3 is polled per project and only when a session changed or an hour passed (every CLI call leaves a row in T3's `auth_sessions`). PR items are keyed by head commit, drafts raise failures and conflicts, the lock carries an owner token, and `done` rewrites the board.
 - Metrics: the orphan ratio is information only; tokens divide by the days with a Mayor session; the dismissed ratio ignores items that resolved on their own; the brief hides trips already filed this week. Setup: daily time 09:30, runner default by `t3` availability, `-Purge`, plugin lockout, backup only of a `jplan` that cannot answer `hook`.
 - Not done in this round: moving the Mayor into its own Go package and binary source tree (before merge to `main`); budget enforcement on runner `t3` (the token metric senses it).
+
+### 2026-11-16: the Mayor, Go port of the setup
+
+- The repo's scripts are Go; the only PowerShell and bash left for the Mayor are the two entry scripts, `mayor.ps1` and `mayor.sh`, which build `jplan` into a temp folder and run `jmayor setup <action> ...` (`./mayor.ps1 install runner=t3`, `./mayor.sh status`). The same commands run from the installed binary: `jmayor setup install|guard|status|remove`. Arguments are `key=value` words plus `dry-run` and `purge`; `setup` is not gated by `enabled` and the guard denies it to the model.
+- No source folder at run time: the prompts and templates live in `jplan/assets/mayor` and are embedded. Install does not build; it copies its own executable as `jmayor` and as `jplan` (a running `.exe` that cannot be overwritten is renamed to `.old` first and deleted on the next run).
+- `settings.json` keeps its key order: it is read as an ordered object, only the `SessionStart` and `Stop` arrays under `hooks` change, and the file goes back through a temp file and rename after a timestamped backup. A file that is not a JSON object stops the command before any change.
+- Windows tasks are created from XML through `schtasks.exe` (no PowerShell). A test behind `JMAYOR_SCHTASKS_TEST=1` registers and deletes one disabled task to prove the XML is accepted; every other test records the calls instead.
+- `purge` resolves `<home>/state/jmayor` and `<root>/_mayor`, refuses when either is not strictly inside `home` or `root`, and removes a link without walking through it.
 
 ## 6. Improvement paths
 
