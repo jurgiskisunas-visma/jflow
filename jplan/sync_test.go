@@ -655,13 +655,13 @@ func TestPruneCutsLogsToTheLastLines(t *testing.T) {
 	for i := 1; i <= 650; i++ {
 		lines = append(lines, fmt.Sprintf(`{"n":%d}`, i))
 	}
-	for _, name := range []string{"runs.log", "denials.log"} {
+	for _, name := range []string{"runs.log", "denials.log", "calls.log"} {
 		os.WriteFile(mayorPath(f.root, name), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 	}
 	short := mayorPath(f.root, "short.log")
 	os.WriteFile(short, []byte("a\n"), 0o644)
 	f.sync()
-	for _, name := range []string{"runs.log", "denials.log"} {
+	for _, name := range []string{"runs.log", "denials.log", "calls.log"} {
 		got := strings.Split(strings.TrimSpace(readFile(t, mayorPath(f.root, name))), "\n")
 		if len(got) != 500 || got[0] != `{"n":151}` || got[499] != `{"n":650}` {
 			t.Fatalf("%s: %d lines, first %s last %s", name, len(got), got[0], got[len(got)-1])

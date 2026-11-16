@@ -651,6 +651,7 @@ func (r *syncRun) prune() {
 	r.sessions = kept
 	trimLog(mayorPath(r.root, "runs.log"), logLines)
 	trimLog(mayorPath(r.root, "denials.log"), logLines)
+	trimLog(mayorPath(r.root, "calls.log"), logLines)
 	pruneGuardStamps()
 
 	if r.st.Sources["t3"].Status == "ok" {

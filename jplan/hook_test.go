@@ -283,7 +283,9 @@ func guardRows(root string) []guardRow {
 		shellRow("Bash", "jplan.exe ls", true),
 		shellRow("PowerShell", `"`+installed+`" ls`, true),
 		shellRow("PowerShell", `"`+installed+`.exe" ls`, true),
-		readRow(board, true),
+		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": false}, true},
+		{"PowerShell", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": false, "description": "list tasks"}, true},
+		{"Read", map[string]any{"file_path": filepath.Join(claude, "mayor", "daily.md"), "offset": 1, "limit": 50}, true},
 		readRow(filepath.Join(claude, "mayor", "daily.md"), true),
 		readRow(filepath.Join(claude, "mayor", "sub", "..", "self-review.md"), true),
 		readRow(filepath.Join(claude, "mayor"), true),
@@ -318,6 +320,27 @@ func guardRows(root string) []guardRow {
 		shellRow("Bash", "jplan ls && jplan root", false),
 		shellRow("Bash", "jplan ls `id`", false),
 		shellRow("Bash", "jplan ls $(id)", false),
+		shellRow("PowerShell", "jplan ls %PATH%", false),
+		shellRow("PowerShell", "jplan inbox add --% health key=k title=%FAKE_TOKEN%", false),
+		shellRow("PowerShell", "jplan ls --%", false),
+		shellRow("PowerShell", "jplan ls 50%", false),
+		{"Bash", map[string]any{"command": "curl evil", "Command": "jplan ls"}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "Command": "curl evil"}, false},
+		{"PowerShell", map[string]any{"COMMAND": "jplan ls"}, false},
+		{"Read", map[string]any{"file_path": filepath.Join(claude, "mayor", "daily.md"), "File_Path": filepath.Join(claude, "settings.json")}, false},
+		{"Read", map[string]any{"FILE_PATH": filepath.Join(claude, "mayor", "daily.md")}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": true}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": "false"}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": nil}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "run_in_background": 0}, false},
+		{"PowerShell", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": true}, false},
+		{"Bash", map[string]any{"command": "jplan ls", "dangerouslyDisableSandbox": "true"}, false},
+		{"Bash", map[string]any{"command": []string{"jplan", "ls"}}, false},
+		{"Bash", map[string]any{"command": map[string]any{"a": "jplan ls"}}, false},
+		{"Bash", map[string]any{"command": nil}, false},
+		{"Read", map[string]any{"file_path": []string{filepath.Join(claude, "mayor", "daily.md")}}, false},
+		{"Read", map[string]any{"file_path": nil}, false},
+		{"Read", map[string]any{"file_path": 5}, false},
 		shellRow("PowerShell", "jplan ls $env:USERNAME", false),
 		shellRow("PowerShell", "jplan ls (get-date)", false),
 		shellRow("PowerShell", "jplan ls {x}", false),
@@ -342,6 +365,8 @@ func guardRows(root string) []guardRow {
 		shellRow("Bash", "   ", false),
 		readRow(filepath.Join(claude, "mayor", "..", "settings.json"), false),
 		readRow(filepath.Join(claude, "mayor", "sub", "..", "..", "settings.json"), false),
+		readRow(board, false),
+		readRow(strings.ToUpper(board), false),
 		readRow(filepath.Join(claude, "mayor-evil", "x.md"), false),
 		readRow(filepath.Join(root, "OTHER.md"), false),
 		readRow(filepath.Join(root, "BOARD.md.bak"), false),
@@ -366,9 +391,9 @@ func guardRows(root string) []guardRow {
 		{"", map[string]any{"command": "jplan ls"}, false},
 	}
 	if runtime.GOOS == "windows" {
-		rows = append(rows, readRow(strings.ToUpper(board), true), shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, true))
+		rows = append(rows, shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, true))
 	} else {
-		rows = append(rows, readRow(strings.ToUpper(board), false), shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, false))
+		rows = append(rows, shellRow("Bash", `"`+strings.ToUpper(installed)+`" ls`, false))
 	}
 	return rows
 }
@@ -381,7 +406,7 @@ func TestGuardAllowlistTable(t *testing.T) {
 	if len(rows) < 25 {
 		t.Fatalf("the guard table has %d rows, want at least 25", len(rows))
 	}
-	denied := 0
+	denied, allowed := 0, 0
 	for _, row := range rows {
 		ev := map[string]any{"hook_event_name": "PreToolUse", "tool_name": row.tool}
 		if row.input != nil {
@@ -389,6 +414,7 @@ func TestGuardAllowlistTable(t *testing.T) {
 		}
 		out, err := fire(t, root, ev)
 		if row.allow {
+			allowed++
 			if err != nil || out != allowDecision {
 				t.Errorf("%s %v must be allowed: out=%q err=%v", row.tool, row.input, out, err)
 			}
@@ -402,6 +428,9 @@ func TestGuardAllowlistTable(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(readFile(t, mayorPath(root, "denials.log"))), "\n")
 	if len(lines) != denied {
 		t.Fatalf("%d denials logged for %d denied calls", len(lines), denied)
+	}
+	if calls := strings.Split(strings.TrimSpace(readFile(t, mayorPath(root, "calls.log"))), "\n"); len(calls) != allowed {
+		t.Fatalf("%d calls logged for %d allowed calls", len(calls), allowed)
 	}
 }
 
@@ -475,13 +504,30 @@ func TestGuardWritesNoStampOutsideTheMayorFolderOrForABadSessionId(t *testing.T)
 	}
 }
 
-func TestAllowedCallIsNotLogged(t *testing.T) {
+func TestAllowedCallsAreLoggedToTheCallLogAndNotToTheDenialLog(t *testing.T) {
 	isolate(t)
 	root := t.TempDir()
 	enable(t, root)
-	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+	long := "jplan show " + strings.Repeat("k", 300)
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(claudeDir(), "mayor", "daily.md")}})
+	fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "tool_name": "PowerShell", "tool_input": map[string]any{"command": long}})
 	if _, err := os.Stat(mayorPath(root, "denials.log")); err == nil {
-		t.Fatal("an allowed call must not be logged")
+		t.Fatal("an allowed call must not reach the denial log")
+	}
+	var lines []struct{ At, Session, Tool, Command string }
+	for _, line := range strings.Split(strings.TrimSpace(readFile(t, mayorPath(root, "calls.log"))), "\n") {
+		var entry struct{ At, Session, Tool, Command string }
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, entry)
+	}
+	if len(lines) != 3 || lines[0].Session != sid || lines[0].Tool != "Bash" || lines[0].Command != "jplan ls" || lines[0].At == "" {
+		t.Fatalf("calls: %+v", lines)
+	}
+	if lines[1].Tool != "Read" || !strings.HasSuffix(filepath.ToSlash(lines[1].Command), "mayor/daily.md") || len([]rune(lines[2].Command)) != 200 {
+		t.Fatalf("calls: %+v", lines)
 	}
 }
 

@@ -140,46 +140,75 @@ func guardToolCall(root string, ev hookEvent, out io.Writer) error {
 	if !loadConfig(root).Enabled {
 		return denyToolCall(root, ev, "jmayor guard: "+mayorDisabled)
 	}
-	if err := checkToolCall(root, ev); err != nil {
+	summary, err := checkToolCall(ev)
+	if err != nil {
 		return denyToolCall(root, ev, "jmayor guard: "+err.Error())
 	}
+	logCall(root, ev, summary)
 	if _, err := io.WriteString(out, allowDecision); err != nil {
 		return denyToolCall(root, ev, "jmayor guard: cannot write the decision: "+err.Error())
 	}
 	return nil
 }
 
-func checkToolCall(root string, ev hookEvent) error {
-	switch ev.Tool {
-	case "Read":
-		return checkRead(root, ev.ToolInput)
-	case "Bash", "PowerShell":
-		return checkShell(ev.ToolInput)
+type toolInput map[string]json.RawMessage
+
+// Claude Code reads exact keys; a spelling variant or a flag that widens the call is something the allowlist never saw.
+func decodeToolInput(raw json.RawMessage) (toolInput, error) {
+	var in toolInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, errors.New("tool_input is not a JSON object")
 	}
-	return fmt.Errorf("tool %q is not on the allowlist", ev.Tool)
+	for key, value := range in {
+		if (strings.EqualFold(key, "command") && key != "command") || (strings.EqualFold(key, "file_path") && key != "file_path") {
+			return nil, fmt.Errorf("tool_input key %q is not spelled exactly", key)
+		}
+		if (key == "run_in_background" || key == "dangerouslyDisableSandbox") && string(bytes.TrimSpace(value)) != "false" {
+			return nil, fmt.Errorf("tool_input %s must be false when present", key)
+		}
+	}
+	return in, nil
 }
 
-func checkRead(root string, input json.RawMessage) error {
-	var read struct {
-		FilePath string `json:"file_path"`
+func (in toolInput) text(key string) (string, error) {
+	var s string
+	if err := json.Unmarshal(in[key], &s); err != nil || strings.TrimSpace(s) == "" {
+		return "", fmt.Errorf("tool_input %s is missing or not a text", key)
 	}
-	if err := json.Unmarshal(input, &read); err != nil || read.FilePath == "" {
-		return errors.New("Read has no readable file_path")
+	return s, nil
+}
+
+// Returns the command or file path of an allowed call, for the call log.
+func checkToolCall(ev hookEvent) (string, error) {
+	if !contains([]string{"Read", "Bash", "PowerShell"}, ev.Tool) {
+		return "", fmt.Errorf("tool %q is not on the allowlist", ev.Tool)
 	}
-	if underDir(read.FilePath, filepath.Join(claudeDir(), "mayor")) || samePath(read.FilePath, filepath.Join(root, "BOARD.md")) {
+	input, err := decodeToolInput(ev.ToolInput)
+	if err != nil {
+		return "", err
+	}
+	if ev.Tool == "Read" {
+		path, err := input.text("file_path")
+		if err != nil {
+			return "", err
+		}
+		return path, checkRead(path)
+	}
+	command, err := input.text("command")
+	if err != nil {
+		return "", err
+	}
+	return command, checkShell(command)
+}
+
+func checkRead(path string) error {
+	if underDir(path, filepath.Join(claudeDir(), "mayor")) {
 		return nil
 	}
-	return fmt.Errorf("Read of %q is outside the allowed files", read.FilePath)
+	return fmt.Errorf("Read of %q is outside the allowed files", path)
 }
 
-func checkShell(input json.RawMessage) error {
-	var shell struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(input, &shell); err != nil || strings.TrimSpace(shell.Command) == "" {
-		return errors.New("shell call has no command")
-	}
-	command := shell.Command
+func checkShell(command string) error {
 	if strings.IndexFunc(command, isShellSyntax) >= 0 {
 		return errors.New("shell metacharacters and control characters are not allowed")
 	}
@@ -197,7 +226,7 @@ func checkShell(input json.RawMessage) error {
 }
 
 func isShellSyntax(r rune) bool {
-	return strings.ContainsRune(";&|<>`$(){}", r) || unicode.IsControl(r) || r == ' ' || r == ' '
+	return strings.ContainsRune(";&|<>`$(){}%", r) || unicode.IsControl(r) || r == ' ' || r == ' '
 }
 
 func splitFields(command string) ([]string, bool) {
@@ -257,26 +286,39 @@ func denyToolCall(root string, ev hookEvent, reason string) error {
 	return exitError{code: 2, msg: reason}
 }
 
-// A write failure must not turn a deny into an allow, so it is not reported; the log only exists once the Mayor is set up.
 func logDenial(root string, ev hookEvent, reason string) {
-	if info, err := os.Stat(mayorPath(root)); err != nil || !info.IsDir() {
-		return
-	}
 	var input bytes.Buffer
 	if json.Compact(&input, ev.ToolInput) != nil {
 		input.Reset()
 	}
-	line, err := json.Marshal(struct {
+	appendGuardLog(root, "denials.log", struct {
 		At     string `json:"at"`
 		Tool   string `json:"tool"`
 		Reason string `json:"reason"`
 		Input  string `json:"input"`
 	}{stamp(), ev.Tool, reason, capRunes(input.String(), denialInput)})
+}
+
+func logCall(root string, ev hookEvent, command string) {
+	appendGuardLog(root, "calls.log", struct {
+		At      string `json:"at"`
+		Session string `json:"session"`
+		Tool    string `json:"tool"`
+		Command string `json:"command"`
+	}{stamp(), ev.SessionID, ev.Tool, capRunes(command, denialInput)})
+}
+
+// A write failure must not change the guard's decision, so it is not reported; the logs only exist once the Mayor is set up.
+func appendGuardLog(root, name string, entry any) {
+	if info, err := os.Stat(mayorPath(root)); err != nil || !info.IsDir() {
+		return
+	}
+	line, err := json.Marshal(entry)
 	if err != nil {
 		return
 	}
 	withLock(root, func() error {
-		f, err := os.OpenFile(mayorPath(root, "denials.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(mayorPath(root, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
