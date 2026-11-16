@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -137,6 +139,90 @@ func TestLockExcludesAndTakesOverStale(t *testing.T) {
 		t.Fatalf("stale lock must be taken over: %v", err)
 	}
 	takeover()
+}
+
+func makeStale(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-lockStale - time.Minute)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAHolderThatWasTakenOverDoesNotDeleteTheNewHoldersLock(t *testing.T) {
+	root := t.TempDir()
+	releaseA, err := acquireLock(root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeStale(t, mayorPath(root, ".lock"))
+	releaseB, err := acquireLock(root, 0)
+	if err != nil {
+		t.Fatalf("stale lock must be taken over: %v", err)
+	}
+	releaseA()
+	if _, err := acquireLock(root, 0); err != errLockBusy {
+		t.Fatalf("the late release of the first holder removed the second holder's lock: %v", err)
+	}
+	releaseB()
+	if _, err := os.Stat(mayorPath(root, ".lock")); err == nil {
+		t.Fatal("the holder's own release removes its lock")
+	}
+}
+
+func TestStaleTakeoverReplacesTheLockAndLeavesNoStrayFile(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(mayorPath(root), 0o755)
+	if err := os.WriteFile(mayorPath(root, ".lock"), []byte("dead-holder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	makeStale(t, mayorPath(root, ".lock"))
+	release, err := acquireLock(root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if held := readFile(t, mayorPath(root, ".lock")); held == "dead-holder" || held == "" {
+		t.Fatalf("the lock holds %q, want the new holder's token", held)
+	}
+	entries, _ := os.ReadDir(mayorPath(root))
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".stale") {
+			t.Fatalf("stray file %s", e.Name())
+		}
+	}
+}
+
+func TestOnlyOneOfSeveralWaitersTakesOverAStaleLock(t *testing.T) {
+	var inside, violations atomic.Int32
+	for round := 0; round < 5; round++ {
+		root := t.TempDir()
+		os.MkdirAll(mayorPath(root), 0o755)
+		os.WriteFile(mayorPath(root, ".lock"), []byte("dead-holder"), 0o644)
+		makeStale(t, mayorPath(root, ".lock"))
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				release, err := acquireLock(root, 10*time.Second)
+				if err != nil {
+					violations.Add(1)
+					return
+				}
+				if inside.Add(1) > 1 {
+					violations.Add(1)
+				}
+				time.Sleep(time.Millisecond)
+				inside.Add(-1)
+				release()
+			}()
+		}
+		wg.Wait()
+	}
+	if violations.Load() != 0 {
+		t.Fatalf("%d lock violations", violations.Load())
+	}
 }
 
 func TestWithLockWaitsForRelease(t *testing.T) {
@@ -590,7 +676,7 @@ func TestBriefFirstLinesGiveTheSyncAgeAndEveryStaleSource(t *testing.T) {
 	f.at(25 * time.Minute)
 	putStamp(t, sid, now())
 	out := f.brief()
-	want := "SYNC age=15m\nSTALE gh since 2026-11-16T10:00:00Z\nSTALE t3 since 2026-11-16T10:00:00Z\n"
+	want := "SYNC age=15m\nSTALE gh since 2026-11-16T10:00:00Z\nSTALE t3:/a since 2026-11-16T10:00:00Z\n"
 	if !strings.Contains(out, "\n"+want) {
 		t.Fatalf("brief lacks %q:\n%s", want, out)
 	}
@@ -651,6 +737,7 @@ func TestSyncReadsACandidateOnceUntilItChanges(t *testing.T) {
 		t.Fatalf("the cached facts stay in state.json: %+v", got)
 	}
 	f.setThreads("proj", thread("t1", "idle", "2026-11-15T12:00:00Z", nil))
+	f.tick()
 	f.sync()
 	if show, git := count("t3 thread show"), count("git "); show != 2 || git != 2 {
 		t.Fatalf("a changed updatedAt is read again, got %d and %d", show, git)
@@ -852,6 +939,7 @@ func TestVerdictUnfinishedAndWaitingAddInboxItemsAndDismissedKeyStays(t *testing
 	}
 	pp(t, f.root, "inbox", "dismiss", "1", "known")
 	f.setThreads("proj", thread("t1", "idle", "2026-11-15T12:00:00Z", nil))
+	f.tick()
 	f.sync()
 	pp(t, f.root, "mayor", "verdict", "t1", "unfinished", "note=still dirty")
 	if n := len(f.inbox().Items); n != 2 || f.item("orphan:t1").State != "dismissed" {
@@ -888,9 +976,94 @@ func TestDoneAppendsToRunsLogAndShowsTheDigestOnTheBoard(t *testing.T) {
 	if st := f.state(); st.LastRun == nil || st.LastRun.Note != "Two reviews wait for you" || len(st.Sources) == 0 {
 		t.Fatalf("state: %+v", st)
 	}
-	f.sync()
 	if !strings.Contains(f.board(), "2026-11-16: Two reviews wait for you") {
-		t.Fatalf("board:\n%s", f.board())
+		t.Fatalf("done rewrites the board at once:\n%s", f.board())
+	}
+}
+
+func TestDoneBeforeAnySyncRecordsTheLineAndWritesNoBoard(t *testing.T) {
+	f := newFixture(t, nil)
+	withGuard(t, f.root)
+	pp(t, f.root, "mayor", "done", "daily", "nothing")
+	if _, err := os.Stat(filepath.Join(f.root, "BOARD.md")); err == nil {
+		t.Fatal("without a sync there is no board to refresh")
+	}
+	if len(readRuns(f.root)) != 1 {
+		t.Fatal("the done line is recorded")
+	}
+}
+
+func TestAnItemRaisedBetweenTheBriefAndTheDoneLineIsInTheNextBrief(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	withGuard(t, f.root)
+	f.sync()
+	f.setPRs(nil, []map[string]any{prNode("o/r", 2, nil)})
+	f.sync()
+	first := f.brief()
+	if !strings.Contains(first, "o/r#2") {
+		t.Fatalf("brief:\n%s", first)
+	}
+	f.at(time.Minute)
+	f.setPRs(nil, []map[string]any{prNode("o/r", 2, nil), prNode("o/r", 3, nil)})
+	f.sync()
+	f.at(2 * time.Minute)
+	pp(t, f.root, "mayor", "done", "daily", "reported", "note=One request")
+	st := f.state()
+	if st.BriefedThrough != 1 || st.ReportedThrough != 1 {
+		t.Fatalf("the done line acknowledges what the brief printed: %+v", st)
+	}
+	f.at(3 * time.Minute)
+	f.sync()
+	next := f.brief()
+	if !strings.Contains(next, "o/r#3") || strings.Contains(next, "o/r#2") {
+		t.Fatalf("the item raised after the brief is new, the printed one is not:\n%s", next)
+	}
+	if f.state().BriefedThrough != 2 {
+		t.Fatalf("briefedThrough: %d", f.state().BriefedThrough)
+	}
+}
+
+func TestTheSameItemsAreBriefedAgainUntilADoneLineAcknowledgesThem(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	withGuard(t, f.root)
+	f.sync()
+	f.setPRs(nil, []map[string]any{prNode("o/r", 2, nil)})
+	f.sync()
+	if first, second := f.brief(), f.brief(); !strings.Contains(first, "o/r#2") || !strings.Contains(second, "o/r#2") {
+		t.Fatalf("a run that never reached its done line must not lose the item:\n%s\n%s", first, second)
+	}
+}
+
+func TestOnlyTheItemsThatFitIntoTheBriefCountAsBriefed(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	withGuard(t, f.root)
+	f.sync()
+	ib := inbox{Next: 1}
+	for i := 0; i < 400; i++ {
+		ib.add(inboxItem{Key: fmt.Sprint("k", i), Kind: "review-request", Title: strings.Repeat("title ", 10), Link: "https://example.com/pull/1"})
+	}
+	if err := saveInbox(f.root, ib); err != nil {
+		t.Fatal(err)
+	}
+	out := f.brief()
+	printed := strings.Count(out, "\n- #")
+	if printed == 0 || printed >= 400 || f.state().BriefedThrough != printed {
+		t.Fatalf("%d items printed, briefedThrough %d", printed, f.state().BriefedThrough)
+	}
+}
+
+func TestSyncKeepsTheBriefedAndReportedMarks(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	withGuard(t, f.root)
+	f.sync()
+	f.setPRs(nil, []map[string]any{prNode("o/r", 2, nil)})
+	f.sync()
+	f.brief()
+	pp(t, f.root, "mayor", "done", "daily", "reported", "note=x")
+	f.at(time.Minute)
+	f.sync()
+	if st := f.state(); st.BriefedThrough != 1 || st.ReportedThrough != 1 {
+		t.Fatalf("state: %+v", st)
 	}
 }
 

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -42,10 +43,12 @@ type mayorConfig struct {
 	MaxOrphansPerRun int      `json:"maxOrphansPerRun"`
 	StallDays        int      `json:"stallDays"`
 	RetentionDays    int      `json:"retentionDays"`
+	T3PollMinutes    int      `json:"t3PollMinutes"`
+	IncludeDrafts    bool     `json:"includeDrafts"`
 }
 
 func defaultConfig() mayorConfig {
-	return mayorConfig{ClaudeCommand: "claude", T3Command: "t3", OrphanIdleHours: 20, MaxOrphansPerRun: 10, StallDays: 3, RetentionDays: 30}
+	return mayorConfig{ClaudeCommand: "claude", T3Command: "t3", OrphanIdleHours: 20, MaxOrphansPerRun: 10, StallDays: 3, RetentionDays: 30, T3PollMinutes: 60, IncludeDrafts: true}
 }
 
 // A missing or unknown runner is t3 only when the t3 command exists; the Mayor must work without T3.
@@ -103,7 +106,7 @@ func loadConfig(root string) mayorConfig {
 	for _, n := range []struct {
 		v   *int
 		def int
-	}{{&cfg.OrphanIdleHours, 20}, {&cfg.MaxOrphansPerRun, 10}, {&cfg.StallDays, 3}, {&cfg.RetentionDays, 30}} {
+	}{{&cfg.OrphanIdleHours, 20}, {&cfg.MaxOrphansPerRun, 10}, {&cfg.StallDays, 3}, {&cfg.RetentionDays, 30}, {&cfg.T3PollMinutes, 60}} {
 		if *n.v <= 0 {
 			*n.v = n.def
 		}
@@ -146,18 +149,23 @@ func acquireLock(root string, wait time.Duration) (release func(), err error) {
 		return nil, err
 	}
 	path := mayorPath(root, ".lock")
+	token := randomToken()
 	deadline := time.Now().Add(wait)
 	for {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
+			_, writeErr := f.WriteString(token)
 			f.Close()
-			return func() { os.Remove(path) }, nil
+			if writeErr != nil {
+				os.Remove(path)
+				return nil, writeErr
+			}
+			return func() { releaseLock(path, token) }, nil
 		}
 		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, fs.ErrPermission) {
 			return nil, err
 		}
-		if info, statErr := os.Stat(path); statErr == nil && time.Since(info.ModTime()) > lockStale {
-			os.Remove(path)
+		if takeOverStaleLock(path) {
 			continue
 		}
 		if !time.Now().Before(deadline) {
@@ -165,6 +173,40 @@ func acquireLock(root string, wait time.Duration) (release func(), err error) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+func randomToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+// A holder that ran past the stale limit may find its lock taken over; it must not delete the new holder's.
+func releaseLock(path, token string) {
+	if held, err := os.ReadFile(path); err == nil && string(held) == token {
+		os.Remove(path)
+	}
+}
+
+// The stale lock is renamed away rather than removed: of several waiters only one rename succeeds, and a lock a new holder just created is put back.
+func takeOverStaleLock(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) <= lockStale {
+		return false
+	}
+	seen, _ := os.ReadFile(path)
+	moved := path + "." + randomToken() + ".stale"
+	if os.Rename(path, moved) != nil {
+		return false
+	}
+	if got, _ := os.ReadFile(moved); !bytes.Equal(got, seen) {
+		os.Rename(moved, path)
+		return false
+	}
+	os.Remove(moved)
+	return true
 }
 
 func withLock(root string, fn func() error) error {
@@ -654,9 +696,12 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		st.LastRun = &run
+		st.LastRun, st.ReportedThrough = &run, st.BriefedThrough
 		if err := writeJSON(mayorPath(root, "state.json"), st); err != nil {
 			return err
+		}
+		if err := refreshBoard(root); err != nil {
+			return fmt.Errorf("done was recorded, but the board could not be rewritten: %w", err)
 		}
 		fmt.Fprintf(out, "recorded daily %s\n", run.Result)
 		return nil
@@ -718,12 +763,31 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(out, renderBrief(in))
+	text, printedThrough := renderBrief(in)
+	if printedThrough > in.state.BriefedThrough {
+		if err := markBriefed(root, printedThrough); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(out, text)
 	return err
 }
 
-func renderBrief(in healthInput) string {
-	news := newInboxItems(in.inbox, in.state.LastRun)
+// The done line acknowledges what the brief printed, not what the inbox holds by then.
+func markBriefed(root string, through int) error {
+	return withLock(root, func() error {
+		var st mayorState
+		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		st.BriefedThrough = max(st.BriefedThrough, through)
+		return writeJSON(mayorPath(root, "state.json"), st)
+	})
+}
+
+// printedThrough is the highest inbox item id that fit into the brief.
+func renderBrief(in healthInput) (text string, printedThrough int) {
+	news := newInboxItems(in.inbox, in.state.ReportedThrough)
 	candidates := in.state.Candidates
 	tripped := trippedLines(computeHealth(in))
 
@@ -749,7 +813,13 @@ func renderBrief(in healthInput) string {
 	}
 	freshness := syncLines(in.state)
 	room := briefLimit - len([]rune(head)) - len([]rune(freshness)) - len([]rune(health))
-	return head + freshness + cutAtLine(body.String(), room) + health
+	cut := cutAtLine(body.String(), room)
+	for _, it := range news {
+		if strings.Contains(cut, fmt.Sprintf("\n- #%d ", it.ID)) {
+			printedThrough = max(printedThrough, it.ID)
+		}
+	}
+	return head + freshness + cut + health, printedThrough
 }
 
 func syncLines(st mayorState) string {
@@ -758,12 +828,7 @@ func syncLines(st mayorState) string {
 		age = fmt.Sprintf("%dm", max(0, int(now().Sub(at).Minutes())))
 	}
 	lines := "SYNC age=" + age + "\n"
-	names := make([]string, 0, len(st.Sources))
-	for name := range st.Sources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range sortedKeys(st.Sources) {
 		if s := st.Sources[name]; s.Status == "stale" {
 			lines += fmt.Sprintf("STALE %s since %s\n", name, s.staleSince())
 		}
@@ -771,14 +836,10 @@ func syncLines(st mayorState) string {
 	return lines
 }
 
-func newInboxItems(ib inbox, last *runInfo) []inboxItem {
-	var since time.Time
-	if last != nil {
-		since, _ = parseTime(last.At)
-	}
+func newInboxItems(ib inbox, reportedThrough int) []inboxItem {
 	var items []inboxItem
 	for _, it := range ib.Items {
-		if at, ok := parseTime(it.Created); ok && it.State == "open" && at.After(since) {
+		if it.State == "open" && it.ID > reportedThrough {
 			items = append(items, it)
 		}
 	}

@@ -20,11 +20,13 @@ type fixture struct {
 	gh      string
 	ghErr   error
 	t3Err   error
+	t3Fail  map[string]error
 	threads map[string]string
 	pending map[string]int
 	shows   map[string]string
 	gits    map[string]string
 	calls   []string
+	offset  time.Duration
 }
 
 func newFixture(t *testing.T, cfg map[string]any) *fixture {
@@ -34,9 +36,9 @@ func newFixture(t *testing.T, cfg map[string]any) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, root: root, threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
+	f := &fixture{t: t, root: root, t3Fail: map[string]error{}, threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
 	f.setPRs(nil, nil)
-	merged := map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z"}
+	merged := map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z", "t3PollMinutes": 1}
 	for k, v := range cfg {
 		merged[k] = v
 	}
@@ -65,6 +67,9 @@ func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...s
 		}
 		switch args[1] {
 		case "list":
+			if err := f.t3Fail[args[3]]; err != nil {
+				return nil, err
+			}
 			if js, ok := f.threads[args[3]]; ok {
 				return []byte(js), nil
 			}
@@ -137,9 +142,13 @@ func (f *fixture) sync() string {
 }
 
 func (f *fixture) at(d time.Duration) {
+	f.offset = d
 	at := base.Add(d)
 	now = func() time.Time { return at }
 }
+
+// tick moves past the one-minute T3 poll interval of the fixture, so the next sync asks T3 again.
+func (f *fixture) tick() { f.at(f.offset + 2*time.Minute) }
 
 func (f *fixture) inbox() inbox {
 	f.t.Helper()
@@ -356,31 +365,88 @@ func TestSyncedAtMovesOnEveryTickEvenWhenTheBoardStaysTheSame(t *testing.T) {
 	}
 }
 
-func TestPRAttentionOnlyForNonDraftAndResolvesWhenFalse(t *testing.T) {
-	f := newFixture(t, nil)
-	green := prNode("o/r", 1, nil)
-	redDraft := prNode("o/r", 2, map[string]any{"isDraft": true, "checks": "FAILURE", "reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING"})
-	f.setPRs([]map[string]any{green, redDraft}, nil)
-	f.sync()
-	red := prNode("o/r", 1, map[string]any{"checks": "FAILURE", "reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING"})
-	f.setPRs([]map[string]any{red, redDraft}, nil)
-	if got := f.sync(); got != "changed 3 0" {
-		t.Fatalf("red non-draft PR: %q", got)
+func redPR(n int, o map[string]any) map[string]any {
+	merged := map[string]any{"checks": "FAILURE", "mergeable": "CONFLICTING", "reviewDecision": "CHANGES_REQUESTED", "headRefOid": "abc123456789"}
+	for k, v := range o {
+		merged[k] = v
 	}
-	for _, flag := range []string{"checks-failed", "changes-requested", "conflict"} {
-		if f.item("pr:o/r#1:"+flag) == nil {
-			t.Fatalf("missing %s", flag)
+	return prNode("o/r", n, merged)
+}
+
+func TestPRAttentionKeysCarryTheHeadAndDraftsRaiseOnlyChecksAndConflict(t *testing.T) {
+	f := newFixture(t, nil)
+	f.setPRs([]map[string]any{prNode("o/r", 1, nil), prNode("o/r", 2, map[string]any{"isDraft": true})}, nil)
+	f.sync()
+	f.setPRs([]map[string]any{redPR(1, nil), redPR(2, map[string]any{"isDraft": true, "headRefOid": "d00dfeed1234"})}, nil)
+	if got := f.sync(); got != "changed 5 0" {
+		t.Fatalf("red PR and red draft: %q", got)
+	}
+	for _, key := range []string{"pr:o/r#1:checks-failed:abc1234", "pr:o/r#1:conflict:abc1234", "pr:o/r#1:changes-requested", "pr:o/r#2:checks-failed:d00dfee", "pr:o/r#2:conflict:d00dfee"} {
+		if f.item(key) == nil {
+			t.Errorf("missing %s", key)
 		}
 	}
-	if f.item("pr:o/r#2:checks-failed") != nil {
-		t.Fatal("a red draft PR creates nothing")
+	if f.item("pr:o/r#2:changes-requested") != nil {
+		t.Fatal("a draft raises no review decision")
 	}
-	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"reviewDecision": "APPROVED"}), redDraft}, nil)
+	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"reviewDecision": "APPROVED"}), redPR(2, map[string]any{"isDraft": true, "headRefOid": "d00dfeed1234"})}, nil)
 	if got := f.sync(); got != "changed 1 3" {
 		t.Fatalf("fixed and approved: %q", got)
 	}
-	if f.item("pr:o/r#1:approved").State != "open" || f.item("pr:o/r#1:checks-failed").State != "resolved" {
-		t.Fatal("approved opens, failures resolve")
+	if f.item("pr:o/r#1:approved").State != "open" || f.item("pr:o/r#1:checks-failed:abc1234").State != "resolved" || f.item("pr:o/r#2:checks-failed:d00dfee").State != "open" {
+		t.Fatal("approved opens, failures of PR 1 resolve, the draft stays")
+	}
+}
+
+func TestDraftsAreIgnoredWhenIncludeDraftsIsOff(t *testing.T) {
+	f := newFixture(t, map[string]any{"includeDrafts": false})
+	f.setPRs([]map[string]any{prNode("o/r", 2, map[string]any{"isDraft": true})}, nil)
+	f.sync()
+	f.setPRs([]map[string]any{redPR(2, map[string]any{"isDraft": true})}, nil)
+	if got := f.sync(); got != "unchanged" {
+		t.Fatalf("includeDrafts false: %q", got)
+	}
+}
+
+func TestANewHeadCommitRaisesANewFailureAndPendingChecksKeepThePreviousOne(t *testing.T) {
+	f := newFixture(t, nil)
+	f.setPRs([]map[string]any{prNode("o/r", 1, nil)}, nil)
+	f.sync()
+	f.setPRs([]map[string]any{redPR(1, map[string]any{"mergeable": "MERGEABLE", "reviewDecision": "REVIEW_REQUIRED"})}, nil)
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("first failure: %q", got)
+	}
+	for _, pending := range []string{"PENDING", "EXPECTED", ""} {
+		f.setPRs([]map[string]any{redPR(1, map[string]any{"checks": pending, "headRefOid": "fffffff00000", "mergeable": "MERGEABLE", "reviewDecision": "REVIEW_REQUIRED"})}, nil)
+		if got := f.sync(); got != "unchanged" || f.item("pr:o/r#1:checks-failed:abc1234").State != "open" {
+			t.Fatalf("checks %q on a new head keep the previous condition: %q", pending, got)
+		}
+	}
+	f.setPRs([]map[string]any{redPR(1, map[string]any{"headRefOid": "fffffff00000", "mergeable": "MERGEABLE", "reviewDecision": "REVIEW_REQUIRED"})}, nil)
+	if got := f.sync(); got != "changed 1 1" || f.item("pr:o/r#1:checks-failed:fffffff") == nil || f.item("pr:o/r#1:checks-failed:abc1234").State != "resolved" {
+		t.Fatalf("the new head fails: %q %+v", got, f.inbox().Items)
+	}
+	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"headRefOid": "fffffff00000"})}, nil)
+	if got := f.sync(); got != "changed 0 1" {
+		t.Fatalf("green: %q", got)
+	}
+}
+
+func TestUnknownMergeableKeepsTheConflictAndNeverCreatesOne(t *testing.T) {
+	f := newFixture(t, nil)
+	f.setPRs([]map[string]any{prNode("o/r", 1, nil), prNode("o/r", 2, nil)}, nil)
+	f.sync()
+	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"mergeable": "CONFLICTING"}), prNode("o/r", 2, map[string]any{"mergeable": "UNKNOWN"})}, nil)
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("PR 1 conflicts, PR 2 is unknown: %q", got)
+	}
+	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"mergeable": "UNKNOWN"}), prNode("o/r", 2, nil)}, nil)
+	if got := f.sync(); got != "unchanged" || f.item("pr:o/r#1:conflict:abc123").State != "open" {
+		t.Fatalf("unknown keeps the conflict open: %q", got)
+	}
+	f.setPRs([]map[string]any{prNode("o/r", 1, nil), prNode("o/r", 2, nil)}, nil)
+	if got := f.sync(); got != "changed 0 1" {
+		t.Fatalf("mergeable again: %q", got)
 	}
 }
 
@@ -418,6 +484,7 @@ func TestSubagentThreadsAreSkipped(t *testing.T) {
 	f.setThreads("/proj",
 		thread("t-1", "running", "2026-11-16T09:00:00Z", nil),
 		thread("t-sub", "waiting", "2026-11-16T09:30:00Z", map[string]any{"parentThreadId": "t-1"}))
+	f.tick()
 	if got := f.sync(); got != "unchanged" {
 		t.Fatalf("a waiting subagent thread must not alert: %q", got)
 	}
@@ -432,10 +499,12 @@ func TestThreadWaitingFollowsTheThread(t *testing.T) {
 	f.setThreads("/proj", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
 	f.sync()
 	f.setThreads("/proj", thread("t-1", "waiting", "2026-11-16T09:10:00Z", nil))
+	f.tick()
 	if got := f.sync(); got != "changed 1 0" {
 		t.Fatalf("enters waiting: %q", got)
 	}
 	f.setThreads("/proj", thread("t-1", "waiting", "2026-11-16T09:20:00Z", nil))
+	f.tick()
 	if got := f.sync(); got != "unchanged" {
 		t.Fatalf("still waiting with a new updatedAt is not a new transition: %q", got)
 	}
@@ -443,40 +512,143 @@ func TestThreadWaitingFollowsTheThread(t *testing.T) {
 		t.Fatal("key carries the updatedAt of the transition")
 	}
 	f.setThreads("/proj", thread("t-1", "running", "2026-11-16T09:30:00Z", nil))
+	f.tick()
 	if got := f.sync(); got != "changed 0 1" {
 		t.Fatalf("leaves waiting: %q", got)
 	}
 }
 
-func TestT3FailureCreatesAndResolvesNothingAndKeepsRows(t *testing.T) {
+func TestT3ServerDownMarksEveryProjectStaleCreatesAndResolvesNothingAndKeepsRows(t *testing.T) {
 	f := newFixture(t, map[string]any{"t3Projects": []string{"/a", "/b"}})
 	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
 	f.setThreads("/b", thread("t-2", "waiting", "2026-11-16T09:00:00Z", nil))
 	f.sync()
 	f.t3Err = errors.New("t3: exit status 1: No running T3 Code server")
+	f.tick()
 	if got := f.sync(); got != "unchanged" {
 		t.Fatalf("got %q", got)
 	}
 	board := f.board()
-	if !strings.Contains(board, "t3: stale") || !strings.Contains(board, "Thread t-1") {
-		t.Fatalf("stale T3 keeps rows and says so:\n%s", board)
-	}
-	t3Calls := 0
-	for _, c := range f.calls[len(f.calls)-2:] {
-		if strings.HasPrefix(c, "t3") {
-			t3Calls++
-		}
-	}
-	if t3Calls != 1 {
-		t.Fatalf("after the first failure the rest is skipped: %v", f.calls)
+	if !strings.Contains(board, "t3:/a: stale") || !strings.Contains(board, "t3:/b: stale") || !strings.Contains(board, "Thread t-1") || !strings.Contains(board, "Thread t-2") {
+		t.Fatalf("stale T3 keeps rows and says so for each project:\n%s", board)
 	}
 	f.t3Err = nil
 	f.setThreads("/b", thread("t-2", "running", "2026-11-16T09:40:00Z", nil))
+	f.tick()
 	if got := f.sync(); got != "unchanged" {
 		t.Fatalf("recovery: %q", got)
 	}
-	if st := f.state().Sources["t3"]; st.Status != "ok" || st.Error != "" {
-		t.Fatalf("source after recovery: %+v", st)
+	for _, name := range []string{"t3:/a", "t3:/b"} {
+		if st := f.state().Sources[name]; st.Status != "ok" || st.Error != "" {
+			t.Fatalf("%s after recovery: %+v", name, st)
+		}
+	}
+}
+
+func TestOneFailingT3ProjectIsStaleAloneAndTheOthersAreUsed(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a", "/b"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	f.setThreads("/b", thread("t-2", "running", "2026-11-16T09:00:00Z", nil))
+	f.sync()
+	f.setThreads("/b", thread("t-2", "waiting", "2026-11-16T09:10:00Z", nil))
+	f.tick()
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("t-2 waits: %q", got)
+	}
+	f.t3Fail["/a"] = errors.New("t3: exit status 1: No T3 Code project matches /a")
+	f.setThreads("/b", thread("t-2", "running", "2026-11-16T09:30:00Z", nil), thread("t-3", "waiting", "2026-11-16T09:30:00Z", nil))
+	f.tick()
+	if got := f.sync(); got != "changed 1 1" {
+		t.Fatalf("/b is used while /a fails: %q", got)
+	}
+	board := f.board()
+	if !strings.Contains(board, "t3:/a: stale") || !strings.Contains(board, "t3:/b: ok") || !strings.Contains(board, "Thread t-1") || !strings.Contains(board, "Thread t-3") {
+		t.Fatalf("board:\n%s", board)
+	}
+	sources := f.state().Sources
+	if sources["t3:/a"].Status != "stale" || sources["t3:/b"].Status != "ok" {
+		t.Fatalf("sources: %+v", sources)
+	}
+	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:40:00Z", nil))
+	delete(f.t3Fail, "/a")
+	f.tick()
+	if got := f.sync(); got != "unchanged" || f.item("waiting:t-1:2026-11-16T09:40:00Z") != nil {
+		t.Fatalf("a project that was stale is baselined on its first good poll: %q %+v", got, f.inbox().Items)
+	}
+	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:40:00Z", nil), thread("t-4", "waiting", "2026-11-16T09:50:00Z", nil))
+	f.tick()
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("after the baseline a new waiting thread raises an item: %q", got)
+	}
+}
+
+func TestAProjectAddedLaterIsBaselinedAndAnOffSourceKeepsNoConditions(t *testing.T) {
+	f := newFixture(t, nil)
+	f.sync()
+	st := f.state()
+	if _, saved := st.Conditions["t3"]; st.Sources["t3"].Status != "off" || saved {
+		t.Fatalf("an off source saves no condition set: %+v %+v", st.Sources, st.Conditions)
+	}
+	f.setThreads("/new", thread("t-1", "waiting", "2026-11-16T09:00:00Z", nil), thread("t-2", "waiting", "2026-11-16T09:00:00Z", nil))
+	writeConfig(t, f.root, map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z", "t3PollMinutes": 1, "t3Projects": []string{"/new"}})
+	f.tick()
+	if got := f.sync(); got != "unchanged" || len(f.inbox().Items) != 0 {
+		t.Fatalf("threads that were already waiting must not flood the inbox: %q %+v", got, f.inbox().Items)
+	}
+}
+
+func TestT3IsAskedOnlyWhenASessionChangedOrThePollIsOld(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}, "t3PollMinutes": 60})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	lists := func() int {
+		n := 0
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "t3 thread list") {
+				n++
+			}
+		}
+		return n
+	}
+	f.sync()
+	f.at(30 * time.Minute)
+	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T10:20:00Z", nil))
+	if got := f.sync(); got != "unchanged" || lists() != 1 {
+		t.Fatalf("30 minutes, no session change: %q after %d lists", got, lists())
+	}
+	if st := f.state(); st.Sources["t3:/a"].Status != "ok" || len(st.Threads) != 1 || st.Threads[0].Status != "running" {
+		t.Fatalf("the cached rows are reused and the source stays ok: %+v", st)
+	}
+	putSession(t, sessionRecord{ID: "sess-changed-1", Started: "2026-11-16T10:20:00Z", LastStop: "2026-11-16T10:25:00Z", Cwd: "/w"})
+	f.at(35 * time.Minute)
+	if got := f.sync(); got != "changed 1 0" || lists() != 2 {
+		t.Fatalf("a session record changed since the last poll: %q after %d lists", got, lists())
+	}
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T11:05:00Z", nil))
+	f.at(94 * time.Minute)
+	if got := f.sync(); got != "unchanged" || lists() != 2 {
+		t.Fatalf("59 minutes after the last poll: %q after %d lists", got, lists())
+	}
+	f.at(95 * time.Minute)
+	if got := f.sync(); got != "changed 0 1" || lists() != 3 {
+		t.Fatalf("60 minutes after the last poll: %q after %d lists", got, lists())
+	}
+}
+
+func TestAStaleT3SourceIsAskedAgainAtEveryTick(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}, "t3PollMinutes": 60})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	f.t3Fail["/a"] = errors.New("t3: exit status 1: down")
+	f.sync()
+	f.at(10 * time.Minute)
+	f.sync()
+	lists := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "t3 thread list") {
+			lists++
+		}
+	}
+	if lists != 2 {
+		t.Fatalf("a failing source is retried each tick, got %d lists", lists)
 	}
 }
 
@@ -549,6 +721,7 @@ func TestMayorBlockedOnlyForRunnerT3(t *testing.T) {
 		f.setThreads(mayor, thread("m-1", "completed", "2026-11-16T08:30:00Z", nil))
 		f.sync()
 		f.setThreads(mayor, thread("m-1", "waiting", "2026-11-16T08:40:00Z", nil))
+		f.tick()
 		if got := f.sync(); got != tc.want {
 			t.Fatalf("runner %s: %q", tc.runner, got)
 		}
@@ -557,6 +730,7 @@ func TestMayorBlockedOnlyForRunnerT3(t *testing.T) {
 				t.Fatal("mayor-blocked item missing")
 			}
 			f.setThreads(mayor, thread("m-1", "completed", "2026-11-16T08:50:00Z", nil))
+			f.tick()
 			if got := f.sync(); got != "changed 0 1" {
 				t.Fatalf("clears: %q", got)
 			}
@@ -578,8 +752,24 @@ func TestMayorBlockedOnPendingRequest(t *testing.T) {
 	f.setThreads(mayor, thread("m-1", "running", "2026-11-16T08:30:00Z", nil))
 	f.sync()
 	f.pending["m-1"] = 1
+	f.tick()
 	if got := f.sync(); got != "changed 1 0" {
 		t.Fatalf("pending approval: %q", got)
+	}
+}
+
+func TestAnUnlistableMayorFolderIsStaleAloneAndDoesNotStopTheProjects(t *testing.T) {
+	f := newFixture(t, map[string]any{"runner": "t3", "t3Projects": []string{"/a"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	f.sync()
+	f.setThreads("/a", thread("t-1", "waiting", "2026-11-16T09:10:00Z", nil))
+	f.tick()
+	if got := f.sync(); got != "changed 1 0" {
+		t.Fatalf("the project is used although the Mayor folder is no T3 project yet: %q", got)
+	}
+	sources := f.state().Sources
+	if sources["t3:mayor"].Status != "stale" || sources["t3:/a"].Status != "ok" {
+		t.Fatalf("sources: %+v", sources)
 	}
 }
 

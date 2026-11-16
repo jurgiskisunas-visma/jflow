@@ -49,6 +49,7 @@ type threadInfo struct {
 	ItemCount int      `json:"itemCount"`
 	UpdatedAt string   `json:"updatedAt"`
 	Pending   int      `json:"pendingRequestCount,omitempty"`
+	Project   string   `json:"project,omitempty"`
 }
 
 type orphan struct {
@@ -93,19 +94,23 @@ type verdict struct {
 }
 
 // Conditions holds, per source, the identity and inbox key of every condition seen at the last fresh poll;
-// a source missing from it has never been seen and is only baselined.
+// a source that was not ok at the previous run is only baselined on its first good poll.
+// BriefedThrough and ReportedThrough are inbox item ids: the highest one the brief printed, and the one the last done line acknowledged.
 type mayorState struct {
-	SyncedAt       string                       `json:"syncedAt"`
-	Sources        map[string]sourceState       `json:"sources"`
-	PRs            []prInfo                     `json:"prs"`
-	ReviewRequests []prInfo                     `json:"reviewRequests"`
-	Threads        []threadInfo                 `json:"threads"`
-	MayorThreads   []threadInfo                 `json:"mayorThreads"`
-	Orphans        []orphan                     `json:"orphans"`
-	Candidates     []candidate                  `json:"candidates"`
-	Conditions     map[string]map[string]string `json:"conditions"`
-	LastRun        *runInfo                     `json:"lastRun,omitempty"`
-	LastPrune      string                       `json:"lastPrune,omitempty"`
+	SyncedAt        string                       `json:"syncedAt"`
+	T3PolledAt      string                       `json:"t3PolledAt,omitempty"`
+	Sources         map[string]sourceState       `json:"sources"`
+	PRs             []prInfo                     `json:"prs"`
+	ReviewRequests  []prInfo                     `json:"reviewRequests"`
+	Threads         []threadInfo                 `json:"threads"`
+	MayorThreads    []threadInfo                 `json:"mayorThreads"`
+	Orphans         []orphan                     `json:"orphans"`
+	Candidates      []candidate                  `json:"candidates"`
+	Conditions      map[string]map[string]string `json:"conditions"`
+	LastRun         *runInfo                     `json:"lastRun,omitempty"`
+	LastPrune       string                       `json:"lastPrune,omitempty"`
+	BriefedThrough  int                          `json:"briefedThrough,omitempty"`
+	ReportedThrough int                          `json:"reportedThrough,omitempty"`
 }
 
 type condition struct{ id, key, kind, title, link string }
@@ -188,7 +193,8 @@ func (r *syncRun) run() error {
 	}
 	r.sessions = loadSessions()
 	readJSON(mayorPath(r.root, "state.json"), &r.prev)
-	r.st = mayorState{SyncedAt: stamp(), Sources: map[string]sourceState{}, Conditions: map[string]map[string]string{}, LastRun: r.prev.LastRun, LastPrune: r.prev.LastPrune}
+	r.st = mayorState{SyncedAt: stamp(), Sources: map[string]sourceState{}, Conditions: map[string]map[string]string{}, LastRun: r.prev.LastRun, LastPrune: r.prev.LastPrune,
+		BriefedThrough: r.prev.BriefedThrough, ReportedThrough: r.prev.ReportedThrough}
 
 	r.pollGitHub()
 	r.pollT3()
@@ -197,7 +203,9 @@ func (r *syncRun) run() error {
 	r.st.Orphans = r.findOrphans()
 	r.st.Candidates = r.findCandidates()
 	r.applyConditions("gh", r.githubConditions())
-	r.applyConditions("t3", r.threadConditions())
+	for _, e := range r.t3Entries() {
+		r.applyConditions(e.name, r.t3Conditions(e))
+	}
 	r.applyConditions("ledger", r.stalledConditions())
 	r.applyConditions("sources", r.sourceConditions())
 	r.prune()
@@ -215,6 +223,30 @@ func (r *syncRun) run() error {
 	if err := writeJSON(mayorPath(r.root, "state.json"), r.st); err != nil {
 		return err
 	}
+	return r.writeBoard()
+}
+
+// refreshBoard renders the board from the files alone, so a command that changes what it shows does not wait for the next tick.
+func refreshBoard(root string) error {
+	r := &syncRun{root: root, cfg: loadConfig(root)}
+	err := readJSON(mayorPath(root, "state.json"), &r.st)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && r.st.SyncedAt == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if r.tasks, err = loadAll(root); err != nil {
+		return err
+	}
+	if r.ib, err = loadInbox(root); err != nil {
+		return err
+	}
+	if r.verdicts, err = loadVerdicts(root); err != nil {
+		return err
+	}
+	r.sessions = loadSessions()
+	r.join()
 	return r.writeBoard()
 }
 
@@ -331,20 +363,121 @@ func (r *syncRun) fetchPRs() (mine, requested []prInfo, err error) {
 	return mine, requested, nil
 }
 
+// Each T3 project is its own source, so one bad entry marks only itself stale; the Mayor folder is one more entry with runner t3.
+type t3Entry struct {
+	name, project string
+	mayor         bool
+}
+
+func (r *syncRun) t3Entries() []t3Entry {
+	var entries []t3Entry
+	if r.cfg.Runner == "t3" {
+		entries = append(entries, t3Entry{name: "t3:mayor", project: mayorDir(r.root), mayor: true})
+	}
+	for _, project := range r.cfg.T3Projects {
+		entries = append(entries, t3Entry{name: "t3:" + project, project: project})
+	}
+	return entries
+}
+
 func (r *syncRun) pollT3() {
-	mayorToo := r.cfg.Runner == "t3"
-	if len(r.cfg.T3Projects) == 0 && !mayorToo {
+	entries := r.t3Entries()
+	if len(entries) == 0 {
 		r.st.Sources["t3"] = sourceState{Status: "off"}
 		return
 	}
-	threads, mayor, err := r.listT3(mayorToo)
-	if err != nil {
+	r.st.T3PolledAt = r.prev.T3PolledAt
+	if !r.t3PollDue(entries) {
+		for _, e := range entries {
+			r.st.Sources[e.name] = r.prev.Sources[e.name]
+		}
 		r.st.Threads, r.st.MayorThreads = r.prev.Threads, r.prev.MayorThreads
-		r.st.Sources["t3"] = r.staleSource("t3", err)
 		return
 	}
-	r.st.Threads, r.st.MayorThreads = threads, mayor
-	r.st.Sources["t3"] = sourceState{Status: "ok", LastOK: r.st.SyncedAt}
+	r.st.T3PolledAt = r.st.SyncedAt
+	seen := map[string]bool{}
+	for _, e := range entries {
+		threads, err := r.listEntry(e)
+		if err != nil {
+			r.st.Sources[e.name] = r.staleSource(e.name, err)
+			threads = r.cachedRows(e)
+		} else {
+			r.st.Sources[e.name] = sourceState{Status: "ok", LastOK: r.st.SyncedAt}
+		}
+		for _, th := range threads {
+			switch {
+			case e.mayor:
+				seen[th.ID] = true
+				r.st.MayorThreads = append(r.st.MayorThreads, th)
+			case !seen[th.ID]:
+				seen[th.ID] = true
+				r.st.Threads = append(r.st.Threads, th)
+			}
+		}
+	}
+}
+
+// Every T3 CLI call leaves a row in T3's auth_sessions table, so T3 is asked again only when a session changed, a source is not ok, or the poll is old.
+func (r *syncRun) t3PollDue(entries []t3Entry) bool {
+	last, ok := parseTime(r.prev.T3PolledAt)
+	if !ok || now().Sub(last) >= time.Duration(r.cfg.T3PollMinutes)*time.Minute {
+		return true
+	}
+	for _, e := range entries {
+		if r.prev.Sources[e.name].Status != "ok" {
+			return true
+		}
+	}
+	for _, sf := range r.sessions {
+		if sf.activity().After(last) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *syncRun) cachedRows(e t3Entry) []threadInfo {
+	previous := r.prev.Threads
+	if e.mayor {
+		previous = r.prev.MayorThreads
+	}
+	var rows []threadInfo
+	for _, th := range previous {
+		if th.Project == e.name {
+			rows = append(rows, th)
+		}
+	}
+	return rows
+}
+
+func (r *syncRun) listEntry(e t3Entry) ([]threadInfo, error) {
+	threads, err := r.listThreads(e.project)
+	if err != nil {
+		return nil, err
+	}
+	for i := range threads {
+		threads[i].Project = e.name
+		if e.mayor {
+			if threads[i].Pending, err = r.pendingRequests(threads[i].ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return threads, nil
+}
+
+func (r *syncRun) t3Fresh() bool {
+	fresh := false
+	for name, s := range r.st.Sources {
+		if !strings.HasPrefix(name, "t3") {
+			continue
+		}
+		if s.Status == "stale" {
+			return false
+		}
+		fresh = fresh || s.Status == "ok"
+	}
+	return fresh
 }
 
 func (r *syncRun) dropUnsafeThreadLinks() {
@@ -353,34 +486,6 @@ func (r *syncRun) dropUnsafeThreadLinks() {
 			threads[i].Link = threadLink(threads[i].Link)
 		}
 	}
-}
-
-func (r *syncRun) listT3(withMayor bool) (threads, mayor []threadInfo, err error) {
-	seen := map[string]bool{}
-	if withMayor {
-		if mayor, err = r.listThreads(mayorDir(r.root)); err != nil {
-			return nil, nil, err
-		}
-		for i := range mayor {
-			seen[mayor[i].ID] = true
-			if mayor[i].Pending, err = r.pendingRequests(mayor[i].ID); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	for _, project := range r.cfg.T3Projects {
-		listed, err := r.listThreads(project)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, th := range listed {
-			if !seen[th.ID] {
-				seen[th.ID] = true
-				threads = append(threads, th)
-			}
-		}
-	}
-	return threads, mayor, nil
 }
 
 func (r *syncRun) listThreads(project string) ([]threadInfo, error) {
@@ -489,7 +594,7 @@ func (r *syncRun) findOrphans() []orphan {
 			found = append(found, orphan{Kind: "thread", ID: th.ID, Title: th.Title, Link: th.Link, Status: th.Status, UpdatedAt: th.UpdatedAt})
 		}
 	}
-	t3Fresh := r.st.Sources["t3"].Status == "ok"
+	t3Fresh := r.t3Fresh()
 	for _, sf := range r.sessions {
 		rec := sf.rec
 		if _, tracked := r.taskSessions[rec.ID]; tracked || rec.ID == "" || rec.Mayor || (rec.Thread != "" && t3Fresh) {
@@ -561,59 +666,111 @@ func (r *syncRun) findCandidates() []candidate {
 	return candidates
 }
 
+const (
+	flagClear = iota
+	flagRaised
+	flagUnknown
+)
+
+func checksFlag(rollup string) int {
+	switch rollup {
+	case "FAILURE", "ERROR":
+		return flagRaised
+	case "SUCCESS":
+		return flagClear
+	}
+	return flagUnknown
+}
+
+func conflictFlag(mergeable string) int {
+	switch mergeable {
+	case "CONFLICTING":
+		return flagRaised
+	case "MERGEABLE":
+		return flagClear
+	}
+	return flagUnknown
+}
+
+// A failure or a conflict belongs to a head commit, so its key carries the first seven characters of it.
+// While GitHub has no answer (checks pending, mergeable unknown) the previous condition is kept as it was.
 func (r *syncRun) githubConditions() []condition {
+	prior := r.prev.Conditions["gh"]
 	var conds []condition
 	for _, p := range r.st.ReviewRequests {
 		key := fmt.Sprintf("review:%s#%d", p.Repo, p.Number)
 		conds = append(conds, condition{id: key, key: key, kind: "review-request", title: fmt.Sprintf("Review requested: %s#%d %s", p.Repo, p.Number, p.Title), link: p.boardURL()})
 	}
 	for _, p := range r.st.PRs {
+		if p.Draft && !r.cfg.IncludeDrafts {
+			continue
+		}
+		ref := fmt.Sprintf("%s#%d", p.Repo, p.Number)
+		sha := p.HeadSha[:min(7, len(p.HeadSha))]
+		attention := func(id, key, flag string) condition {
+			return condition{id: id, key: key, kind: "pr-attention", title: fmt.Sprintf("%s %s: %s", ref, flag, p.Title), link: p.boardURL()}
+		}
+		for _, flag := range []struct {
+			name  string
+			state int
+		}{{"checks-failed", checksFlag(p.Checks)}, {"conflict", conflictFlag(p.Mergeable)}} {
+			prefix := "pr:" + ref + ":" + flag.name + ":"
+			switch flag.state {
+			case flagRaised:
+				conds = append(conds, attention(prefix+sha, prefix+sha, flag.name))
+			case flagUnknown:
+				for _, id := range sortedKeys(prior) {
+					if strings.HasPrefix(id, prefix) {
+						conds = append(conds, attention(id, prior[id], flag.name))
+					}
+				}
+			}
+		}
 		if p.Draft {
 			continue
 		}
-		flags := map[string]bool{
-			"checks-failed":     p.Checks == "FAILURE" || p.Checks == "ERROR",
-			"changes-requested": p.ReviewDecision == "CHANGES_REQUESTED",
-			"approved":          p.ReviewDecision == "APPROVED",
-			"conflict":          p.Mergeable == "CONFLICTING",
-		}
-		for _, flag := range []string{"checks-failed", "changes-requested", "approved", "conflict"} {
-			if flags[flag] {
-				key := fmt.Sprintf("pr:%s#%d:%s", p.Repo, p.Number, flag)
-				conds = append(conds, condition{id: key, key: key, kind: "pr-attention", title: fmt.Sprintf("%s#%d %s: %s", p.Repo, p.Number, flag, p.Title), link: p.boardURL()})
+		for _, flag := range []struct {
+			name   string
+			raised bool
+		}{{"changes-requested", p.ReviewDecision == "CHANGES_REQUESTED"}, {"approved", p.ReviewDecision == "APPROVED"}} {
+			if flag.raised {
+				key := "pr:" + ref + ":" + flag.name
+				conds = append(conds, attention(key, key, flag.name))
 			}
 		}
 	}
 	return conds
 }
 
-func (r *syncRun) threadConditions() []condition {
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func (r *syncRun) t3Conditions(e t3Entry) []condition {
 	var conds []condition
-	for _, th := range r.st.Threads {
-		if th.Status == "waiting" {
-			id := "waiting:" + th.ID
-			conds = append(conds, condition{id: id, key: id + ":" + th.UpdatedAt, kind: "thread-waiting", title: "Thread waiting: " + th.Title, link: th.Link})
+	for _, th := range r.st.MayorThreads {
+		if e.mayor && th.Project == e.name && (th.Status == "waiting" || th.Pending > 0) {
+			id := "mayor-blocked:" + th.ID
+			conds = append(conds, condition{id: id, key: id + ":" + th.UpdatedAt, kind: "mayor-blocked", title: "Mayor thread is blocked on an approval: " + th.Title, link: th.Link})
 		}
 	}
-	if r.cfg.Runner == "t3" {
-		for _, th := range r.st.MayorThreads {
-			if th.Status == "waiting" || th.Pending > 0 {
-				id := "mayor-blocked:" + th.ID
-				conds = append(conds, condition{id: id, key: id + ":" + th.UpdatedAt, kind: "mayor-blocked", title: "Mayor thread is blocked on an approval: " + th.Title, link: th.Link})
-			}
+	for _, th := range r.st.Threads {
+		if !e.mayor && th.Project == e.name && th.Status == "waiting" {
+			id := "waiting:" + th.ID
+			conds = append(conds, condition{id: id, key: id + ":" + th.UpdatedAt, kind: "thread-waiting", title: "Thread waiting: " + th.Title, link: th.Link})
 		}
 	}
 	return conds
 }
 
 func (r *syncRun) sourceConditions() []condition {
-	names := make([]string, 0, len(r.st.Sources))
-	for name := range r.st.Sources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var conds []condition
-	for _, name := range names {
+	for _, name := range sortedKeys(r.st.Sources) {
 		s := r.st.Sources[name]
 		since, ok := parseTime(s.staleSince())
 		if s.Status != "stale" || !ok || now().Sub(since) <= staleItemAfter {
@@ -650,10 +807,15 @@ func stalledTasks(tasks []task, stallDays int) []task {
 }
 
 // Items follow transitions: one is created when a condition appears and resolved when it is gone.
-// A stale source carries its old conditions over and decides nothing; a source seen for the first time is only baselined.
+// A stale source carries its old conditions over and decides nothing; an off source keeps none.
+// A polled source that was not ok at the previous run is baselined on its first good poll: its conditions are recorded and no item is created.
 func (r *syncRun) applyConditions(source string, conds []condition) {
+	status := r.st.Sources[source].Status
 	prior, seen := r.prev.Conditions[source]
-	if r.st.Sources[source].Status == "stale" {
+	switch status {
+	case "off":
+		return
+	case "stale":
 		if seen {
 			r.st.Conditions[source] = prior
 		}
@@ -670,8 +832,9 @@ func (r *syncRun) applyConditions(source string, conds []condition) {
 	if !seen {
 		return
 	}
+	baselining := status != "" && r.prev.Sources[source].Status != "ok"
 	for _, c := range conds {
-		if _, was := prior[c.id]; !was && !r.ib.hasKey(c.key, "open", "dismissed") {
+		if _, was := prior[c.id]; !was && !baselining && !r.ib.hasKey(c.key, "open", "dismissed") {
 			r.ib.add(inboxItem{Key: c.key, Kind: c.kind, Title: plainText(c.title, 200), Link: c.link, Source: "sync"})
 			r.created++
 			r.ibDirty = true
@@ -712,14 +875,15 @@ func (r *syncRun) prune() {
 	trimLog(mayorPath(r.root, "calls.log"), logLines)
 	pruneGuardStamps()
 
-	if r.st.Sources["t3"].Status == "ok" {
+	t3Fresh := r.t3Fresh()
+	if t3Fresh {
 		for _, th := range r.st.Threads {
 			live[th.ID] = true
 		}
 	}
 	for id, v := range r.verdicts {
 		at, ok := parseTime(v.At)
-		if (ok && at.Before(cutoff)) || (r.st.Sources["t3"].Status == "ok" && !live[id]) {
+		if (ok && at.Before(cutoff)) || (t3Fresh && !live[id]) {
 			delete(r.verdicts, id)
 			r.verdictsDirty = true
 		}
@@ -794,7 +958,7 @@ func (r *syncRun) renderBoard() string {
 		b.WriteString("- " + m.line() + "\n")
 	}
 	b.WriteString("\n## Sources\n\n")
-	for _, name := range []string{"gh", "t3"} {
+	for _, name := range sortedKeys(r.st.Sources) {
 		b.WriteString("- " + r.sourceLine(name) + "\n")
 	}
 	return b.String()
@@ -845,7 +1009,11 @@ func (r *syncRun) sourceLine(name string) string {
 func (r *syncRun) reviewRows() []string {
 	var rows []string
 	for _, p := range r.st.ReviewRequests {
-		rows = append(rows, fmt.Sprintf("[%s#%d](%s) %s (updated %s)", p.Repo, p.Number, p.boardURL(), plainText(p.Title, 100), day(p.UpdatedAt)))
+		draft := ""
+		if p.Draft {
+			draft = ", draft"
+		}
+		rows = append(rows, fmt.Sprintf("[%s#%d](%s) %s (updated %s%s)", p.Repo, p.Number, p.boardURL(), plainText(p.Title, 100), day(p.UpdatedAt), draft))
 	}
 	return rows
 }
