@@ -85,6 +85,16 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - `jplan health`, `jplan mayor brief|verdict|done|run` and the prompt files `daily.md` and `self-review.md` make the daily run: the model only judges candidates the sensors already selected and files a digest.
 - Both runners work from one prompt: `t3` through a scheduled task the setup script prints the text for, `claude` through `jplan mayor run daily`; `-Action guard` writes the sandbox file, which for runner `t3` must come after the schedule exists.
 
+### 2026-11-16: the Mayor, fix round 1
+
+- Three reviews of `1675248` (code, security, sceptic) found problems that would have broken the trial; every item was fixed on the branch, one commit each, with a test that failed before.
+- Binary: the Mayor runs as `jmayor` (hooks, scheduled tasks, guard); `jplan` is built from the same code only for session linking. `install.ps1` from `main` can no longer break the hooks. The hook command is registered unquoted (a quoted program path followed by an argument is a PowerShell parse error, exit 1, which does not block a tool call).
+- The guard no longer trusts that it is loaded: it stamps `_mayor`-folder sessions, and `brief`, `verdict`, `done` and `inbox add` refuse without a fresh stamp. It also denies `%`, case-variant `command` and `file_path` keys, background and sandbox-override flags, and `Read` of `BOARD.md`; it logs allowed calls to `calls.log`; the guard file turns every plugin off in the Mayor folder. Hook payload errors no longer fail SessionStart and Stop.
+- Untrusted text is written as plain text, links on the board are built by the code, `inbox add` is limited to tripped metrics of the current week, and a timeout kills the whole process tree.
+- The brief reads files only; `sync` fetches the candidates, reports its age, flags stale sources and raises an item after an hour. T3 is polled per project and only when a session changed or an hour passed (every CLI call leaves a row in T3's `auth_sessions`). PR items are keyed by head commit, drafts raise failures and conflicts, the lock carries an owner token, and `done` rewrites the board.
+- Metrics: the orphan ratio is information only; tokens divide by the days with a Mayor session; the dismissed ratio ignores items that resolved on their own; the brief hides trips already filed this week. Setup: daily time 09:30, runner default by `t3` availability, `-Purge`, plugin lockout, backup only of a `jplan` that cannot answer `hook`.
+- Not done in this round: moving the Mayor into its own Go package and binary source tree (before merge to `main`); budget enforcement on runner `t3` (the token metric senses it).
+
 ## 6. Improvement paths
 
 - Measure first: tokens and wall time per task, review passes per ticket, findings accepted against findings raised.
