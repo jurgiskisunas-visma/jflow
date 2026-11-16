@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 )
@@ -164,14 +165,18 @@ func deleteTask(name string) error {
 	return nil
 }
 
-// A task that does not exist is not an error: schtasks answers /Query for it with a non-zero exit code.
 func taskExists(name string) (bool, error) {
-	_, err := schtasks("/Query", "/TN", name)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return false, nil
+	out, err := schtasks("/Query", "/TN", name)
+	if err != nil && !taskMissing(out, err) {
+		return false, fmt.Errorf("query scheduled task %s: %w", name, err)
 	}
-	return err == nil, err
+	return err == nil, nil
+}
+
+// schtasks answers /Query for a task that does not exist with a non-zero exit and "cannot find"; any other failure says nothing about the task.
+func taskMissing(out []byte, err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && strings.Contains(strings.ToLower(string(out)+" "+err.Error()), "cannot find")
 }
 
 func (s *setup) taskArguments(subcommand string) string {

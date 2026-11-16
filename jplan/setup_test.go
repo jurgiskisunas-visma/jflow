@@ -1433,6 +1433,53 @@ func TestStatusFailsOnAConfigOrSettingsFileItCannotRead(t *testing.T) {
 	}
 }
 
+func failingQuery(sb sandbox, t *testing.T, message string) {
+	t.Helper()
+	exit := exitFailure(t)
+	schtasks = func(args ...string) ([]byte, error) {
+		if args[0] == "/Query" {
+			return nil, fmt.Errorf("schtasks.exe: %w: %s", exit, message)
+		}
+		return sb.tasks.run(args...)
+	}
+}
+
+func TestInstallStopsAndNamesTheTaskWhenTheQueryFailsForAnotherReason(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	failingQuery(sb, t, "ERROR: Access is denied.")
+
+	_, err := sb.run("install", "runner=t3")
+
+	if err == nil || !strings.Contains(err.Error(), dailyTask) || !strings.Contains(err.Error(), "Access is denied") {
+		t.Fatalf("want an error naming %s and the cause, got %v", dailyTask, err)
+	}
+}
+
+func TestMissingTaskIsRecognisedWhateverTheCase(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	failingQuery(sb, t, "ERROR: The system CANNOT FIND the file specified.")
+
+	exists, err := taskExists(syncTask)
+
+	if exists || err != nil {
+		t.Fatalf("exists = %v, err = %v", exists, err)
+	}
+}
+
+func TestStatusPrintsTheFirstLineOfAQueryFailure(t *testing.T) {
+	sb := newSandbox(t)
+	onWindows(t)
+	failingQuery(sb, t, "ERROR: Access is denied.")
+
+	out := sb.mustRun(t, "status")
+
+	if !strings.Contains(out, "task jmayor-sync: error: schtasks.exe: ") || !strings.Contains(out, "Access is denied") || strings.Contains(out, "task jmayor-sync: not registered") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
 func TestStatusTaskLineSurvivesALocalisedQuery(t *testing.T) {
 	sb := newSandbox(t)
 	onWindows(t)

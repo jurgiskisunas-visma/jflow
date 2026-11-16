@@ -119,12 +119,11 @@ func (s *setup) taskLine(name string) string {
 		return "n/a"
 	}
 	out, err := schtasks("/Query", "/TN", name, "/FO", "LIST", "/V")
-	var exit *exec.ExitError
 	switch {
-	case errors.As(err, &exit):
+	case err != nil && taskMissing(out, err):
 		return "not registered"
 	case err != nil:
-		return "unknown (" + err.Error() + ")"
+		return "error: " + firstLine(out, err)
 	}
 	state, last := taskField(string(out), "Status:"), taskField(string(out), "Last Result:")
 	if state == "" {
