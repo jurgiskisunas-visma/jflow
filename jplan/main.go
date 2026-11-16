@@ -449,7 +449,6 @@ type classCount struct {
 	tasks, events int
 }
 
-// classCounts counts in how many of the most recent tasks each event class occurs, most frequent first.
 func classCounts(tasks []task, last int) (counts []classCount, considered int) {
 	recent := append([]task(nil), tasks...)
 	sort.SliceStable(recent, func(i, j int) bool { return recent[i].s("updated") > recent[j].s("updated") })

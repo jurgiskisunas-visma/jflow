@@ -619,8 +619,13 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	r := briefRun{cfg: in.cfg, sessions: in.sessions}
+	_, err = io.WriteString(out, renderBrief(in))
+	return err
+}
+
+func renderBrief(in healthInput) string {
 	news := newInboxItems(in.inbox, in.state.LastRun)
+	candidates := in.state.Candidates
 	tripped := trippedLines(computeHealth(in))
 
 	var body strings.Builder
@@ -630,14 +635,15 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 			fmt.Fprintf(&body, "- #%d %s: %s %s\n", it.ID, it.Kind, data(it.Title), it.Link)
 		}
 	}
-	if len(in.state.Candidates) > 0 {
-		fmt.Fprintf(&body, "CANDIDATES (%d)\n", len(in.state.Candidates))
-		for _, c := range in.state.Candidates {
+	if len(candidates) > 0 {
+		fmt.Fprintf(&body, "CANDIDATES (%d)\n", len(candidates))
+		r := briefRun{cfg: in.cfg, sessions: in.sessions}
+		for _, c := range candidates {
 			body.WriteString(r.describe(c))
 		}
 	}
 	head, health := "NOTHING\n", "HEALTH ok\n"
-	if len(news)+len(in.state.Candidates)+len(tripped) > 0 {
+	if len(news)+len(candidates)+len(tripped) > 0 {
 		head = "WORK\n"
 	}
 	if len(tripped) > 0 {
@@ -645,8 +651,7 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 		health = fmt.Sprintf("HEALTH tripped week=%d-W%02d\n%s\n", year, week, strings.Join(tripped, "\n"))
 	}
 	room := briefLimit - len([]rune(head)) - len([]rune(health))
-	_, err = io.WriteString(out, head+cutAtLine(body.String(), room)+health)
-	return err
+	return head + cutAtLine(body.String(), room) + health
 }
 
 func newInboxItems(ib inbox, last *runInfo) []inboxItem {
@@ -708,46 +713,66 @@ func (s threadShow) assistantTail() string {
 	return ""
 }
 
+type candidateView struct {
+	tail, dir, branch string
+	pending           *int
+	git               *gitState
+}
+
+func (v candidateView) facts() string {
+	var facts []string
+	if v.branch != "" {
+		facts = append(facts, "branch="+v.branch)
+	}
+	if v.git != nil {
+		facts = append(facts, fmt.Sprintf("dirty=%d", v.git.dirty), fmt.Sprintf("ahead=%d", v.git.ahead))
+	}
+	if v.pending != nil {
+		facts = append(facts, fmt.Sprintf("pending=%d", *v.pending))
+	}
+	return strings.Join(facts, " ")
+}
+
 func (r briefRun) describe(c orphan) string {
 	rec := r.record(c)
-	tail, dir, branch := rec.Tail, rec.Cwd, ""
-	var facts []string
+	view := candidateView{tail: rec.Tail, dir: rec.Cwd}
 	if c.Kind == "thread" {
-		if out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", c.ID); err == nil {
-			var shown threadShow
-			if json.Unmarshal(out, &shown) == nil {
-				branch = shown.Thread.Branch
-				if shown.Thread.WorktreePath != "" {
-					dir = shown.Thread.WorktreePath
-				}
-				if text := shown.assistantTail(); text != "" {
-					tail = text
-				}
-				facts = append(facts, fmt.Sprintf("pending=%d", shown.Thread.Pending))
-			}
-		}
+		r.showThread(c.ID, &view)
 	}
-	if g, ok := gitStatus(dir); ok {
-		if branch == "" {
-			branch = g.branch
+	if g, ok := gitStatus(view.dir); ok {
+		view.git = &g
+		if view.branch == "" {
+			view.branch = g.branch
 		}
-		facts = append([]string{fmt.Sprintf("dirty=%d", g.dirty), fmt.Sprintf("ahead=%d", g.ahead)}, facts...)
-	}
-	if branch != "" {
-		facts = append([]string{"branch=" + branch}, facts...)
 	}
 	head := fmt.Sprintf("- %s %s updated=%s", c.Kind, c.ID, c.UpdatedAt)
 	if c.Status != "" {
 		head += " status=" + c.Status
 	}
 	text := head + "\n  title: " + data(c.Title) + "\n"
-	if len(facts) > 0 {
-		text += "  " + strings.Join(facts, " ") + "\n"
+	if facts := view.facts(); facts != "" {
+		text += "  " + facts + "\n"
 	}
-	return text + "  tail: " + data(tail) + "\n"
+	return text + "  tail: " + data(view.tail) + "\n"
 }
 
-// record is the session record of a session candidate, or the latest one of a thread candidate.
+// A thread T3 cannot show keeps the session record's data; the brief still lists it.
+func (r briefRun) showThread(id string, view *candidateView) {
+	out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", id)
+	var shown threadShow
+	if err != nil || json.Unmarshal(out, &shown) != nil {
+		return
+	}
+	view.branch = shown.Thread.Branch
+	view.pending = &shown.Thread.Pending
+	if shown.Thread.WorktreePath != "" {
+		view.dir = shown.Thread.WorktreePath
+	}
+	if text := shown.assistantTail(); text != "" {
+		view.tail = text
+	}
+}
+
 func (r briefRun) record(c orphan) sessionRecord {
 	var found sessionFile
 	for _, sf := range r.sessions {

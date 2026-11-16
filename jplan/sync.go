@@ -489,7 +489,6 @@ func sortNewestFirst(found []orphan) {
 
 var busyStatuses = []string{"running", "queued", "starting", "preparing", "waiting"}
 
-// Candidates are the orphans worth a verdict: idle long enough, not busy, not yet judged for this activity.
 func (r *syncRun) findCandidates() []orphan {
 	since := r.cfg.orphanSince()
 	idle := time.Duration(r.cfg.OrphanIdleHours) * time.Hour
