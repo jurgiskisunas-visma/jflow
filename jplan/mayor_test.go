@@ -980,7 +980,7 @@ func TestVerdictAndIdeaNotesAreWrittenAsPlainTextAndCappedAt300(t *testing.T) {
 	pp(t, f.root, "mayor", "verdict", "t1", "idea", "note="+hostile)
 	verdicts, _ := loadVerdicts(f.root)
 	note := verdicts["t1"].Note
-	if len([]rune(note)) != 300 || strings.ContainsAny(note, "[]()<>|`\n") || !strings.HasPrefix(note, "x https://evil.example rm www") {
+	if len([]rune(note)) != 300 || strings.ContainsAny(note, "[]()<>|`\n") || !strings.HasPrefix(note, "x https: //evil.example rm www") {
 		t.Fatalf("verdict note (%d): %q", len([]rune(note)), note)
 	}
 	ideas := readFile(t, filepath.Join(f.root, "IDEAS.md"))
@@ -997,7 +997,7 @@ func TestUnfinishedInboxItemTitleAndDetailAreWrittenAsPlainText(t *testing.T) {
 	f.sync()
 	pp(t, f.root, "mayor", "verdict", "t1", "unfinished", "note=see [log](https://evil.example)")
 	item := f.item("orphan:t1")
-	if item == nil || item.Title != "Unfinished: Fix it https://evil.example" || item.Detail != "see log https://evil.example" {
+	if item == nil || item.Title != "Unfinished: Fix it https: //evil.example" || item.Detail != "see log https: //evil.example" {
 		t.Fatalf("item: %+v", item)
 	}
 }
@@ -1008,7 +1008,7 @@ func TestDoneDigestIsWrittenAsPlainTextAndCappedAt1000(t *testing.T) {
 	f.sync()
 	pp(t, f.root, "mayor", "done", "daily", "reported", "note=Two [reviews](https://evil.example)\n| wait "+strings.Repeat("z", 1200))
 	runs := readRuns(f.root)
-	if len(runs) != 1 || len([]rune(runs[0].Note)) != 1000 || strings.ContainsAny(runs[0].Note, "[]()<>|`\n") || !strings.HasPrefix(runs[0].Note, "Two reviews https://evil.example wait zzz") {
+	if len(runs) != 1 || len([]rune(runs[0].Note)) != 1000 || strings.ContainsAny(runs[0].Note, "[]()<>|`\n") || !strings.HasPrefix(runs[0].Note, "Two reviews https: //evil.example wait zzz") {
 		t.Fatalf("runs.log: %+v", runs)
 	}
 	if data, _ := os.ReadFile(mayorPath(f.root, "runs.log")); strings.Count(string(data), "\n") != 1 {
@@ -1020,7 +1020,7 @@ func TestInboxAddTitleAndDetailAreWrittenAsPlainText(t *testing.T) {
 	root := guardedRoot(t)
 	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates [fail](https://evil.example)", "detail=Change `x`\n| a | b |")
 	item := loadInboxItems(t, root)[0]
-	if item.Title != "Gates fail https://evil.example" || item.Detail != "Change x a b" {
+	if item.Title != "Gates fail https: //evil.example" || item.Detail != "Change x a b" {
 		t.Fatalf("item: %+v", item)
 	}
 }

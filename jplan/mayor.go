@@ -306,10 +306,13 @@ func oneLine(s string) string {
 	return strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s))
 }
 
-var markupPunctuation = strings.NewReplacer("[", " ", "]", " ", "(", " ", ")", " ", "<", " ", ">", " ", "|", " ", "`", " ")
+var (
+	markupPunctuation = strings.NewReplacer("[", " ", "]", " ", "(", " ", ")", " ", "<", " ", ">", " ", "|", " ", "`", " ", "://", ": //")
+	bareWebAddress    = regexp.MustCompile(`(?i)www\.`)
+)
 
 // plainText is the only way text from a PR, thread, session or the model reaches BOARD.md, IDEAS.md, inbox.json or runs.log:
-// no line breaks, no markup that renders as a link, a table cell or a data marker.
+// no line breaks, no markup that renders as a link, a table cell or a data marker, and no bare address a viewer would turn into a link.
 func plainText(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -320,7 +323,8 @@ func plainText(s string, max int) string {
 		}
 		return r
 	}, s)
-	return strings.TrimSpace(capRunes(strings.Join(strings.Fields(markupPunctuation.Replace(s)), " "), max))
+	s = bareWebAddress.ReplaceAllStringFunc(markupPunctuation.Replace(s), func(m string) string { return m[:3] + " ." })
+	return strings.TrimSpace(capRunes(strings.Join(strings.Fields(s), " "), max))
 }
 
 var safeThreadLink = regexp.MustCompile(`^t3-thread://[A-Za-z0-9._~:/?=&%@+,-]*$`)

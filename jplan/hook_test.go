@@ -144,7 +144,7 @@ func TestSessionTitleAndTailAreRecordedAsPlainText(t *testing.T) {
 	mustFire(t, root, start(map[string]any{"session_title": "Fix [it](https://evil.example)\n| now"}))
 	mustFire(t, root, map[string]any{"hook_event_name": "Stop", "session_id": sid, "last_assistant_message": "Run `x` <<<then>>>\n[a](b) | c"})
 	rec, _ := readSession(t, sid)
-	if rec.Title != "Fix it https://evil.example now" || rec.Tail != "Run x then a b c" {
+	if rec.Title != "Fix it https: //evil.example now" || rec.Tail != "Run x then a b c" {
 		t.Fatalf("record: %+v", rec)
 	}
 }

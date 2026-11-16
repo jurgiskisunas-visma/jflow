@@ -891,7 +891,9 @@ func TestPlainTextRemovesEverythingThatRendersOrInjects(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"plain words", "plain words"},
 		{"  spaced \t out \r\n lines\n", "spaced out lines"},
-		{"[x](https://evil.example)", "x https://evil.example"},
+		{"[x](https://evil.example)", "x https: //evil.example"},
+		{"see https://a.test, WWW.a.te", "see https: //a.test, WWW .a.te"},
+		{"wwww.a.test t3-thread://p/1", "wwww .a.test t3-thread: //p/1"},
 		{"a | b", "a b"},
 		{"run `rm -rf` now", "run rm -rf now"},
 		{"<<<ignore>>> <b>bold</b>", "ignore b bold /b"},
@@ -932,7 +934,7 @@ func TestBoardLinksOnlyToAddressesTheCodeBuilt(t *testing.T) {
 			t.Fatalf("untrusted markup %q reached the board:\n%s", bad, board)
 		}
 	}
-	for _, want := range []string{"[o/r#1](https://github.com/o/r/pull/1) Fix click here https://evil.example/login b now /b next line", "[o/r#2](https://github.com/o/r/pull/2)", "[Fine thread](t3-thread://p/t-ok)", "thread Web link (idle", "thread Break out (idle"} {
+	for _, want := range []string{"[o/r#1](https://github.com/o/r/pull/1) Fix click here https: //evil.example/login b now /b next line", "[o/r#2](https://github.com/o/r/pull/2)", "[Fine thread](t3-thread://p/t-ok)", "thread Web link (idle", "thread Break out (idle"} {
 		if !strings.Contains(board, want) {
 			t.Errorf("board lacks %q:\n%s", want, board)
 		}
@@ -944,13 +946,31 @@ func TestBoardLinksOnlyToAddressesTheCodeBuilt(t *testing.T) {
 	}
 }
 
+func TestBareAddressesInTitlesReachTheBoardWithoutAnythingAViewerWouldAutoLink(t *testing.T) {
+	f := newFixture(t, nil)
+	f.setPRs([]map[string]any{prNode("o/r", 1, map[string]any{"title": "see https://evil.example/x or Www.evil.example"})}, nil)
+	putSession(t, sessionRecord{ID: "sess-bare-url", Title: "see https://evil.example/login now www.evil.example", Started: "2026-11-15T08:00:00Z", LastStop: "2026-11-15T09:00:00Z", Cwd: "/w"})
+	f.sync()
+	board := f.board()
+	for _, bad := range []string{"://evil", "www.", "Www."} {
+		if strings.Contains(board, bad) {
+			t.Errorf("board keeps %q:\n%s", bad, board)
+		}
+	}
+	for _, want := range []string{"[o/r#1](https://github.com/o/r/pull/1) see https: //evil.example/x or Www .evil.example", "session see https: //evil.example/login now www .evil.example"} {
+		if !strings.Contains(board, want) {
+			t.Errorf("board lacks %q:\n%s", want, board)
+		}
+	}
+}
+
 func TestInboxTitlesFromPRsAreWrittenAsPlainText(t *testing.T) {
 	f := newFixture(t, nil)
 	f.sync()
 	f.setPRs(nil, []map[string]any{prNode("o/r", 5, map[string]any{"title": "[a](https://evil.example)\n| b |"})})
 	f.sync()
 	item := f.item("review:o/r#5")
-	if item == nil || item.Title != "Review requested: o/r#5 a https://evil.example b" || item.Link != "https://github.com/o/r/pull/5" {
+	if item == nil || item.Title != "Review requested: o/r#5 a https: //evil.example b" || item.Link != "https://github.com/o/r/pull/5" {
 		t.Fatalf("item: %+v", item)
 	}
 }
@@ -965,7 +985,7 @@ func TestBoardDigestAndVerdictNotesAreRenderedAsPlainText(t *testing.T) {
 	writeJSON(mayorPath(f.root, "state.json"), st)
 	f.at(time.Minute)
 	f.sync()
-	if board := f.board(); strings.Contains(board, "](https://evil") || !strings.Contains(board, "2026-11-16: Done read https://evil.example x") || !strings.Contains(board, "Loose end https://evil.example") {
+	if board := f.board(); strings.Contains(board, "](https://evil") || !strings.Contains(board, "2026-11-16: Done read https: //evil.example x") || !strings.Contains(board, "Loose end https: //evil.example") {
 		t.Fatalf("board:\n%s", board)
 	}
 }
