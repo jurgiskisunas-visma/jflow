@@ -601,7 +601,7 @@ func cmdMayor(root string, pos []string, kv map[string]string, out io.Writer) er
 func requireGuard(root string) error {
 	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return fmt.Errorf("guard file %s is missing; run mayor-setup.ps1 -Action guard", path)
+		return fmt.Errorf("guard file %s is missing; run jmayor setup guard", path)
 	}
 	return nil
 }
