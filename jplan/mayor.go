@@ -272,11 +272,20 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceKeepingMode(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	return nil
+}
+
+func replaceKeepingMode(tmp, path string) error {
+	if info, err := os.Stat(path); err == nil && runtime.GOOS != "windows" {
+		if err := os.Chmod(tmp, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return os.Rename(tmp, path)
 }
 
 func writeJSON(path string, v any) error {

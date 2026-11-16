@@ -126,7 +126,9 @@ func newSetup(root string, kv map[string]string, flags []string, out io.Writer) 
 	s.jplan = filepath.Join(s.bin, "jplan"+suffix)
 	s.backups = filepath.Join(home, "backups", "jmayor")
 	s.mayorHome = filepath.Join(home, "mayor")
-	s.settings = filepath.Join(home, "settings.json")
+	if s.settings, err = resolveSymlink(filepath.Join(home, "settings.json")); err != nil {
+		return nil, err
+	}
 	s.mayorRoot = filepath.Join(planningRoot, "_mayor")
 	s.configPath = filepath.Join(s.mayorRoot, "config.json")
 	s.guardFile = filepath.Join(s.mayorRoot, "run", ".claude", "settings.json")
@@ -144,6 +146,13 @@ func pathArg(kv map[string]string, key, fallback string) (path string, given boo
 	}
 	path, err = filepath.Abs(path)
 	return path, given, err
+}
+
+func resolveSymlink(path string) (string, error) {
+	if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 func forwardSlashes(path string) string { return strings.ReplaceAll(path, `\`, "/") }

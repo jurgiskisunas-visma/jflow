@@ -1636,6 +1636,49 @@ func TestRemoveLeavesAnUnrelatedEmptyEventArrayAlone(t *testing.T) {
 	}
 }
 
+func TestInstallAndRemoveEditTheTargetOfASymlinkedSettingsFile(t *testing.T) {
+	sb := newSandbox(t)
+	target := sb.path("dotfiles", "settings.json")
+	writeFiles(t, map[string]string{target: userSettingsFixture})
+	if err := os.MkdirAll(sb.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, sb.settingsPath()); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+
+	sb.mustRun(t, "install", "runner=t3")
+
+	if info, err := os.Lstat(sb.settingsPath()); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("settings.json must stay a link: %v %v", info, err)
+	}
+	if !strings.Contains(readText(t, target), sb.hookCommand()) {
+		t.Fatal("the link target did not get the hooks")
+	}
+	sb.mustRun(t, "remove")
+	if got := readText(t, target); got != userSettingsFixture {
+		t.Fatalf("remove did not restore the link target:\n%s", got)
+	}
+}
+
+func TestAtomicWriteKeepsTheModeOfTheFileItReplaces(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes to keep")
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeFileAtomic(path, []byte("{\"a\": 1}")); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, err = %v", info.Mode(), err)
+	}
+}
+
 func TestStaleBinaryCleanupDeletesOnlyOurLeftovers(t *testing.T) {
 	dir := t.TempDir()
 	ours := []string{"jmayor.exe.old", "jplan.exe.old", "jmayor.old", "jplan.old", "jmayor.exe.new", "jplan.exe.new", "jmayor.new", "jplan.new"}
