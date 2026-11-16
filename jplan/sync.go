@@ -524,17 +524,25 @@ func (r *syncRun) threadConditions() []condition {
 
 func (r *syncRun) stalledConditions() []condition {
 	var conds []condition
-	limit := time.Duration(r.cfg.StallDays) * 24 * time.Hour
-	for _, t := range r.tasks {
+	for _, t := range stalledTasks(r.tasks, r.cfg.StallDays) {
+		key := fmt.Sprintf("stalled:%s:%s", taskKey(t), day(t.s("updated")))
+		conds = append(conds, condition{id: key, key: key, kind: "stalled-task", title: fmt.Sprintf("Stalled task %s: %s", taskKey(t), t.s("title"))})
+	}
+	return conds
+}
+
+func stalledTasks(tasks []task, stallDays int) []task {
+	var stalled []task
+	limit := time.Duration(stallDays) * 24 * time.Hour
+	for _, t := range tasks {
 		if status := t.s("status"); status != "active" && status != "review" {
 			continue
 		}
 		if updated, ok := parseTime(t.s("updated")); ok && now().Sub(updated) > limit {
-			key := fmt.Sprintf("stalled:%s:%s", taskKey(t), day(t.s("updated")))
-			conds = append(conds, condition{id: key, key: key, kind: "stalled-task", title: fmt.Sprintf("Stalled task %s: %s", taskKey(t), t.s("title"))})
+			stalled = append(stalled, t)
 		}
 	}
-	return conds
+	return stalled
 }
 
 // Items follow transitions: one is created when a condition appears and resolved when it is gone.
@@ -663,7 +671,11 @@ func (r *syncRun) renderBoard() string {
 	section(&b, "My PRs", r.prRows())
 	section(&b, "Open tasks", r.taskRows())
 	section(&b, "Orphan threads and sessions", r.orphanRows())
-	b.WriteString("## Sources\n\n")
+	b.WriteString("## Pipeline health\n\n")
+	for _, m := range computeHealth(healthInput{root: r.root, cfg: r.cfg, tasks: r.tasks, state: r.st, sessions: r.sessions, inbox: r.ib}) {
+		b.WriteString("- " + m.line() + "\n")
+	}
+	b.WriteString("\n## Sources\n\n")
 	for _, name := range []string{"gh", "t3"} {
 		b.WriteString("- " + r.sourceLine(name) + "\n")
 	}

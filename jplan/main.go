@@ -18,6 +18,11 @@ import (
 	"time"
 )
 
+const (
+	statsWindow  = 20
+	patternTasks = 3
+)
+
 const usage = `jplan - task ledger
 
   jplan new <project> <key-or-slug> [title=...] [type=implement|investigate|review] [field=value ...]
@@ -33,6 +38,7 @@ const usage = `jplan - task ledger
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
   jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
+  jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
@@ -136,6 +142,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdHook(root, hookInput, out)
 	case "sync":
 		return cmdSync(root, out)
+	case "health":
+		return cmdHealth(root, out)
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
 		return nil
@@ -418,10 +426,58 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	return nil
 }
 
-// cmdStats counts in how many of the most recent tasks each event class occurs.
-// A class seen in several different tasks is a pattern; many events in one task are not.
+type taskEvent struct{ class, at string }
+
+func taskEvents(t task) []taskEvent {
+	var list []taskEvent
+	items, _ := t.m["events"].([]any)
+	for _, e := range items {
+		em, _ := e.(map[string]any)
+		class, _ := em["class"].(string)
+		at, _ := em["at"].(string)
+		list = append(list, taskEvent{class: class, at: at})
+	}
+	return list
+}
+
+type classCount struct {
+	class         string
+	tasks, events int
+}
+
+// classCounts counts in how many of the most recent tasks each event class occurs, most frequent first.
+func classCounts(tasks []task, last int) (counts []classCount, considered int) {
+	recent := append([]task(nil), tasks...)
+	sort.SliceStable(recent, func(i, j int) bool { return recent[i].s("updated") > recent[j].s("updated") })
+	if len(recent) > last {
+		recent = recent[:last]
+	}
+	inTasks, total := map[string]int{}, map[string]int{}
+	for _, t := range recent {
+		seen := map[string]bool{}
+		for _, e := range taskEvents(t) {
+			total[e.class]++
+			if !seen[e.class] {
+				seen[e.class] = true
+				inTasks[e.class]++
+			}
+		}
+	}
+	for class, n := range inTasks {
+		counts = append(counts, classCount{class: class, tasks: n, events: total[class]})
+	}
+	sort.Slice(counts, func(i, j int) bool {
+		if counts[i].tasks != counts[j].tasks {
+			return counts[i].tasks > counts[j].tasks
+		}
+		return counts[i].class < counts[j].class
+	})
+	return counts, len(recent)
+}
+
+// cmdStats shows the class counts. A class seen in several different tasks is a pattern; many events in one task are not.
 func cmdStats(root string, kv map[string]string, out io.Writer) error {
-	last := 20
+	last := statsWindow
 	if v := kv["last"]; v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
@@ -433,40 +489,18 @@ func cmdStats(root string, kv map[string]string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].s("updated") > tasks[j].s("updated") })
-	if len(tasks) > last {
-		tasks = tasks[:last]
-	}
-	inTasks, total := map[string]int{}, map[string]int{}
-	for _, t := range tasks {
-		seen := map[string]bool{}
-		events, _ := t.m["events"].([]any)
-		for _, e := range events {
-			em, _ := e.(map[string]any)
-			class, _ := em["class"].(string)
-			total[class]++
-			if !seen[class] {
-				seen[class] = true
-				inTasks[class]++
-			}
-		}
-	}
-	classes := make([]string, 0, len(inTasks))
-	for c := range inTasks {
-		classes = append(classes, c)
-	}
-	sort.Slice(classes, func(i, j int) bool { return inTasks[classes[i]] > inTasks[classes[j]] })
+	counts, considered := classCounts(tasks, last)
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "CLASS\tTASKS\tEVENTS\tPATTERN")
-	for _, c := range classes {
+	for _, c := range counts {
 		pattern := ""
-		if inTasks[c] >= 3 {
+		if c.tasks >= patternTasks {
 			pattern = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%s\n", c, inTasks[c], total[c], pattern)
+		fmt.Fprintf(w, "%s\t%d\t%d\t%s\n", c.class, c.tasks, c.events, pattern)
 	}
 	w.Flush()
-	fmt.Fprintf(out, "over the %d most recent tasks; pattern = seen in 3 or more tasks\n", len(tasks))
+	fmt.Fprintf(out, "over the %d most recent tasks; pattern = seen in %d or more tasks\n", considered, patternTasks)
 	return nil
 }
 

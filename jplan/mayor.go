@@ -114,6 +114,22 @@ func parseTime(s string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// readRuns skips lines that are not a run entry, so a damaged log never stops a command.
+func readRuns(root string) []runInfo {
+	data, err := os.ReadFile(mayorPath(root, "runs.log"))
+	if err != nil {
+		return nil
+	}
+	var runs []runInfo
+	for _, line := range strings.Split(string(data), "\n") {
+		var run runInfo
+		if json.Unmarshal([]byte(strings.TrimSpace(line)), &run) == nil && run.Type != "" {
+			runs = append(runs, run)
+		}
+	}
+	return runs
+}
+
 func acquireLock(root string, wait time.Duration) (release func(), err error) {
 	if err := os.MkdirAll(mayorPath(root), 0o755); err != nil {
 		return nil, err
