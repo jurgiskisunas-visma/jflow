@@ -1856,8 +1856,8 @@ func TestEverySetupActionPrintsTheResolvedHomeAndRootFirst(t *testing.T) {
 func TestPurgeLeavesTheRootAloneWhenItHoldsNoMayorConfig(t *testing.T) {
 	sb := newSandbox(t)
 	kept := map[string]string{
-		filepath.Join(sb.root, "_mayor", "notes.txt"): "keep",
-		filepath.Join(sb.root, "BOARD.md"):            "# board",
+		filepath.Join(sb.root, "_mayor", "notes.txt"):  "keep",
+		filepath.Join(sb.root, "BOARD.md"):             "# board",
 		filepath.Join(sb.root, "project", "task.json"): "{}",
 	}
 	writeFiles(t, kept)
