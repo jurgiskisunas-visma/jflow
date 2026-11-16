@@ -141,7 +141,7 @@ func cmdSync(root string, out io.Writer) error {
 		fmt.Fprintln(out, mayorDisabled)
 		return nil
 	}
-	release, err := acquireLock(root, 0)
+	lock, err := acquireHeldLock(root, 0)
 	if errors.Is(err, errLockBusy) {
 		fmt.Fprintln(out, "busy")
 		return nil
@@ -149,9 +149,12 @@ func cmdSync(root string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer release()
-	r := &syncRun{root: root, cfg: cfg}
-	if err := r.run(); err != nil {
+	defer lock.release()
+	r := &syncRun{root: root, cfg: cfg, lock: lock}
+	if err := r.run(); errors.Is(err, errLockBusy) {
+		fmt.Fprintln(out, "busy")
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if r.created+r.resolved == 0 {
@@ -165,6 +168,8 @@ func cmdSync(root string, out io.Writer) error {
 type syncRun struct {
 	root     string
 	cfg      mayorConfig
+	lock     heldLock
+	lockLost bool
 	prev, st mayorState
 	tasks    []task
 	sessions []sessionFile
@@ -202,6 +207,9 @@ func (r *syncRun) run() error {
 	r.join()
 	r.st.Orphans = r.findOrphans()
 	r.st.Candidates = r.findCandidates()
+	if r.lockLost {
+		return errLockBusy
+	}
 	r.applyConditions("gh", r.githubConditions())
 	for _, e := range r.t3Entries() {
 		r.applyConditions(e.name, r.t3Conditions(e))
@@ -224,6 +232,16 @@ func (r *syncRun) run() error {
 		return err
 	}
 	return r.writeBoard()
+}
+
+// Every external command refreshes the lock; once the lock is found taken over, no more commands run and the run ends without writing.
+func (r *syncRun) exec(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
+	if r.lockLost {
+		return nil, errLockBusy
+	}
+	out, err := execCmd(dir, timeout, name, args...)
+	r.lockLost = !r.lock.touch()
+	return out, err
 }
 
 // refreshBoard renders the board from the files alone, so a command that changes what it shows does not wait for the next tick.
@@ -335,7 +353,7 @@ func (r *syncRun) pollGitHub() {
 }
 
 func (r *syncRun) fetchPRs() (mine, requested []prInfo, err error) {
-	out, err := execCmd("", 0, "gh", "api", "graphql", "-f", "query="+prQuery)
+	out, err := r.exec("", 0, "gh", "api", "graphql", "-f", "query="+prQuery)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -489,7 +507,7 @@ func (r *syncRun) dropUnsafeThreadLinks() {
 }
 
 func (r *syncRun) listThreads(project string) ([]threadInfo, error) {
-	out, err := execCmd("", 0, r.cfg.T3Command, "thread", "list", "--project", project, "--json")
+	out, err := r.exec("", 0, r.cfg.T3Command, "thread", "list", "--project", project, "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -525,7 +543,7 @@ func (r *syncRun) listThreads(project string) ([]threadInfo, error) {
 }
 
 func (r *syncRun) pendingRequests(threadID string) (int, error) {
-	out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "1", "--json", threadID)
+	out, err := r.exec("", 0, r.cfg.T3Command, "thread", "show", "--messages", "1", "--json", threadID)
 	if err != nil {
 		return 0, err
 	}

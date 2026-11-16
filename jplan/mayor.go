@@ -149,9 +149,23 @@ func readRuns(root string) []runInfo {
 	return runs
 }
 
+type heldLock struct{ path, token string }
+
+func (l heldLock) release() { releaseLock(l.path, l.token) }
+
+func (l heldLock) touch() bool { return touchLock(l.path, l.token) }
+
 func acquireLock(root string, wait time.Duration) (release func(), err error) {
-	if err := os.MkdirAll(mayorPath(root), 0o755); err != nil {
+	l, err := acquireHeldLock(root, wait)
+	if err != nil {
 		return nil, err
+	}
+	return l.release, nil
+}
+
+func acquireHeldLock(root string, wait time.Duration) (heldLock, error) {
+	if err := os.MkdirAll(mayorPath(root), 0o755); err != nil {
+		return heldLock{}, err
 	}
 	path := mayorPath(root, ".lock")
 	token := randomToken()
@@ -163,18 +177,18 @@ func acquireLock(root string, wait time.Duration) (release func(), err error) {
 			f.Close()
 			if writeErr != nil {
 				os.Remove(path)
-				return nil, writeErr
+				return heldLock{}, writeErr
 			}
-			return func() { releaseLock(path, token) }, nil
+			return heldLock{path, token}, nil
 		}
 		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, fs.ErrPermission) {
-			return nil, err
+			return heldLock{}, err
 		}
 		if takeOverStaleLock(path) {
 			continue
 		}
 		if !time.Now().Before(deadline) {
-			return nil, errLockBusy
+			return heldLock{}, errLockBusy
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -193,6 +207,15 @@ func releaseLock(path, token string) {
 	if held, err := os.ReadFile(path); err == nil && string(held) == token {
 		os.Remove(path)
 	}
+}
+
+// A holder whose lock still carries its token marks it fresh, so a long run is not mistaken for a dead one.
+func touchLock(path, token string) bool {
+	if held, err := os.ReadFile(path); err != nil || string(held) != token {
+		return false
+	}
+	at := time.Now()
+	return os.Chtimes(path, at, at) == nil
 }
 
 func lockIsStale(path string) bool {

@@ -26,8 +26,9 @@ type fixture struct {
 	shows   map[string]string
 	gits    map[string]string
 	aheads  map[string]string
-	calls  []string
+	calls   []string
 	offset  time.Duration
+	onExec  func(name string)
 }
 
 func newFixture(t *testing.T, cfg map[string]any) *fixture {
@@ -56,6 +57,9 @@ func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...s
 		shown = args
 	}
 	f.calls = append(f.calls, name+" "+strings.Join(shown, " "))
+	if f.onExec != nil {
+		f.onExec(name)
+	}
 	switch name {
 	case "gh":
 		if f.ghErr != nil {
@@ -232,6 +236,76 @@ func TestSyncHeldLockPrintsBusy(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("a busy sync must not poll: %v", f.calls)
+	}
+}
+
+func TestSyncKeepsItsLockFreshAcrossSlowExternalCommands(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	lock := mayorPath(f.root, ".lock")
+	f.onExec = func(name string) {
+		if name == "t3" {
+			if _, err := acquireLock(f.root, 0); !errors.Is(err, errLockBusy) {
+				t.Errorf("a waiter took the lock over while the sync was running: %v", err)
+			}
+		}
+		makeStale(t, lock)
+	}
+	if got := f.sync(); got != "unchanged" {
+		t.Fatalf("got %q", got)
+	}
+	if _, err := os.Stat(mayorPath(f.root, "state.json")); err != nil {
+		t.Fatalf("the run completed and wrote: %v", err)
+	}
+}
+
+func TestSyncThatLostItsLockStopsAndWritesNothing(t *testing.T) {
+	f := newFixture(t, map[string]any{"t3Projects": []string{"/a"}})
+	f.setThreads("/a", thread("t-1", "running", "2026-11-16T09:00:00Z", nil))
+	f.setPRs(nil, []map[string]any{prNode("o/r", 5, nil)})
+	f.onExec = func(name string) {
+		if name == "gh" {
+			if err := os.WriteFile(mayorPath(f.root, ".lock"), []byte("the-new-holder"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := f.sync(); got != "busy" {
+		t.Fatalf("got %q", got)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "t3 ") {
+			t.Fatalf("a sync without its lock went on to call %s", c)
+		}
+	}
+	for _, name := range []string{"state.json", "inbox.json", "verdicts.json"} {
+		if _, err := os.Stat(mayorPath(f.root, name)); err == nil {
+			t.Errorf("%s was written without the lock", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "BOARD.md")); err == nil {
+		t.Error("BOARD.md was written without the lock")
+	}
+	if held := readFile(t, mayorPath(f.root, ".lock")); held != "the-new-holder" {
+		t.Fatalf("the new holder's lock was disturbed: %q", held)
+	}
+}
+
+func TestTouchLockOnlyRefreshesALockThatStillCarriesTheToken(t *testing.T) {
+	root := t.TempDir()
+	l, err := acquireHeldLock(root, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := mayorPath(root, ".lock")
+	makeStale(t, path)
+	if !l.touch() || lockIsStale(path) {
+		t.Fatal("a held lock is refreshed")
+	}
+	os.WriteFile(path, []byte("other"), 0o644)
+	makeStale(t, path)
+	if l.touch() || !lockIsStale(path) {
+		t.Fatal("a lock with another token is left alone")
 	}
 }
 

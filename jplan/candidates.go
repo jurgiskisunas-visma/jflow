@@ -70,7 +70,7 @@ func (r *syncRun) fetchCandidate(c *candidate) {
 			}
 		}
 	}
-	if g, ok := readGit(dir); ok {
+	if g, ok := r.readGit(dir); ok {
 		c.Ahead = g.ahead
 		if c.Branch == "" {
 			c.Branch = plainText(g.branch, 100)
@@ -118,7 +118,7 @@ func (s threadShow) assistantTail() string {
 
 func (r *syncRun) showThread(id string) (threadShow, error) {
 	var shown threadShow
-	out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", id)
+	out, err := r.exec("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", id)
 	if err != nil {
 		return shown, err
 	}
@@ -134,16 +134,16 @@ type gitState struct {
 }
 
 // Only commands that read refs: git status would re-read file contents and run a clean filter the owner's repository config names.
-func readGit(dir string) (gitState, bool) {
+func (r *syncRun) readGit(dir string) (gitState, bool) {
 	if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
 		return gitState{}, false
 	}
-	out, err := execCmd("", 0, "git", "--no-optional-locks", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := r.exec("", 0, "git", "--no-optional-locks", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return gitState{}, false
 	}
 	g := gitState{branch: strings.TrimSpace(string(out))}
-	if out, err := execCmd("", 0, "git", "--no-optional-locks", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD"); err == nil {
+	if out, err := r.exec("", 0, "git", "--no-optional-locks", "-C", dir, "rev-list", "--count", "@{upstream}..HEAD"); err == nil {
 		if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
 			g.ahead = &n
 		}
