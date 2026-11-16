@@ -345,7 +345,7 @@ func TestBriefPrintsTrippedHealthLinesAsWork(t *testing.T) {
 	withGuard(t, f.root)
 	putTask(t, f.root, "a", map[string]any{"events": events("gate-failure", 1, 2, 3, 4)})
 	out := f.brief()
-	if !strings.HasPrefix(out, "WORK\n") || !strings.Contains(out, "HEALTH tripped\nTRIPPED gate-failures-14d: 4 gate-failure events") {
+	if !strings.HasPrefix(out, "WORK\n") || !strings.Contains(out, "HEALTH tripped week=2026-W47\nTRIPPED gate-failures-14d: 4 gate-failure events") {
 		t.Fatalf("brief:\n%s", out)
 	}
 }
@@ -428,7 +428,7 @@ func TestBriefIsCutAt12000CharactersButKeepsTheHealthLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := f.brief()
-	if n := len([]rune(out)); n > 12000 || !strings.HasSuffix(out, "\n") || !strings.Contains(out, "HEALTH tripped\nTRIPPED gate-failures-14d") {
+	if n := len([]rune(out)); n > 12000 || !strings.HasSuffix(out, "\n") || !strings.Contains(out, "HEALTH tripped week=2026-W47\nTRIPPED gate-failures-14d") {
 		t.Fatalf("%d characters, health kept: %v", n, strings.Contains(out, "TRIPPED"))
 	}
 }

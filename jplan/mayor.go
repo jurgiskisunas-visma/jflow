@@ -641,7 +641,8 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 		head = "WORK\n"
 	}
 	if len(tripped) > 0 {
-		health = "HEALTH tripped\n" + strings.Join(tripped, "\n") + "\n"
+		year, week := now().ISOWeek()
+		health = fmt.Sprintf("HEALTH tripped week=%d-W%02d\n%s\n", year, week, strings.Join(tripped, "\n"))
 	}
 	room := briefLimit - len([]rune(head)) - len([]rune(health))
 	_, err = io.WriteString(out, head+cutAtLine(body.String(), room)+health)
