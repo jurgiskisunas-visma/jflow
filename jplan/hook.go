@@ -82,7 +82,7 @@ func cmdHook(root string, in io.Reader, out io.Writer) error {
 
 // The stamp is the proof that this hook runs for the session: the commands that hand untrusted text to the model ask for it.
 func stampGuard(root string, ev hookEvent) {
-	if sessionIDPat.MatchString(ev.SessionID) && inMayorFolder(root, ev.Cwd) {
+	if loadConfig(root).Enabled && sessionIDPat.MatchString(ev.SessionID) && inMayorFolder(root, ev.Cwd) {
 		writeFileAtomic(guardStampPath(ev.SessionID), []byte(stamp()+"\n"))
 	}
 }

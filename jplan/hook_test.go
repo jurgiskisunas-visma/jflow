@@ -525,6 +525,20 @@ func TestGuardWritesNoStampOutsideTheMayorFolderOrForABadSessionId(t *testing.T)
 	}
 }
 
+func TestDisabledMayorWritesNoStamp(t *testing.T) {
+	isolate(t)
+	for name, cfg := range map[string]map[string]any{"absent": nil, "disabled": {"enabled": false}} {
+		root := t.TempDir()
+		if cfg != nil {
+			writeConfig(t, root, cfg)
+		}
+		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "cwd": mayorDir(root), "tool_name": "Bash", "tool_input": map[string]any{"command": "jmayor ls"}})
+		if got := guardStamps(t); len(got) != 0 {
+			t.Fatalf("%s: stamps %v", name, got)
+		}
+	}
+}
+
 func TestAllowedCallsAreLoggedToTheCallLogAndNotToTheDenialLog(t *testing.T) {
 	isolate(t)
 	root := t.TempDir()
