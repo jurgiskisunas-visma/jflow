@@ -273,7 +273,7 @@ func guardedRoot(t *testing.T) string {
 
 func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
 	root := guardedRoot(t)
-	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail", "detail=line one\nline two", "link=https://example.com/x")
+	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail", "detail=line one\nline two")
 	pp(t, root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail again")
 	ib, err := loadInbox(root)
 	if err != nil || len(ib.Items) != 1 || ib.Items[0].Detail != "line one line two" || ib.Items[0].State != "open" {
@@ -293,8 +293,9 @@ func TestInboxAddRejectsBadInput(t *testing.T) {
 		{"inbox", "add", "review-request", "key=" + gateKey, "title=t"},
 		{"inbox", "add", "health", "title=t"},
 		{"inbox", "add", "health", "key=" + gateKey},
-		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=http://example.com"},
-		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=https://example.com/a b"},
+		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=https://example.com/a"},
+		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link=https://evil.example/a)](javascript:x"},
+		{"inbox", "add", "health", "key=" + gateKey, "title=t", "link="},
 		{"inbox", "accept", "x"},
 		{"inbox", "accept", "9"},
 	} {

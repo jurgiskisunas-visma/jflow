@@ -448,12 +448,15 @@ func cmdInbox(root string, pos []string, kv map[string]string, out io.Writer) er
 }
 
 func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer) error {
-	const usage = "usage: jplan inbox add health key=<key> title=<text> [detail=<text>] [link=https://...]"
+	const usage = "usage: jplan inbox add health key=<key> title=<text> [detail=<text>]"
 	if err := requireGuardInForce(root); err != nil {
 		return err
 	}
 	if len(pos) != 1 || pos[0] != "health" {
 		return errors.New(usage + "; only kind health can be added")
+	}
+	if _, ok := kv["link"]; ok {
+		return errors.New(usage + "; a health item takes no link")
 	}
 	key, title := oneLine(kv["key"]), plainText(kv["title"], 200)
 	if key == "" || title == "" {
@@ -461,10 +464,6 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 	}
 	if err := requireTrippedHealthKey(root, key); err != nil {
 		return err
-	}
-	link := kv["link"]
-	if link != "" && (!strings.HasPrefix(link, "https://") || strings.ContainsAny(link, " \t\r\n")) {
-		return fmt.Errorf("link %q must be empty or an https:// URL without spaces", link)
 	}
 	return withLock(root, func() error {
 		ib, err := loadInbox(root)
@@ -475,7 +474,7 @@ func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer)
 			fmt.Fprintf(out, "exists %s\n", key)
 			return nil
 		}
-		it := ib.add(inboxItem{Key: key, Kind: "health", Title: title, Detail: plainText(kv["detail"], 1000), Link: link, Source: "mayor"})
+		it := ib.add(inboxItem{Key: key, Kind: "health", Title: title, Detail: plainText(kv["detail"], 1000), Source: "mayor"})
 		if err := saveInbox(root, ib); err != nil {
 			return err
 		}
