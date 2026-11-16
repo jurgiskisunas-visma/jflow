@@ -89,6 +89,7 @@ type mayorState struct {
 	Threads        []threadInfo                 `json:"threads"`
 	MayorThreads   []threadInfo                 `json:"mayorThreads"`
 	Orphans        []orphan                     `json:"orphans"`
+	Candidates     []orphan                     `json:"candidates"`
 	Conditions     map[string]map[string]string `json:"conditions"`
 	LastRun        *runInfo                     `json:"lastRun,omitempty"`
 	LastPrune      string                       `json:"lastPrune,omitempty"`
@@ -180,6 +181,7 @@ func (r *syncRun) run() error {
 	r.pollT3()
 	r.join()
 	r.st.Orphans = r.findOrphans()
+	r.st.Candidates = r.findCandidates()
 	r.applyConditions("gh", r.githubConditions())
 	r.applyConditions("t3", r.threadConditions())
 	r.applyConditions("ledger", r.stalledConditions())
@@ -463,17 +465,62 @@ func (r *syncRun) findOrphans() []orphan {
 		if sf.activity().Before(since) {
 			continue
 		}
-		title := rec.Title
-		if title == "" {
-			title = filepath.Base(rec.Cwd)
-		}
-		found = append(found, orphan{Kind: "session", ID: rec.ID, Title: oneLine(title), UpdatedAt: sf.activity().Format(time.RFC3339)})
+		found = append(found, orphan{Kind: "session", ID: rec.ID, Title: sessionTitle(rec), UpdatedAt: sf.activity().Format(time.RFC3339)})
 	}
+	sortNewestFirst(found)
+	return found
+}
+
+func sessionTitle(rec sessionRecord) string {
+	title := rec.Title
+	if title == "" {
+		title = filepath.Base(rec.Cwd)
+	}
+	return oneLine(title)
+}
+
+func sortNewestFirst(found []orphan) {
 	sort.SliceStable(found, func(i, j int) bool {
 		a, _ := parseTime(found[i].UpdatedAt)
 		b, _ := parseTime(found[j].UpdatedAt)
 		return a.After(b)
 	})
+}
+
+var busyStatuses = []string{"running", "queued", "starting", "preparing", "waiting"}
+
+// Candidates are the orphans worth a verdict: idle long enough, not busy, not yet judged for this activity.
+func (r *syncRun) findCandidates() []orphan {
+	since := r.cfg.orphanSince()
+	idle := time.Duration(r.cfg.OrphanIdleHours) * time.Hour
+	eligible := func(id, updatedAt string) bool {
+		at, ok := parseTime(updatedAt)
+		if !ok || at.Before(since) || now().Sub(at) < idle {
+			return false
+		}
+		v, judged := r.verdicts[id]
+		return !judged || v.UpdatedAt != updatedAt
+	}
+	var found []orphan
+	for _, th := range r.st.Threads {
+		if _, tracked := r.threadTask[th.ID]; tracked || th.Settled || th.Snoozed || contains(busyStatuses, th.Status) || !eligible(th.ID, th.UpdatedAt) {
+			continue
+		}
+		found = append(found, orphan{Kind: "thread", ID: th.ID, Title: th.Title, Link: th.Link, Status: th.Status, UpdatedAt: th.UpdatedAt})
+	}
+	for _, sf := range r.sessions {
+		rec := sf.rec
+		if rec.ID == "" || rec.Thread != "" || rec.Mayor || rec.LastStop == "" || !eligible(rec.ID, rec.LastStop) {
+			continue
+		}
+		if _, tracked := r.taskSessions[rec.ID]; !tracked {
+			found = append(found, orphan{Kind: "session", ID: rec.ID, Title: sessionTitle(rec), UpdatedAt: rec.LastStop})
+		}
+	}
+	sortNewestFirst(found)
+	if len(found) > r.cfg.MaxOrphansPerRun {
+		found = found[:r.cfg.MaxOrphansPerRun]
+	}
 	return found
 }
 

@@ -274,7 +274,7 @@ func dailyRunMissed(in healthInput) healthMetric {
 	loc := now().Location()
 	done := map[string]bool{}
 	for _, run := range readRuns(in.root) {
-		if at, ok := parseTime(run.At); ok && run.Type == "daily" && (run.Result == "nothing" || run.Result == "reported") {
+		if at, ok := parseTime(run.At); ok && isDailyDone(run) {
 			done[at.In(loc).Format(dayLayout)] = true
 		}
 	}

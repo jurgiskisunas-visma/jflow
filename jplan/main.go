@@ -39,6 +39,8 @@ const usage = `jplan - task ledger
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
   jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
+  jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily
+                                                    Mayor daily run (opt-in); run starts the headless claude runner
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
@@ -144,6 +146,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdSync(root, out)
 	case "health":
 		return cmdHealth(root, out)
+	case "mayor":
+		return cmdMayor(root, pos, kv, out)
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
 		return nil

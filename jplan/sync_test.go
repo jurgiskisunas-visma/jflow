@@ -21,13 +21,15 @@ type fixture struct {
 	t3Err   error
 	threads map[string]string
 	pending map[string]int
+	shows   map[string]string
+	gits    map[string]string
 	calls   []string
 }
 
 func newFixture(t *testing.T, cfg map[string]any) *fixture {
 	t.Helper()
 	isolate(t)
-	f := &fixture{t: t, root: t.TempDir(), threads: map[string]string{}, pending: map[string]int{}}
+	f := &fixture{t: t, root: t.TempDir(), threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
 	f.setPRs(nil, nil)
 	merged := map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z"}
 	for k, v := range cfg {
@@ -59,8 +61,17 @@ func (f *fixture) exec(dir string, timeout time.Duration, name string, args ...s
 			}
 			return nil, fmt.Errorf("no T3 project matches %s", args[3])
 		case "show":
-			return []byte(fmt.Sprintf(`{"thread":{"pendingRequestCount":%d}}`, f.pending[args[len(args)-1]])), nil
+			id := args[len(args)-1]
+			if js, ok := f.shows[id]; ok {
+				return []byte(js), nil
+			}
+			return []byte(fmt.Sprintf(`{"thread":{"pendingRequestCount":%d}}`, f.pending[id])), nil
 		}
+	case "git":
+		if out, ok := f.gits[args[1]]; ok {
+			return []byte(out), nil
+		}
+		return nil, fmt.Errorf("not a git folder: %s", args[1])
 	}
 	f.t.Errorf("unexpected command %s %v", name, args)
 	return nil, errors.New("unexpected command")

@@ -404,3 +404,386 @@ func cmdInboxClose(root string, pos []string, out io.Writer) error {
 		return nil
 	})
 }
+
+const (
+	runTimeout = 15 * time.Minute
+	briefLimit = 12000
+	noteLimit  = 1000
+)
+
+var verdictKinds = []string{"nothing", "idea", "unfinished", "waiting-on-owner", "unknown"}
+
+func cmdMayor(root string, pos []string, kv map[string]string, out io.Writer) error {
+	if !loadConfig(root).Enabled {
+		fmt.Fprintln(out, mayorDisabled)
+		return nil
+	}
+	if len(pos) > 0 {
+		switch pos[0] {
+		case "brief":
+			return cmdBrief(root, pos[1:], out)
+		case "verdict":
+			return cmdVerdict(root, pos[1:], kv, out)
+		case "done":
+			return cmdDone(root, pos[1:], kv, out)
+		case "run":
+			return cmdRun(root, pos[1:])
+		}
+	}
+	return errors.New("usage: jplan mayor brief daily | verdict <id> <verdict> [note=...] | done daily <nothing|reported> [note=...] | run daily")
+}
+
+func requireGuard(root string) error {
+	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return fmt.Errorf("guard file %s is missing; run mayor-setup.ps1 -Action guard", path)
+	}
+	return nil
+}
+
+func isDailyDone(run runInfo) bool {
+	return run.Type == "daily" && (run.Result == "nothing" || run.Result == "reported")
+}
+
+func countDailyDone(root string) int {
+	n := 0
+	for _, run := range readRuns(root) {
+		if isDailyDone(run) {
+			n++
+		}
+	}
+	return n
+}
+
+func appendRunLine(root string, run runInfo) error {
+	line, err := json.Marshal(run)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(mayorPath(root, "runs.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+func (s mayorState) candidate(id string) (orphan, bool) {
+	for _, c := range s.Candidates {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return orphan{}, false
+}
+
+func cmdVerdict(root string, args []string, kv map[string]string, out io.Writer) error {
+	const usage = "usage: jplan mayor verdict <id> <nothing|idea|unfinished|waiting-on-owner|unknown> [note=<text>]"
+	if len(args) != 2 || !contains(verdictKinds, args[1]) {
+		return errors.New(usage)
+	}
+	id, kind, note := args[0], args[1], capRunes(oneLine(kv["note"]), noteLimit)
+	if kind == "idea" && note == "" {
+		return errors.New("an idea verdict needs note=<the idea in one sentence>")
+	}
+	return withLock(root, func() error {
+		var st mayorState
+		readJSON(mayorPath(root, "state.json"), &st)
+		c, ok := st.candidate(id)
+		if !ok {
+			return fmt.Errorf("%q is not a current candidate; run jplan mayor brief daily", id)
+		}
+		verdicts, err := loadVerdicts(root)
+		if err != nil {
+			return err
+		}
+		if v, judged := verdicts[id]; judged && v.UpdatedAt == c.UpdatedAt {
+			fmt.Fprintf(out, "exists %s\n", id)
+			return nil
+		}
+		if err := applyVerdict(root, c, kind, note); err != nil {
+			return err
+		}
+		verdicts[id] = verdict{UpdatedAt: c.UpdatedAt, Verdict: kind, Note: note, At: stamp()}
+		if err := writeJSON(mayorPath(root, "verdicts.json"), verdicts); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "recorded %s %s\n", id, kind)
+		return nil
+	})
+}
+
+func applyVerdict(root string, c orphan, kind, note string) error {
+	switch kind {
+	case "idea":
+		ref := c.Link
+		if ref == "" {
+			ref = c.ID
+		}
+		return cmdIdea(root, []string{note + " (" + ref + ")"}, io.Discard)
+	case "unfinished", "waiting-on-owner":
+		title := "Unfinished: " + c.Title
+		if kind == "waiting-on-owner" {
+			title = "Waiting on you: " + c.Title
+		}
+		ib, err := loadInbox(root)
+		if err != nil {
+			return err
+		}
+		key := "orphan:" + c.ID
+		if ib.hasKey(key, "open", "dismissed") {
+			return nil
+		}
+		ib.add(inboxItem{Key: key, Kind: "orphan", Title: capRunes(oneLine(title), 200), Detail: note, Link: c.Link, Source: "mayor"})
+		return saveInbox(root, ib)
+	}
+	return nil
+}
+
+func cmdDone(root string, args []string, kv map[string]string, out io.Writer) error {
+	if len(args) != 2 || args[0] != "daily" || (args[1] != "nothing" && args[1] != "reported") {
+		return errors.New("usage: jplan mayor done daily <nothing|reported> [note=<text>]; quote a note that has spaces")
+	}
+	run := runInfo{At: stamp(), Type: "daily", Result: args[1], Note: capRunes(oneLine(kv["note"]), noteLimit)}
+	return withLock(root, func() error {
+		if err := appendRunLine(root, run); err != nil {
+			return err
+		}
+		var st mayorState
+		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		st.LastRun = &run
+		if err := writeJSON(mayorPath(root, "state.json"), st); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "recorded daily %s\n", run.Result)
+		return nil
+	})
+}
+
+func cmdRun(root string, args []string) error {
+	if len(args) != 1 || args[0] != "daily" {
+		return errors.New("usage: jplan mayor run daily")
+	}
+	if err := requireGuard(root); err != nil {
+		return err
+	}
+	before := countDailyDone(root)
+	prompt := "Read " + filepath.ToSlash(filepath.Join(claudeDir(), "mayor", "daily.md")) + " and follow it exactly."
+	stdout, err := execCmd(mayorDir(root), runTimeout, loadConfig(root).ClaudeCommand,
+		"-p", prompt, "--model", "sonnet", "--permission-mode", "dontAsk", "--max-budget-usd", "1", "--output-format", "json")
+	writeErr := writeFileAtomic(mayorPath(root, "last-run.json"), stdout)
+	if countDailyDone(root) > before {
+		return writeErr
+	}
+	note := runFailure(err)
+	if logErr := withLock(root, func() error {
+		return appendRunLine(root, runInfo{At: stamp(), Type: "daily", Result: "failed", Note: note})
+	}); logErr != nil {
+		return logErr
+	}
+	return fmt.Errorf("daily run failed: %s", note)
+}
+
+func runFailure(err error) string {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return "exit 0, no done line"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &exit):
+		return fmt.Sprintf("exit %d", exit.ExitCode())
+	}
+	return capRunes(oneLine(err.Error()), 200)
+}
+
+type briefRun struct {
+	cfg      mayorConfig
+	sessions []sessionFile
+}
+
+func cmdBrief(root string, args []string, out io.Writer) error {
+	if len(args) != 1 || args[0] != "daily" {
+		return errors.New("usage: jplan mayor brief daily")
+	}
+	if err := requireGuard(root); err != nil {
+		return err
+	}
+	if err := cmdSync(root, io.Discard); err != nil {
+		return err
+	}
+	in, err := loadHealthInput(root)
+	if err != nil {
+		return err
+	}
+	r := briefRun{cfg: in.cfg, sessions: in.sessions}
+	news := newInboxItems(in.inbox, in.state.LastRun)
+	tripped := trippedLines(computeHealth(in))
+
+	var body strings.Builder
+	if len(news) > 0 {
+		fmt.Fprintf(&body, "INBOX (%d new)\n", len(news))
+		for _, it := range news {
+			fmt.Fprintf(&body, "- #%d %s: %s %s\n", it.ID, it.Kind, data(it.Title), it.Link)
+		}
+	}
+	if len(in.state.Candidates) > 0 {
+		fmt.Fprintf(&body, "CANDIDATES (%d)\n", len(in.state.Candidates))
+		for _, c := range in.state.Candidates {
+			body.WriteString(r.describe(c))
+		}
+	}
+	head, health := "NOTHING\n", "HEALTH ok\n"
+	if len(news)+len(in.state.Candidates)+len(tripped) > 0 {
+		head = "WORK\n"
+	}
+	if len(tripped) > 0 {
+		health = "HEALTH tripped\n" + strings.Join(tripped, "\n") + "\n"
+	}
+	room := briefLimit - len([]rune(head)) - len([]rune(health))
+	_, err = io.WriteString(out, head+cutAtLine(body.String(), room)+health)
+	return err
+}
+
+func newInboxItems(ib inbox, last *runInfo) []inboxItem {
+	var since time.Time
+	if last != nil {
+		since, _ = parseTime(last.At)
+	}
+	var items []inboxItem
+	for _, it := range ib.Items {
+		if at, ok := parseTime(it.Created); ok && it.State == "open" && at.After(since) {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+var dataMarkers = strings.NewReplacer("<<<", "< < <", ">>>", "> > >")
+
+// Text from PRs and threads is untrusted: the markers tell the model it is data, so the text must not contain them.
+func data(s string) string { return "<<<" + dataMarkers.Replace(oneLine(s)) + ">>>" }
+
+func cutAtLine(s string, limit int) string {
+	if len([]rune(s)) <= limit {
+		return s
+	}
+	const mark = "[cut]\n"
+	cut := capRunes(s, limit-len(mark))
+	if i := strings.LastIndex(cut, "\n"); i >= 0 {
+		cut = cut[:i+1]
+	}
+	return cut + mark
+}
+
+type threadShow struct {
+	Thread struct {
+		Branch       string        `json:"branch"`
+		WorktreePath string        `json:"worktreePath"`
+		Pending      int           `json:"pendingRequestCount"`
+		Messages     []threadReply `json:"messages"`
+	} `json:"thread"`
+	Messages []threadReply `json:"messages"`
+}
+
+type threadReply struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+func (s threadShow) assistantTail() string {
+	messages := s.Messages
+	if len(messages) == 0 {
+		messages = s.Thread.Messages
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "assistant" {
+			return messages[i].Text
+		}
+	}
+	return ""
+}
+
+func (r briefRun) describe(c orphan) string {
+	rec := r.record(c)
+	tail, dir, branch := rec.Tail, rec.Cwd, ""
+	var facts []string
+	if c.Kind == "thread" {
+		if out, err := execCmd("", 0, r.cfg.T3Command, "thread", "show", "--messages", "2", "--json", c.ID); err == nil {
+			var shown threadShow
+			if json.Unmarshal(out, &shown) == nil {
+				branch = shown.Thread.Branch
+				if shown.Thread.WorktreePath != "" {
+					dir = shown.Thread.WorktreePath
+				}
+				if text := shown.assistantTail(); text != "" {
+					tail = text
+				}
+				facts = append(facts, fmt.Sprintf("pending=%d", shown.Thread.Pending))
+			}
+		}
+	}
+	if g, ok := gitStatus(dir); ok {
+		if branch == "" {
+			branch = g.branch
+		}
+		facts = append([]string{fmt.Sprintf("dirty=%d", g.dirty), fmt.Sprintf("ahead=%d", g.ahead)}, facts...)
+	}
+	if branch != "" {
+		facts = append([]string{"branch=" + branch}, facts...)
+	}
+	head := fmt.Sprintf("- %s %s updated=%s", c.Kind, c.ID, c.UpdatedAt)
+	if c.Status != "" {
+		head += " status=" + c.Status
+	}
+	text := head + "\n  title: " + data(c.Title) + "\n"
+	if len(facts) > 0 {
+		text += "  " + strings.Join(facts, " ") + "\n"
+	}
+	return text + "  tail: " + data(tail) + "\n"
+}
+
+// record is the session record of a session candidate, or the latest one of a thread candidate.
+func (r briefRun) record(c orphan) sessionRecord {
+	var found sessionFile
+	for _, sf := range r.sessions {
+		if (c.Kind == "session" && sf.rec.ID == c.ID) || (c.Kind == "thread" && sf.rec.Thread == c.ID && sf.activity().After(found.activity())) {
+			found = sf
+		}
+	}
+	return found.rec
+}
+
+type gitState struct {
+	branch       string
+	dirty, ahead int
+}
+
+func gitStatus(dir string) (gitState, bool) {
+	if info, err := os.Stat(dir); dir == "" || err != nil || !info.IsDir() {
+		return gitState{}, false
+	}
+	out, err := execCmd("", 0, "git", "-C", dir, "status", "--porcelain=v2", "--branch", "--untracked-files=no")
+	if err != nil {
+		return gitState{}, false
+	}
+	var g gitState
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimRight(line, "\r")
+		var behind int
+		switch {
+		case line == "":
+		case strings.HasPrefix(line, "# branch.head "):
+			g.branch = strings.TrimPrefix(line, "# branch.head ")
+		case strings.HasPrefix(line, "# branch.ab "):
+			fmt.Sscanf(line, "# branch.ab +%d -%d", &g.ahead, &behind)
+		case strings.HasPrefix(line, "#"):
+		default:
+			g.dirty++
+		}
+	}
+	return g, true
+}
