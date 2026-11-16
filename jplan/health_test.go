@@ -162,20 +162,32 @@ func putState(t *testing.T, root string, threads, orphans int) {
 	}
 }
 
-func TestOrphanRatioNeedsTenAndTripsOverSixTenths(t *testing.T) {
+func TestOrphanRatioIsInformationalAndNeverTrips(t *testing.T) {
 	root := healthFixture(t)
 	putState(t, root, 9, 9)
-	if m := metricFor(t, root, "orphan-ratio-14d"); m.tripped {
-		t.Fatalf("under 10 threads and sessions nothing can trip: %+v", m)
+	if m := metricFor(t, root, "orphan-ratio-14d"); m.tripped || m.value != "9/9 (under 10)" {
+		t.Fatalf("under 10 threads and sessions: %+v", m)
 	}
-	putState(t, root, 10, 6)
-	if m := metricFor(t, root, "orphan-ratio-14d"); m.tripped {
-		t.Fatalf("0.6 is not over 0.6: %+v", m)
+	putState(t, root, 10, 10)
+	m := metricFor(t, root, "orphan-ratio-14d")
+	if m.tripped || m.value != "10/10" || m.limit != "informational" {
+		t.Fatalf("every thread an orphan still does not trip: %+v", m)
 	}
-	putState(t, root, 10, 7)
-	if m := metricFor(t, root, "orphan-ratio-14d"); !m.tripped {
-		t.Fatalf("0.7 must trip: %+v", m)
+	if line := m.line(); !strings.Contains(line, "10/10") || strings.Contains(line, "TRIPPED") {
+		t.Fatalf("the board line shows the ratio: %q", line)
 	}
+	if tripped := trippedLines(computeHealth(loadHealthInputOrFail(t, root))); len(tripped) != 0 {
+		t.Fatalf("the ratio must not appear among the trips: %v", tripped)
+	}
+}
+
+func loadHealthInputOrFail(t *testing.T, root string) healthInput {
+	t.Helper()
+	in, err := loadHealthInput(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
 }
 
 func TestOrphanRatioCountsThreadlessSessionsAndIgnoresOldRows(t *testing.T) {
@@ -198,39 +210,49 @@ func TestOrphanRatioCountsThreadlessSessionsAndIgnoresOldRows(t *testing.T) {
 	}
 }
 
-func putInbox(t *testing.T, root string, dismissed, others int, closedDaysAgo float64) {
+func putInbox(t *testing.T, root string, dismissed, accepted, resolved int, closedDaysAgo float64) {
 	t.Helper()
 	ib := inbox{Next: 1}
-	for i := 0; i < dismissed+others; i++ {
-		state := "resolved"
-		if i < dismissed {
-			state = "dismissed"
+	add := func(state string, n int) {
+		for i := 0; i < n; i++ {
+			ib.Items = append(ib.Items, inboxItem{ID: len(ib.Items) + 1, Key: fmt.Sprint(state, i), State: state, Closed: ago(closedDaysAgo)})
 		}
-		ib.Items = append(ib.Items, inboxItem{ID: i + 1, Key: fmt.Sprint("k", i), State: state, Closed: ago(closedDaysAgo)})
 	}
+	add("dismissed", dismissed)
+	add("accepted", accepted)
+	add("resolved", resolved)
 	ib.Items = append(ib.Items, inboxItem{ID: 99, Key: "open", State: "open"})
 	if err := saveInbox(root, ib); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestDismissedRatioNeedsTenClosedAndTripsOverHalf(t *testing.T) {
+func TestDismissedRatioNeedsTenJudgedItemsAndTripsOverHalf(t *testing.T) {
 	root := healthFixture(t)
-	putInbox(t, root, 9, 0, 1)
+	putInbox(t, root, 9, 0, 0, 1)
 	if m := metricFor(t, root, "inbox-dismissed-ratio"); m.tripped {
-		t.Fatalf("under 10 closed items nothing can trip: %+v", m)
+		t.Fatalf("under 10 judged items nothing can trip: %+v", m)
 	}
-	putInbox(t, root, 5, 5, 1)
+	putInbox(t, root, 5, 5, 0, 1)
 	if m := metricFor(t, root, "inbox-dismissed-ratio"); m.tripped {
 		t.Fatalf("0.5 is not over 0.5: %+v", m)
 	}
-	putInbox(t, root, 6, 4, 1)
+	putInbox(t, root, 6, 4, 0, 1)
 	if m := metricFor(t, root, "inbox-dismissed-ratio"); !m.tripped {
 		t.Fatalf("0.6 must trip: %+v", m)
 	}
-	putInbox(t, root, 10, 0, 40)
+	putInbox(t, root, 10, 0, 0, 40)
 	if m := metricFor(t, root, "inbox-dismissed-ratio"); m.tripped {
 		t.Fatalf("items closed over 30 days ago are not counted: %+v", m)
+	}
+}
+
+func TestDismissedRatioIgnoresItemsThatResolvedOnTheirOwn(t *testing.T) {
+	root := healthFixture(t)
+	putInbox(t, root, 6, 4, 30, 1)
+	m := metricFor(t, root, "inbox-dismissed-ratio")
+	if m.value != "6/10" || !m.tripped {
+		t.Fatalf("dismissed / (accepted + dismissed), resolved items do not count: %+v", m)
 	}
 }
 
@@ -265,8 +287,31 @@ func TestMayorTokensWeighEachMessageIDOnce(t *testing.T) {
 	putSession(t, sessionRecord{ID: "mayor-session-1", Mayor: true, Started: ago(1), Transcript: path})
 	putSession(t, sessionRecord{ID: "user-session-01", Started: ago(1), Transcript: path})
 	m := metricFor(t, root, "mayor-tokens-per-day-7d")
-	if m.value != "2000" || m.tripped {
-		t.Fatalf("(1000 + 2000 + 0.1 x 10000 + 5 x 100 + 9500) / 7 days is 2000: %+v", m)
+	if m.value != "14000" || m.tripped {
+		t.Fatalf("(1000 + 2000 + 0.1 x 10000 + 5 x 100 + 9500) over the one day with a Mayor session: %+v", m)
+	}
+}
+
+func TestMayorTokensDivideByTheDaysWithAMayorSessionAndAtLeastOne(t *testing.T) {
+	root := healthFixture(t)
+	path := writeTranscript(t, assistant("m1", 60000, 0, 0, 0))
+	other := writeTranscript(t, assistant("m2", 40000, 0, 0, 0))
+	putSession(t, sessionRecord{ID: "mayor-day-one-a", Mayor: true, Started: ago(1), Transcript: path})
+	putSession(t, sessionRecord{ID: "mayor-day-one-b", Mayor: true, Started: ago(1.1), Transcript: other})
+	if m := metricFor(t, root, "mayor-tokens-per-day-7d"); m.value != "100000" {
+		t.Fatalf("two sessions on one day: %+v", m)
+	}
+	putSession(t, sessionRecord{ID: "mayor-day-three", Mayor: true, Started: ago(3), Transcript: filepath.Join(t.TempDir(), "gone.jsonl")})
+	m := metricFor(t, root, "mayor-tokens-per-day-7d")
+	if m.value != "50000" || !strings.Contains(m.detail, "over 2 days") {
+		t.Fatalf("a second day with a Mayor session, even without a readable transcript: %+v", m)
+	}
+}
+
+func TestMayorTokensWithoutAnyMayorSessionAreZero(t *testing.T) {
+	root := healthFixture(t)
+	if m := metricFor(t, root, "mayor-tokens-per-day-7d"); m.value != "0" || m.tripped {
+		t.Fatalf("no Mayor session: %+v", m)
 	}
 }
 

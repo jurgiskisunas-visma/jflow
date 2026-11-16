@@ -794,7 +794,19 @@ func markBriefed(root string, through int) error {
 func renderBrief(in healthInput) (text string, printedThrough int) {
 	news := newInboxItems(in.inbox, in.state.ReportedThrough)
 	candidates := in.state.Candidates
-	tripped := trippedLines(computeHealth(in))
+	week := isoWeekLabel(now())
+	var unfiled []healthMetric
+	trips := 0
+	for _, m := range computeHealth(in) {
+		if !m.tripped {
+			continue
+		}
+		trips++
+		if !in.inbox.hasKey("health:" + m.name + ":" + week) {
+			unfiled = append(unfiled, m)
+		}
+	}
+	tripped := trippedLines(unfiled)
 
 	var body strings.Builder
 	if len(news) > 0 {
@@ -813,8 +825,11 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 	if len(news)+len(candidates)+len(tripped) > 0 {
 		head = "WORK\n"
 	}
-	if len(tripped) > 0 {
-		health = fmt.Sprintf("HEALTH tripped week=%s\n%s\n", isoWeekLabel(now()), strings.Join(tripped, "\n"))
+	switch {
+	case len(tripped) > 0:
+		health = fmt.Sprintf("HEALTH tripped week=%s\n%s\n", week, strings.Join(tripped, "\n"))
+	case trips > 0:
+		health = "HEALTH ok (filed)\n"
 	}
 	freshness := syncLines(in.state)
 	room := briefLimit - len([]rune(head)) - len([]rune(freshness)) - len([]rune(health))

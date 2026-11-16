@@ -645,6 +645,47 @@ func TestBriefPrintsTrippedHealthLinesAsWork(t *testing.T) {
 	}
 }
 
+func TestBriefHidesATripOnceItsItemForThisWeekIsFiledInAnyState(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	withGuard(t, f.root)
+	putTask(t, f.root, "a", map[string]any{"events": events("gate-failure", 1, 2, 3, 4)})
+	f.sync()
+	if out := f.brief(); !strings.Contains(out, "TRIPPED gate-failures-14d") || !strings.HasPrefix(out, "WORK\n") {
+		t.Fatalf("an unfiled trip is shown:\n%s", out)
+	}
+	pp(t, f.root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail")
+	if out := f.brief(); strings.Contains(out, "TRIPPED") || !strings.HasSuffix(out, "HEALTH ok (filed)\n") {
+		t.Fatalf("a filed trip is not repeated:\n%s", out)
+	}
+	pp(t, f.root, "mayor", "done", "daily", "reported", "note=Filed one health item")
+	if got := f.brief(); got != "NOTHING\nSYNC age=0m\nHEALTH ok (filed)\n" {
+		t.Fatalf("a filed trip alone is no work: %q", got)
+	}
+	pp(t, f.root, "inbox", "dismiss", "1")
+	if got := f.brief(); !strings.HasSuffix(got, "HEALTH ok (filed)\n") {
+		t.Fatalf("a dismissed item still counts as filed: %q", got)
+	}
+	f.at(7 * 24 * time.Hour)
+	putStamp(t, sid, now())
+	putTask(t, f.root, "a", map[string]any{"events": events("gate-failure", 1, 2, 3, 4)})
+	f.sync()
+	if out := f.brief(); !strings.Contains(out, "HEALTH tripped week=2026-W48\nTRIPPED gate-failures-14d") {
+		t.Fatalf("the next week's trip is filed again:\n%s", out)
+	}
+}
+
+func TestBriefShowsOnlyTheTripsThatAreNotFiled(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": ago(30)})
+	withGuard(t, f.root)
+	putTask(t, f.root, "a", map[string]any{"events": events("gate-failure", 1, 2, 3, 4)})
+	f.sync()
+	pp(t, f.root, "inbox", "add", "health", "key="+gateKey, "title=Gates fail")
+	out := f.brief()
+	if strings.Contains(out, "TRIPPED gate-failures-14d") || !strings.Contains(out, "TRIPPED daily-run-missed") || !strings.Contains(out, "HEALTH tripped week=2026-W47\n") {
+		t.Fatalf("only daily-run-missed is left:\n%s", out)
+	}
+}
+
 func TestBriefRunsNoCommandAndWritesNothing(t *testing.T) {
 	f := newFixture(t, map[string]any{"t3Projects": []string{"proj"}})
 	withGuard(t, f.root)

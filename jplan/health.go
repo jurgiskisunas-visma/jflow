@@ -202,33 +202,43 @@ func orphanRatio(in healthInput) healthMetric {
 			candidates++
 		}
 	}
-	return ratioMetric("orphan-ratio-14d", orphans, candidates, 10, 0.6, fmt.Sprintf("%d of %d threads and thread-less sessions in %d days are orphans", orphans, candidates, healthDays))
+	m := ratioMetric("orphan-ratio-14d", orphans, candidates, 10, 0.6, fmt.Sprintf("%d of %d threads and thread-less sessions in %d days are orphans", orphans, candidates, healthDays))
+	m.limit, m.tripped = "informational", false
+	return m
 }
 
+// Items that resolved on their own say nothing about whether the owner wanted them.
 func dismissedRatio(in healthInput) healthMetric {
-	closed, dismissed := 0, 0
+	judged, dismissed := 0, 0
 	for _, it := range in.inbox.Items {
-		if it.State == "open" || !within(it.Closed, inboxHealthDays) {
+		if (it.State != "accepted" && it.State != "dismissed") || !within(it.Closed, inboxHealthDays) {
 			continue
 		}
-		closed++
+		judged++
 		if it.State == "dismissed" {
 			dismissed++
 		}
 	}
-	return ratioMetric("inbox-dismissed-ratio", dismissed, closed, 10, 0.5, fmt.Sprintf("%d of %d items closed in %d days were dismissed", dismissed, closed, inboxHealthDays))
+	return ratioMetric("inbox-dismissed-ratio", dismissed, judged, 10, 0.5, fmt.Sprintf("%d of %d items accepted or dismissed in %d days were dismissed", dismissed, judged, inboxHealthDays))
 }
 
+// The per-day figure divides by the days the Mayor ran, not by the days of the window.
 func mayorTokensPerDay(in healthInput) healthMetric {
 	seen := map[string]bool{}
+	days := map[string]bool{}
+	loc := now().Location()
 	total := 0.0
 	for _, sf := range in.sessions {
-		if sf.rec.Mayor && sf.rec.Transcript != "" && withinDays(sf.activity(), tokenDays) {
+		if !sf.rec.Mayor || !withinDays(sf.activity(), tokenDays) {
+			continue
+		}
+		days[sf.activity().In(loc).Format(dayLayout)] = true
+		if sf.rec.Transcript != "" {
 			total += transcriptTokens(sf.rec.Transcript, seen)
 		}
 	}
-	perDay := int(total/tokenDays + 0.5)
-	return countMetric("mayor-tokens-per-day-7d", perDay, 150000, fmt.Sprintf("%d weighted tokens per day over %d days", perDay, tokenDays))
+	perDay := int(total/float64(max(1, len(days))) + 0.5)
+	return countMetric("mayor-tokens-per-day-7d", perDay, 150000, fmt.Sprintf("%d weighted tokens per day over %d days with a Mayor session", perDay, len(days)))
 }
 
 // Weighted as in D2: input + cache write + 0.1 x cache read + 5 x output. A missing or damaged transcript counts what could be read.
