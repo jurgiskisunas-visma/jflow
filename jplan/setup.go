@@ -307,9 +307,10 @@ func (s *setup) configForInstall() (orderedObject, string, error) {
 }
 
 func stringField(obj orderedObject, key string) string {
+	raw, ok := obj.get(key)
 	var v string
-	if raw, ok := obj.get(key); ok {
-		json.Unmarshal(raw, &v)
+	if !ok || json.Unmarshal(raw, &v) != nil {
+		return ""
 	}
 	return v
 }
@@ -385,6 +386,7 @@ func removeStaleBinaries(dir string) {
 func installFile(src, dst string) error {
 	tmp := dst + ".new"
 	if err := copyFile(src, tmp); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	err := os.Rename(tmp, dst)
@@ -392,7 +394,9 @@ func installFile(src, dst string) error {
 		old := dst + ".old"
 		os.Remove(old)
 		if os.Rename(dst, old) == nil {
-			err = os.Rename(tmp, dst)
+			if err = os.Rename(tmp, dst); err != nil {
+				os.Rename(old, dst)
+			}
 		}
 	}
 	if err != nil {
