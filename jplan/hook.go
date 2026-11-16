@@ -54,22 +54,38 @@ type sessionRecord struct {
 }
 
 // cmdHook does file IO only: it runs on every tool call of the Mayor's folder and at every session start and stop.
+// Only the guard may fail: session hooks stay silent on any payload, because a non-zero exit disturbs the owner's session.
 func cmdHook(root string, in io.Reader, out io.Writer) error {
+	payload, _ := io.ReadAll(io.LimitReader(in, hookInputLimit))
 	var ev hookEvent
-	if err := json.NewDecoder(io.LimitReader(in, hookInputLimit)).Decode(&ev); err != nil || ev.Name == "" {
-		return denyToolCall(root, ev, "jmayor guard: unreadable hook payload")
-	}
+	decodeErr := json.Unmarshal(payload, &ev)
 	switch ev.Name {
+	case "PreToolUse":
+		if decodeErr != nil {
+			return denyToolCall(root, ev, "jmayor guard: unreadable hook payload")
+		}
+		return guardToolCall(root, ev, out)
 	case "SessionStart":
 		recordSession(root, ev, func(*sessionRecord) {})
 	case "Stop":
 		recordSession(root, ev, func(r *sessionRecord) {
 			r.LastStop, r.Turns, r.Tail = stamp(), r.Turns+1, lastChars(ev.LastMessage, tailRunes)
 		})
-	case "PreToolUse":
-		return guardToolCall(root, ev, out)
+	case "":
+		if inMayorFolder(root, ev.Cwd) {
+			return denyToolCall(root, ev, "jmayor guard: unreadable hook payload")
+		}
 	}
 	return nil
+}
+
+// A payload too damaged to name its event may still be a tool call, so inside the Mayor's folder it is treated as one.
+func inMayorFolder(root, payloadCwd string) bool {
+	dir := mayorDir(root)
+	if cwd, err := os.Getwd(); err == nil && underDir(cwd, dir) {
+		return true
+	}
+	return payloadCwd != "" && underDir(payloadCwd, dir)
 }
 
 // Errors are dropped on purpose: SessionStart stdout becomes model context and a failing hook must never disturb a session.

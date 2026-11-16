@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -176,15 +177,71 @@ func TestDisabledSessionHooksWriteNothing(t *testing.T) {
 	}
 }
 
-func TestUnknownEventIsSilentAndUnreadablePayloadIsDenied(t *testing.T) {
+var undeterminedPayloads = []string{"", "not json", `{"session_id":"x"}`, `{"hook_event_name":`, `{"hook_event_name":5,"session_id":"x"}`}
+
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	before, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(before) })
+}
+
+func TestSessionHooksStaySilentOnAnyPayloadOutsideTheMayorFolder(t *testing.T) {
 	isolate(t)
 	root := t.TempDir()
 	enable(t, root)
 	mustFire(t, root, map[string]any{"hook_event_name": "SessionEnd", "session_id": sid})
-	for _, payload := range []string{"", "not json", `{"session_id":"x"}`, `{"hook_event_name":`} {
-		err := cmdHook(root, strings.NewReader(payload), &bytes.Buffer{})
-		if exitCode(t, err) != 2 {
-			t.Fatalf("payload %q must be denied", payload)
+	payloads := append([]string{
+		`{"hook_event_name":"SessionStart","session_id":7,"cwd":5}`,
+		`{"hook_event_name":"Stop","session_id":["a"],"last_assistant_message":{}}`,
+		`{"hook_event_name":"SessionStart","session_id":"` + sid + `","transcript_path":12}`,
+	}, undeterminedPayloads...)
+	for _, payload := range payloads {
+		var out bytes.Buffer
+		if err := cmdHook(root, strings.NewReader(payload), &out); err != nil || out.Len() != 0 {
+			t.Fatalf("payload %q must be silent: out=%q err=%v", payload, out.String(), err)
+		}
+	}
+}
+
+func TestUndeterminedEventInsideTheMayorFolderIsDenied(t *testing.T) {
+	isolate(t)
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	enable(t, root)
+	if err := os.MkdirAll(mayorDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, mayorDir(root))
+	for _, payload := range undeterminedPayloads {
+		if err := cmdHook(root, strings.NewReader(payload), &bytes.Buffer{}); exitCode(t, err) != 2 {
+			t.Fatalf("payload %q must be denied in the Mayor folder", payload)
+		}
+	}
+}
+
+func TestUndeterminedEventWithPayloadCwdInsideTheMayorFolderIsDenied(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	payload := `{"cwd":` + strconv.Quote(filepath.ToSlash(filepath.Join(mayorDir(root), "sub"))) + `}`
+	if err := cmdHook(root, strings.NewReader(payload), &bytes.Buffer{}); exitCode(t, err) != 2 {
+		t.Fatalf("payload %q must be denied", payload)
+	}
+}
+
+func TestPreToolUseWithAnUnreadableFieldIsDenied(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	for _, payload := range []string{
+		`{"hook_event_name":"PreToolUse","tool_name":5,"tool_input":{"command":"jplan ls"}}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":[1],"tool_input":{"command":"jplan ls"}}`,
+	} {
+		var out bytes.Buffer
+		if err := cmdHook(root, strings.NewReader(payload), &out); out.Len() != 0 || exitCode(t, err) != 2 {
+			t.Fatalf("%s: out=%q err=%v", payload, out.String(), err)
 		}
 	}
 }
