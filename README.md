@@ -56,6 +56,7 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
 | `claude/commands` | `/jflow`, `/jtps`, `/jti` |
 | `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
+| `claude/mayor` | The Mayor (opt-in): setup script and config template; see "Mayor" below |
 | `jplan/` | The ledger tool in Go, with tests |
 | `sets/ato/claude` | ATO only: `j-crew` and `/jcrew`, `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
 | `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
@@ -73,6 +74,22 @@ jplan idea "something to look at later"
 ```
 
 In Claude Code: `/jflow PROJ-123`, or `/jflow investigate <question>`. A project without a profile gets one on first use: the flow asks for the repos, the check commands and the Jira prefix, and writes `<planning root>/_profiles/<project>.json`.
+
+## Mayor
+
+Opt-in and off by default: with no `<planning root>/_mayor/config.json`, or `"enabled": false`, `jplan` behaves as before. When enabled it joins the ledger, GitHub, T3 Code threads and Claude sessions, without spending tokens:
+
+- `jplan hook` records every Claude session (SessionStart and Stop) under `~/.claude/state/jmayor`; `jplan new|set|event` inside a session adds the session id and T3 thread id to the task.
+- `jplan sync`, run every 10 minutes by the OS scheduler, polls `gh` and `t3`, writes `<root>/BOARD.md` and `_mayor/state.json`, and puts review requests, PR changes, waiting threads and stalled tasks in `jplan inbox`. A failed source is marked stale and resolves nothing. Once a day it prunes old records and logs.
+- Two runners are planned for the daily LLM run: `t3` (a T3 scheduled task, the default) and `claude` (headless `claude -p` from the OS scheduler, so the Mayor works without T3). The setup script stores the choice with `-Runner`; the daily run, its guard and its prompts are not in this build.
+
+```sh
+pwsh -NoProfile -File claude/mayor/mayor-setup.ps1 -Action install -Runner t3   # then set "enabled": true in the config
+pwsh -NoProfile -File claude/mayor/mayor-setup.ps1 -Action status
+pwsh -NoProfile -File claude/mayor/mayor-setup.ps1 -Action remove
+```
+
+Fill `t3Projects` in the config with the project paths `sync` should list. Remove leaves the data under `_mayor`. Windows registers the `jmayor-sync` scheduled task; elsewhere the script prints the crontab line. Linux and macOS are untested.
 
 ## Changing the workflow
 

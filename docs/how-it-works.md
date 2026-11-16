@@ -72,6 +72,13 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - Outbound gate, live check: `gh pr comment --help` in a T3 session ran without being blocked. Whether a prompt was shown is not visible to the agent, so the gate's value depends on the client's permission mode.
 - Seen and not fixed: the plan was 1,600 words plus a 5 KB appendix against a 1,500 limit; `tokens` was never recorded on the task; a workflow that pushes images was reviewed at the light tier because the tier follows line count and `sensitivePaths` has no entry for CI workflows.
 
+### 2026-11-16: the Mayor, phase 1a
+
+- Branch `trial/jmayor`, built from a plan in the ledger (`personal/jmayor`). Not merged into `main` until a ten-day trial has passed.
+- Zero-token sensors first: `jplan hook` writes one record per Claude session, `jplan sync` polls GitHub and the T3 CLI every 10 minutes and writes `BOARD.md` and the inbox only on observed transitions, and a failed source goes stale instead of resolving anything. State is pruned once a day, so nothing under `_mayor` or the session folder grows without bound.
+- The PreToolUse guard is fail-closed and denies every call in this build; the allowlist, the health metrics and the daily LLM run (T3 schedule or headless `claude -p`) are phase 1b.
+- `mayor-setup.ps1` installs, reports on and removes it; install twice and remove leave `settings.json` as it was apart from the hook entries.
+
 ## 6. Improvement paths
 
 - Measure first: tokens and wall time per task, review passes per ticket, findings accepted against findings raised.
