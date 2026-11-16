@@ -1,6 +1,9 @@
 # Installs, inspects and removes the Mayor (opt-in ledger watcher). Safe to re-run; install.ps1 is not involved.
 #
-#   pwsh -NoProfile -File mayor-setup.ps1 -Action install -Runner t3     build jplan, register the hooks, seed the config, register the tick
+#   pwsh -NoProfile -File mayor-setup.ps1 -Action install -Runner t3     build jplan, register the hooks, seed the config, register the tick;
+#                                                                        runner claude also registers the daily run and writes the guard,
+#                                                                        runner t3 prints the T3 steps instead
+#   pwsh -NoProfile -File mayor-setup.ps1 -Action guard                  write the guard file (runner t3: only after the T3 schedule exists)
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action status                 what is installed and whether it works
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action remove                 undo install; data under <root>/_mayor stays
 #
@@ -9,7 +12,7 @@
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory)][ValidateSet('install', 'status', 'remove')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('install', 'guard', 'status', 'remove')][string]$Action,
     [ValidateSet('t3', 'claude')][string]$Runner,
     [string]$Source = (Split-Path (Split-Path $PSScriptRoot)),
     [string]$ClaudeHome = (Join-Path $HOME '.claude'),
@@ -19,6 +22,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$redirects = foreach ($name in 'ClaudeHome', 'Root') { if ($PSBoundParameters.ContainsKey($name)) { " -$name `"$((Get-Variable $name).Value)`"" } }
 $syncTask = 'jmayor-sync'
 $dailyTask = 'jmayor-daily'
 
@@ -98,14 +102,64 @@ function Set-Config {
     $config | ConvertTo-Json -Depth 5 | Set-Content $configPath -Encoding utf8
 }
 
-function Register-SyncTask {
-    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$jplan`" sync"
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
-    if ($PSCmdlet.ShouldProcess($syncTask, 'register scheduled task')) {
-        Register-ScheduledTask -TaskName $syncTask -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-        Write-Host "registered $syncTask (every 10 minutes)"
+function Get-EffectiveRunner {
+    if ($Runner) { return $Runner }
+    if (Test-Path $configPath) {
+        $configured = (Get-Content $configPath -Raw | ConvertFrom-Json).runner
+        if ($configured) { return $configured }
     }
+    't3'
+}
+
+function Register-JmayorTask([string]$name, [string]$arguments, $trigger, [int]$limitMinutes, [string]$schedule) {
+    $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$jplan`" $arguments"
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes $limitMinutes)
+    if ($PSCmdlet.ShouldProcess($name, 'register scheduled task')) {
+        Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+        Write-Host "registered $name ($schedule)"
+    }
+}
+
+function Register-SyncTask {
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
+    Register-JmayorTask $syncTask 'sync' $trigger 5 'every 10 minutes'
+}
+
+function Register-DailyTask {
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At '08:30'
+    Register-JmayorTask $dailyTask 'mayor run daily' $trigger 20 'Monday to Friday 08:30'
+}
+
+function Unregister-JmayorTask([string]$name) {
+    if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess($name, 'unregister scheduled task')) {
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        Write-Host "unregistered $name"
+    }
+}
+
+function Write-GuardFile {
+    $guard = Get-Content (Join-Path $Source 'claude/mayor/project-settings.json') -Raw | ConvertFrom-Json -AsHashtable
+    $guard.hooks.PreToolUse[0].hooks[0].command = $hookCommand
+    if ($PSCmdlet.ShouldProcess($guardFile, 'write the guard file')) {
+        New-Item -ItemType Directory -Force (Split-Path $guardFile) | Out-Null
+        $guard | ConvertTo-Json -Depth 10 | Set-Content $guardFile -Encoding utf8
+        Write-Host "guard file: $guardFile"
+    }
+}
+
+function Write-T3Steps {
+    $dailyPrompt = 'Read ' + ($ClaudeHome -replace '\\', '/') + '/mayor/daily.md and follow it exactly.'
+    $guardCommand = "pwsh -NoProfile -File `"$PSCommandPath`" -Action guard" + ($redirects -join '')
+    Write-Host @"
+Runner t3: set up the daily run in T3 Code once.
+  1. Add this folder as a T3 project: $(Join-Path $mayorRoot 'run')
+  2. Open one thread in it titled Mayor, with a Sonnet model and runtime mode approval-required, and pin it.
+  3. Paste this into that thread:
+       Call schedule_task with title "jmayor: daily", prompt "$dailyPrompt", schedule {type: "fixed_time", timeOfDay: "08:30", weekdays: [1,2,3,4,5]}, bindToCurrentThread: true, freshSession: true.
+  4. Run the guard, which must come after the schedule exists because it blocks the mcp tools:
+       $guardCommand
+  5. Set "enabled": true in $configPath
+"@
 }
 
 function Invoke-Install {
@@ -136,24 +190,30 @@ function Invoke-Install {
         Write-Host "config: $configPath (enabled stays false until you set it)"
     }
 
-    Step 'Schedule'
-    if ($SkipSchedule) { Write-Host 'skipped  scheduled task (-SkipSchedule)' }
-    elseif ($IsWindows) { Register-SyncTask }
-    else { Write-Host 'add to your crontab:'; Write-Host '*/10 * * * * $HOME/.claude/bin/jplan sync' }
-    Write-Host 'daily run: not registered by this build'
+    $runnerNow = Get-EffectiveRunner
+    Step "Schedule (runner $runnerNow)"
+    if ($SkipSchedule) { Write-Host 'skipped  scheduled tasks (-SkipSchedule)' }
+    elseif ($IsWindows) {
+        Register-SyncTask
+        if ($runnerNow -eq 'claude') { Register-DailyTask } else { Unregister-JmayorTask $dailyTask }
+    } else {
+        Write-Host 'add to your crontab:'
+        Write-Host '*/10 * * * * $HOME/.claude/bin/jplan sync'
+        if ($runnerNow -eq 'claude') { Write-Host '30 8 * * 1-5 $HOME/.claude/bin/jplan mayor run daily' }
+    }
+
+    if ($runnerNow -eq 'claude') { Step 'Guard'; Write-GuardFile } else { Write-T3Steps }
+}
+
+function Invoke-Guard {
+    Step 'Guard'
+    Write-GuardFile
 }
 
 function Invoke-Remove {
     Step 'Schedule'
     if ($SkipSchedule) { Write-Host 'skipped  scheduled tasks (-SkipSchedule)' }
-    elseif ($IsWindows) {
-        foreach ($name in $syncTask, $dailyTask) {
-            if ((Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) -and $PSCmdlet.ShouldProcess($name, 'unregister scheduled task')) {
-                Unregister-ScheduledTask -TaskName $name -Confirm:$false
-                Write-Host "unregistered $name"
-            }
-        }
-    }
+    elseif ($IsWindows) { foreach ($name in $syncTask, $dailyTask) { Unregister-JmayorTask $name } }
 
     Step 'Hooks in settings.json'
     if ((Test-Path $settingsPath) -and $PSCmdlet.ShouldProcess($settingsPath, 'remove the jplan hook entries')) {
@@ -183,7 +243,8 @@ function Invoke-Remove {
 
 function Measure-HookLatency {
     $probeRoot = Join-Path ([IO.Path]::GetTempPath()) ('jmayor-probe-' + [guid]::NewGuid())
-    New-Item -ItemType Directory $probeRoot | Out-Null
+    New-Item -ItemType Directory (Join-Path $probeRoot '_mayor') -Force | Out-Null
+    '{"enabled": true}' | Set-Content (Join-Path $probeRoot '_mayor/config.json')
     $previous = $env:JPLAN_ROOT
     $env:JPLAN_ROOT = $probeRoot
     try {
@@ -239,6 +300,7 @@ function Invoke-Status {
 
 switch ($Action) {
     'install' { Invoke-Install }
+    'guard' { Invoke-Guard }
     'remove' { Invoke-Remove }
     'status' { Invoke-Status }
 }

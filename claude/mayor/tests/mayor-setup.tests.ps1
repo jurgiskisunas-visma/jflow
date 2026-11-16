@@ -81,7 +81,7 @@ $status = Invoke-Setup $s status $fast
 Check 'status exits 0' ($status.Code -eq 0)
 Check 'status reports config and runner' ($status.Text -match 'enabled=True' -and $status.Text -match 'runner: claude')
 Check 'status reports both hooks' ($status.Text -match 'hook SessionStart: registered' -and $status.Text -match 'hook Stop: registered')
-Check 'status reports a missing guard file and no jplan' ($status.Text -match 'guard file: missing' -and $status.Text -match 'jplan knows hook: no')
+Check 'status reports the guard file the claude runner wrote, and no jplan' ($status.Text -match 'guard file: present' -and $status.Text -match 'jplan knows hook: no')
 
 $removed = Invoke-Setup $s remove $fast
 Check 'remove exits 0' ($removed.Code -eq 0)
@@ -121,6 +121,54 @@ Check 'status says the installed jplan knows hook' ($status.Text -match 'jplan k
 Check 'status reports a p95 for 20 hook calls' ($status.Text -match 'p95 of 20 calls: \d+ ms')
 Invoke-Setup $s remove @('-SkipSchedule') | Out-Null
 Check 'remove restores the previous jplan' ((Compare-Object $previous ([IO.File]::ReadAllBytes($installed)) -SyncWindow 0).Count -eq 0)
+
+$s = New-Sandbox; $sandboxes += $s
+Write-Settings $s
+$expectedCommand = '"' + ($s.Home -replace '\\', '/') + '/bin/jplan" hook'
+$guardPath = Join-Path $s.Root '_mayor/run/.claude/settings.json'
+$claude = Invoke-Setup $s install ($fast + '-Runner', 'claude')
+Check 'install with the claude runner exits 0' ($claude.Code -eq 0)
+Check 'the claude runner writes the guard file' (Test-Path $guardPath)
+$guard = Read-Json $guardPath
+Check 'the guard registers one PreToolUse entry with matcher .*' (@($guard.hooks.PreToolUse).Count -eq 1 -and $guard.hooks.PreToolUse[0].matcher -eq '.*')
+Check 'the guard command is the quoted installed jplan hook' ($guard.hooks.PreToolUse[0].hooks[0].command -eq $expectedCommand)
+Check 'the guard registers no other event' ((@($guard.hooks.PSObject.Properties.Name) -join ',') -eq 'PreToolUse')
+$settings = Read-Json (Join-Path $s.Home 'settings.json')
+Check 'the user-level settings.json gets no jplan PreToolUse guard' (@($settings.hooks.PreToolUse | Where-Object { $_.hooks[0].command -match 'jplan"? hook$' }).Count -eq 0 -and $settings.hooks.PreToolUse.Count -eq 1)
+Check 'the claude runner prints no T3 steps' ($claude.Text -notmatch 'schedule_task')
+Check 'status reports the guard file present' ((Invoke-Setup $s status $fast).Text -match 'guard file: present')
+$guardRaw = Get-Content $guardPath -Raw
+Invoke-Setup $s install ($fast + '-Runner', 'claude') | Out-Null
+Check 'a second install leaves the guard file unchanged' ((Get-Content $guardPath -Raw) -eq $guardRaw)
+Invoke-Setup $s remove $fast | Out-Null
+Check 'remove deletes the guard file' (-not (Test-Path $guardPath))
+
+$s = New-Sandbox; $sandboxes += $s
+$guardPath = Join-Path $s.Root '_mayor/run/.claude/settings.json'
+$expectedCommand = '"' + ($s.Home -replace '\\', '/') + '/bin/jplan" hook'
+$t3 = Invoke-Setup $s install $fast
+Check 'install with the t3 runner exits 0' ($t3.Code -eq 0)
+Check 'the t3 runner writes no guard file' (-not (Test-Path $guardPath))
+$dailyFile = ($s.Home -replace '\\', '/') + '/mayor/daily.md'
+Check 'the t3 runner prints the schedule_task text' ($t3.Text -match 'schedule_task' -and $t3.Text -match 'jmayor: daily' -and $t3.Text -match 'fixed_time' -and $t3.Text -match '08:30' -and $t3.Text -match '1,2,3,4,5' -and $t3.Text -match 'bindToCurrentThread: true' -and $t3.Text -match 'freshSession: true')
+Check 'the t3 text names the Mayor folder, the thread setup and the installed daily.md' ($t3.Text.Contains([IO.Path]::GetFullPath((Join-Path $s.Root '_mayor/run'))) -and $t3.Text -match 'approval-required' -and $t3.Text -match 'Sonnet' -and $t3.Text.Contains("Read $dailyFile and follow it exactly."))
+Check 'the t3 text points to the guard action' ($t3.Text -match '-Action guard')
+Check 'status reports a missing guard file before the guard action' ((Invoke-Setup $s status $fast).Text -match 'guard file: missing')
+$guarded = Invoke-Setup $s guard $fast
+Check 'the guard action exits 0' ($guarded.Code -eq 0)
+Check 'the guard action writes the guard file' ((Test-Path $guardPath) -and (Read-Json $guardPath).hooks.PreToolUse[0].hooks[0].command -eq $expectedCommand)
+Check 'the guard action is repeatable' ((Invoke-Setup $s guard $fast).Code -eq 0 -and @((Read-Json $guardPath).hooks.PreToolUse).Count -eq 1)
+Check 'the guard action does not touch the config' ((Read-Json (Join-Path $s.Root '_mayor/config.json')).enabled -eq $false)
+Check 'remove prints the text that deletes the T3 schedules' ((Invoke-Setup $s remove $fast).Text -match 'jmayor: daily')
+
+$s = New-Sandbox; $sandboxes += $s
+$dry = Invoke-Setup $s guard ('-WhatIf')
+Check '-WhatIf guard exits 0 and writes nothing' ($dry.Code -eq 0 -and -not (Test-Path $s.Root))
+
+$s = New-Sandbox; $sandboxes += $s
+$dry = Invoke-Setup $s install ('-WhatIf', '-Runner', 'claude')
+Check '-WhatIf install with the claude runner exits 0 and writes nothing' ($dry.Code -eq 0 -and -not (Test-Path $s.Home) -and -not (Test-Path $s.Root))
+if ($IsWindows) { Check '-WhatIf install with the claude runner names jmayor-daily' ($dry.Text -match 'jmayor-daily') }
 
 $sandboxes | ForEach-Object { Remove-Item $_.Dir -Recurse -Force -ErrorAction SilentlyContinue }
 "--- $script:checks checks, $script:failed failed"
