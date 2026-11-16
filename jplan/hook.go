@@ -61,6 +61,7 @@ func cmdHook(root string, in io.Reader, out io.Writer) error {
 	decodeErr := json.Unmarshal(payload, &ev)
 	switch ev.Name {
 	case "PreToolUse":
+		stampGuard(root, ev)
 		if decodeErr != nil {
 			return denyToolCall(root, ev, "jmayor guard: unreadable hook payload")
 		}
@@ -78,6 +79,15 @@ func cmdHook(root string, in io.Reader, out io.Writer) error {
 	}
 	return nil
 }
+
+// The stamp is the proof that this hook runs for the session: the commands that hand untrusted text to the model ask for it.
+func stampGuard(root string, ev hookEvent) {
+	if sessionIDPat.MatchString(ev.SessionID) && inMayorFolder(root, ev.Cwd) {
+		writeFileAtomic(guardStampPath(ev.SessionID), []byte(stamp()+"\n"))
+	}
+}
+
+func guardStampPath(sessionID string) string { return filepath.Join(stateDir(), "guard", sessionID) }
 
 // A payload too damaged to name its event may still be a tool call, so inside the Mayor's folder it is treated as one.
 func inMayorFolder(root, payloadCwd string) bool {

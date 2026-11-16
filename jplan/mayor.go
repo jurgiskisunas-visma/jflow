@@ -346,7 +346,10 @@ func cmdInbox(root string, pos []string, kv map[string]string, out io.Writer) er
 
 func cmdInboxAdd(root string, pos []string, kv map[string]string, out io.Writer) error {
 	const usage = "usage: jplan inbox add health key=<key> title=<text> [detail=<text>] [link=https://...]"
-	if len(pos) != 1 || pos[0] != "health" {
+	if err := requireGuardInForce(root); err != nil {
+		return err
+	}
+	if len(pos) != 1|| pos[0] != "health" {
 		return errors.New(usage + "; only kind health can be added")
 	}
 	key, title := oneLine(kv["key"]), capRunes(oneLine(kv["title"]), 200)
@@ -406,9 +409,10 @@ func cmdInboxClose(root string, pos []string, out io.Writer) error {
 }
 
 const (
-	runTimeout = 15 * time.Minute
-	briefLimit = 12000
-	noteLimit  = 1000
+	runTimeout    = 15 * time.Minute
+	briefLimit    = 12000
+	noteLimit     = 1000
+	guardStampTTL = 10 * time.Minute
 )
 
 var verdictKinds = []string{"nothing", "idea", "unfinished", "waiting-on-owner", "unknown"}
@@ -437,6 +441,26 @@ func requireGuard(root string) error {
 	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
 		return fmt.Errorf("guard file %s is missing; run mayor-setup.ps1 -Action guard", path)
+	}
+	return nil
+}
+
+// The commands that print or accept untrusted text only run in a session whose PreToolUse guard has recently fired.
+func requireGuardInForce(root string) error {
+	if err := requireGuard(root); err != nil {
+		return err
+	}
+	if cwd, err := os.Getwd(); err != nil || !underDir(cwd, mayorDir(root)) {
+		return fmt.Errorf("refused: run it inside the Mayor folder %s", mayorDir(root))
+	}
+	id := os.Getenv("CLAUDE_CODE_SESSION_ID")
+	if !sessionIDPat.MatchString(id) {
+		return errors.New("refused: CLAUDE_CODE_SESSION_ID is missing or malformed")
+	}
+	data, err := os.ReadFile(guardStampPath(id))
+	at, ok := parseTime(strings.TrimSpace(string(data)))
+	if err != nil || !ok || now().Sub(at) > guardStampTTL {
+		return errors.New("refused: no fresh guard stamp for this session, so the PreToolUse guard is not in force")
 	}
 	return nil
 }
@@ -480,6 +504,9 @@ func (s mayorState) candidate(id string) (orphan, bool) {
 
 func cmdVerdict(root string, args []string, kv map[string]string, out io.Writer) error {
 	const usage = "usage: jplan mayor verdict <id> <nothing|idea|unfinished|waiting-on-owner|unknown> [note=<text>]"
+	if err := requireGuardInForce(root); err != nil {
+		return err
+	}
 	if len(args) != 2 || !contains(verdictKinds, args[1]) {
 		return errors.New(usage)
 	}
@@ -542,6 +569,9 @@ func applyVerdict(root string, c orphan, kind, note string) error {
 }
 
 func cmdDone(root string, args []string, kv map[string]string, out io.Writer) error {
+	if err := requireGuardInForce(root); err != nil {
+		return err
+	}
 	if len(args) != 2 || args[0] != "daily" || (args[1] != "nothing" && args[1] != "reported") {
 		return errors.New("usage: jplan mayor done daily <nothing|reported> [note=<text>]; quote a note that has spaces")
 	}
@@ -609,7 +639,7 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 	if len(args) != 1 || args[0] != "daily" {
 		return errors.New("usage: jplan mayor brief daily")
 	}
-	if err := requireGuard(root); err != nil {
+	if err := requireGuardInForce(root); err != nil {
 		return err
 	}
 	if err := cmdSync(root, io.Discard); err != nil {

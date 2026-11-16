@@ -651,6 +651,7 @@ func (r *syncRun) prune() {
 	r.sessions = kept
 	trimLog(mayorPath(r.root, "runs.log"), logLines)
 	trimLog(mayorPath(r.root, "denials.log"), logLines)
+	pruneGuardStamps()
 
 	if r.st.Sources["t3"].Status == "ok" {
 		for _, th := range r.st.Threads {
@@ -676,6 +677,18 @@ func (r *syncRun) prune() {
 	}
 	r.ib.Items = items
 	r.st.LastPrune = stamp()
+}
+
+func pruneGuardStamps() {
+	dir := filepath.Join(stateDir(), "guard")
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		data, _ := os.ReadFile(path)
+		if at, ok := parseTime(strings.TrimSpace(string(data))); !ok || now().Sub(at) > pruneEvery {
+			os.Remove(path)
+		}
+	}
 }
 
 func trimLog(path string, keep int) {

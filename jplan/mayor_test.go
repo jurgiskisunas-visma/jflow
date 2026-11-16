@@ -116,9 +116,20 @@ func TestInboxDisabledPrintsNotice(t *testing.T) {
 	}
 }
 
-func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
-	root := t.TempDir()
+func guardedRoot(t *testing.T) string {
+	t.Helper()
+	isolate(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	enable(t, root)
+	withGuard(t, root)
+	return root
+}
+
+func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
+	root := guardedRoot(t)
 	pp(t, root, "inbox", "add", "health", "key=health:orphans:2026-W46", "title=Orphans pile up", "detail=line one\nline two", "link=https://example.com/x")
 	pp(t, root, "inbox", "add", "health", "key=health:orphans:2026-W46", "title=Orphans pile up again")
 	ib, err := loadInbox(root)
@@ -134,8 +145,7 @@ func TestInboxAddIsIdempotentAndNeverReopens(t *testing.T) {
 }
 
 func TestInboxAddRejectsBadInput(t *testing.T) {
-	root := t.TempDir()
-	enable(t, root)
+	root := guardedRoot(t)
 	for _, args := range [][]string{
 		{"inbox", "add", "review-request", "key=k", "title=t"},
 		{"inbox", "add", "health", "title=t"},
@@ -152,8 +162,7 @@ func TestInboxAddRejectsBadInput(t *testing.T) {
 }
 
 func TestInboxAddCapsLengths(t *testing.T) {
-	root := t.TempDir()
-	enable(t, root)
+	root := guardedRoot(t)
 	pp(t, root, "inbox", "add", "health", "key=k", "title="+strings.Repeat("t", 300), "detail="+strings.Repeat("d", 1500))
 	ib, _ := loadInbox(root)
 	if len([]rune(ib.Items[0].Title)) != 200 || len([]rune(ib.Items[0].Detail)) != 1000 {
@@ -162,8 +171,7 @@ func TestInboxAddCapsLengths(t *testing.T) {
 }
 
 func TestInboxAcceptDismissOnlyOpenItemsAndListing(t *testing.T) {
-	root := t.TempDir()
-	enable(t, root)
+	root := guardedRoot(t)
 	pp(t, root, "inbox", "add", "health", "key=a", "title=first")
 	pp(t, root, "inbox", "add", "health", "key=b", "title=second")
 	pp(t, root, "inbox", "accept", "1")
@@ -194,7 +202,7 @@ func TestUnderDir(t *testing.T) {
 	}
 }
 
-func withGuard(t *testing.T, root string) {
+func writeGuardFile(t *testing.T, root string) {
 	t.Helper()
 	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -203,6 +211,22 @@ func withGuard(t *testing.T, root string) {
 	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func putStamp(t *testing.T, sessionID string, at time.Time) {
+	t.Helper()
+	if err := writeFileAtomic(guardStampPath(sessionID), []byte(at.Format(time.RFC3339)+"\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// withGuard sets the test up as a Mayor session whose guard hook has just fired.
+func withGuard(t *testing.T, root string) {
+	t.Helper()
+	writeGuardFile(t, root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+	chdir(t, mayorDir(root))
+	putStamp(t, sid, now())
 }
 
 func (f *fixture) brief() string {
@@ -294,6 +318,77 @@ func TestBriefRefusesWithoutTheGuardFileAndDoesNotSync(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("a refused brief must not run sync: %v", f.calls)
+	}
+}
+
+var guardedCommands = [][]string{
+	{"mayor", "brief", "daily"},
+	{"mayor", "verdict", "t1", "nothing"},
+	{"mayor", "done", "daily", "nothing"},
+	{"inbox", "add", "health", "key=health:gate-failures-14d:2026-W47", "title=t"},
+}
+
+func TestGuardedCommandsRefuseWithoutAFreshStampForThisSession(t *testing.T) {
+	const other = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+	for name, setup := range map[string]func(f *fixture){
+		"no stamp":      func(f *fixture) {},
+		"old stamp":     func(f *fixture) { putStamp(t, sid, base.Add(-guardStampTTL-time.Second)) },
+		"other session": func(f *fixture) { putStamp(t, other, base) },
+		"outside the Mayor folder": func(f *fixture) {
+			putStamp(t, sid, base)
+			chdir(t, t.TempDir())
+		},
+		"no session id":        func(f *fixture) { putStamp(t, sid, base); t.Setenv("CLAUDE_CODE_SESSION_ID", "") },
+		"malformed session id": func(f *fixture) { putStamp(t, "short", base); t.Setenv("CLAUDE_CODE_SESSION_ID", "short") },
+	} {
+		for _, args := range guardedCommands {
+			f := newFixture(t, nil)
+			writeGuardFile(t, f.root)
+			t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+			chdir(t, mayorDir(f.root))
+			setup(f)
+			var out bytes.Buffer
+			err := run(args, f.root, &out)
+			if err == nil || !strings.Contains(err.Error(), "refused") || out.Len() != 0 {
+				t.Errorf("%s: %v must be refused with no output: out=%q err=%v", name, args, out.String(), err)
+			}
+			for _, written := range []string{"verdicts.json", "runs.log", "inbox.json", "state.json"} {
+				if _, statErr := os.Stat(mayorPath(f.root, written)); statErr == nil {
+					t.Errorf("%s: %v wrote %s", name, args, written)
+				}
+			}
+		}
+	}
+}
+
+func TestGuardedCommandsRunWithAStampAtMostTenMinutesOld(t *testing.T) {
+	f := newFixture(t, map[string]any{"orphanSince": base.Format(time.RFC3339)})
+	writeGuardFile(t, f.root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+	chdir(t, mayorDir(f.root))
+	putStamp(t, sid, base.Add(-guardStampTTL))
+	if got := f.brief(); !strings.HasPrefix(got, "NOTHING") {
+		t.Fatalf("brief: %q", got)
+	}
+	if got := pp(t, f.root, "mayor", "done", "daily", "nothing"); !strings.HasPrefix(got, "recorded") {
+		t.Fatalf("done: %q", got)
+	}
+}
+
+func TestStampWrittenByTheHookOpensTheGuardedCommands(t *testing.T) {
+	f := newFixture(t, nil)
+	writeGuardFile(t, f.root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", sid)
+	chdir(t, mayorDir(f.root))
+	if err := run([]string{"mayor", "done", "daily", "nothing"}, f.root, &bytes.Buffer{}); err == nil {
+		t.Fatal("refused before the hook ran")
+	}
+	call := map[string]any{"hook_event_name": "PreToolUse", "session_id": sid, "cwd": mayorDir(f.root), "tool_name": "Bash", "tool_input": map[string]any{"command": "git status"}}
+	if _, err := fire(t, f.root, call); exitCode(t, err) != 2 {
+		t.Fatalf("a denied call still stamps: %v", err)
+	}
+	if got := pp(t, f.root, "mayor", "done", "daily", "nothing"); !strings.HasPrefix(got, "recorded") {
+		t.Fatalf("done after the hook ran: %q", got)
 	}
 }
 
@@ -528,6 +623,7 @@ func TestVerdictRepeatForTheSameUpdatedAtIsANoOp(t *testing.T) {
 
 func TestDoneAppendsToRunsLogAndShowsTheDigestOnTheBoard(t *testing.T) {
 	f := newFixture(t, nil)
+	withGuard(t, f.root)
 	f.sync()
 	f.at(time.Minute)
 	pp(t, f.root, "mayor", "done", "daily", "reported", "note=Two reviews wait for you")
@@ -546,6 +642,7 @@ func TestDoneAppendsToRunsLogAndShowsTheDigestOnTheBoard(t *testing.T) {
 
 func TestDoneNothingCapsTheNoteAndRejectsBadArguments(t *testing.T) {
 	f := newFixture(t, nil)
+	withGuard(t, f.root)
 	f.sync()
 	pp(t, f.root, "mayor", "done", "daily", "nothing", "note="+strings.Repeat("n", 1500))
 	if runs := readRuns(f.root); len(runs) != 1 || runs[0].Result != "nothing" || len([]rune(runs[0].Note)) != 1000 {

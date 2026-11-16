@@ -29,7 +29,11 @@ type fixture struct {
 func newFixture(t *testing.T, cfg map[string]any) *fixture {
 	t.Helper()
 	isolate(t)
-	f := &fixture{t: t, root: t.TempDir(), threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, root: root, threads: map[string]string{}, pending: map[string]int{}, shows: map[string]string{}, gits: map[string]string{}}
 	f.setPRs(nil, nil)
 	merged := map[string]any{"enabled": true, "link": true, "runner": "claude", "orphanSince": "2026-01-01T00:00:00Z"}
 	for k, v := range cfg {
@@ -662,6 +666,16 @@ func TestPruneCutsLogsToTheLastLines(t *testing.T) {
 		if len(got) != 500 || got[0] != `{"n":151}` || got[499] != `{"n":650}` {
 			t.Fatalf("%s: %d lines, first %s last %s", name, len(got), got[0], got[len(got)-1])
 		}
+	}
+}
+
+func TestPruneRemovesGuardStampsOlderThanADay(t *testing.T) {
+	f := newFixture(t, nil)
+	putStamp(t, "old-session-0001", base.Add(-25*time.Hour))
+	putStamp(t, "new-session-0001", base.Add(-23*time.Hour))
+	f.sync()
+	if got := guardStamps(t); strings.Join(got, " ") != "new-session-0001" {
+		t.Fatalf("stamps: %v", got)
 	}
 }
 

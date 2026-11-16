@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const sid = "0f9c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
@@ -429,6 +430,48 @@ func TestDeniedCallIsLoggedWithToolReasonAndInput(t *testing.T) {
 	json.Unmarshal([]byte(strings.TrimSpace(readFile(t, mayorPath(root, "denials.log")))), &line)
 	if line.Tool != "Bash" || line.At == "" || !strings.Contains(line.Reason, "git") || !strings.Contains(line.Input, "git status") {
 		t.Fatalf("denial line: %+v", line)
+	}
+}
+
+func guardStamps(t *testing.T) []string {
+	t.Helper()
+	entries, _ := os.ReadDir(filepath.Join(stateDir(), "guard"))
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestGuardStampsEveryCallHandledInTheMayorFolderAllowedOrDenied(t *testing.T) {
+	isolate(t)
+	now = func() time.Time { return base }
+	root := t.TempDir()
+	enable(t, root)
+	const second = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	call := func(session, cwd, command string) {
+		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	}
+	inside := filepath.Join(mayorDir(root), "sub")
+	call(sid, inside, "jplan ls")
+	call(second, inside, "git status")
+	if got := guardStamps(t); strings.Join(got, " ") != sid+" "+second {
+		t.Fatalf("stamps: %v", got)
+	}
+	if got := strings.TrimSpace(readFile(t, guardStampPath(sid))); got != stamp() {
+		t.Fatalf("stamp content %q, want %q", got, stamp())
+	}
+}
+
+func TestGuardWritesNoStampOutsideTheMayorFolderOrForABadSessionId(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	enable(t, root)
+	for session, cwd := range map[string]string{sid: `D:\work\repo`, "../../x": mayorDir(root), "": mayorDir(root), "short": mayorDir(root)} {
+		fire(t, root, map[string]any{"hook_event_name": "PreToolUse", "session_id": session, "cwd": cwd, "tool_name": "Bash", "tool_input": map[string]any{"command": "jplan ls"}})
+	}
+	if got := guardStamps(t); len(got) != 0 {
+		t.Fatalf("stamps: %v", got)
 	}
 }
 
