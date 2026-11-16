@@ -26,6 +26,7 @@ var (
 	lockWait    = 5 * time.Second
 	lockStale   = 120 * time.Second
 	errLockBusy = errors.New("mayor lock is held by another jplan")
+	lookPath    = exec.LookPath
 )
 
 type mayorConfig struct {
@@ -43,7 +44,18 @@ type mayorConfig struct {
 }
 
 func defaultConfig() mayorConfig {
-	return mayorConfig{Runner: "t3", ClaudeCommand: "claude", T3Command: "t3", OrphanIdleHours: 20, MaxOrphansPerRun: 10, StallDays: 3, RetentionDays: 30}
+	return mayorConfig{ClaudeCommand: "claude", T3Command: "t3", OrphanIdleHours: 20, MaxOrphansPerRun: 10, StallDays: 3, RetentionDays: 30}
+}
+
+// A missing or unknown runner is t3 only when the t3 command exists; the Mayor must work without T3.
+func (c mayorConfig) runner() string {
+	if c.Runner == "t3" || c.Runner == "claude" {
+		return c.Runner
+	}
+	if _, err := lookPath(c.T3Command); err == nil {
+		return "t3"
+	}
+	return "claude"
 }
 
 func mayorPath(root string, parts ...string) string {
@@ -82,12 +94,10 @@ func runCommand(dir string, timeout time.Duration, name string, args ...string) 
 // loadConfig treats an absent or unreadable file as disabled, so a broken config can never switch the Mayor on.
 func loadConfig(root string) mayorConfig {
 	cfg := defaultConfig()
-	data, err := os.ReadFile(mayorPath(root, "config.json"))
-	if err != nil {
-		return cfg
-	}
-	if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &cfg) != nil {
-		return defaultConfig()
+	if data, err := os.ReadFile(mayorPath(root, "config.json")); err == nil {
+		if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &cfg) != nil {
+			cfg = defaultConfig()
+		}
 	}
 	for _, n := range []struct {
 		v   *int
@@ -97,9 +107,7 @@ func loadConfig(root string) mayorConfig {
 			*n.v = n.def
 		}
 	}
-	if cfg.Runner != "claude" {
-		cfg.Runner = "t3"
-	}
+	cfg.Runner = cfg.runner()
 	return cfg
 }
 

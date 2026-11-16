@@ -5,20 +5,24 @@
 #                                                                        writes the guard, runner t3 prints the T3 steps instead
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action guard                  write the guard file (runner t3: only after the T3 schedule exists)
 #   pwsh -NoProfile -File mayor-setup.ps1 -Action status                 what is installed and whether it works
-#   pwsh -NoProfile -File mayor-setup.ps1 -Action remove                 undo install; data under <root>/_mayor stays
+#   pwsh -NoProfile -File mayor-setup.ps1 -Action remove                 undo install; data under <root>/_mayor stays unless -Purge
 #
+# -Runner defaults to t3 when the t3 command exists, else claude. -DailyTime (HH:mm, default 09:30) is the daily run for both runners.
 # -Source is the jflow checkout, -ClaudeHome and -Root redirect the install (tests use a temp folder),
-# -SkipBuild keeps the installed binaries, -SkipSchedule leaves the OS scheduler alone.
+# -SkipBuild keeps the installed binaries, -SkipSchedule leaves the OS scheduler alone,
+# -Purge (remove only) also deletes the session records, tails and stamps under <ClaudeHome>/state/jmayor and <root>/_mayor.
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][ValidateSet('install', 'guard', 'status', 'remove')][string]$Action,
     [ValidateSet('t3', 'claude')][string]$Runner,
+    [ValidatePattern('^([01]\d|2[0-3]):[0-5]\d$')][string]$DailyTime = '09:30',
     [string]$Source = (Split-Path (Split-Path $PSScriptRoot)),
     [string]$ClaudeHome = (Join-Path $HOME '.claude'),
     [string]$Root,
     [switch]$SkipBuild,
-    [switch]$SkipSchedule
+    [switch]$SkipSchedule,
+    [switch]$Purge
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,6 +42,7 @@ $jplan = Join-Path $bin ($IsWindows ? 'jplan.exe' : 'jplan')
 $jmayorName = $IsWindows ? 'jmayor.exe' : 'jmayor'
 $jmayor = Join-Path $bin $jmayorName
 $backups = Join-Path $ClaudeHome 'backups/jmayor'
+$stateDir = Join-Path $ClaudeHome 'state/jmayor'
 $mayorHome = Join-Path $ClaudeHome 'mayor'
 $settingsPath = Join-Path $ClaudeHome 'settings.json'
 $mayorRoot = Join-Path $Root '_mayor'
@@ -96,7 +101,7 @@ function Install-Binaries {
         if ($LASTEXITCODE -ne 0) { throw 'jplan tests failed; nothing was changed' }
         New-Item -ItemType Directory -Force $bin, $backups | Out-Null
         $kept = Join-Path $backups (Split-Path $jplan -Leaf)
-        if ((Test-Path $jplan) -and -not (Test-Path $kept)) { Copy-Item $jplan $kept }
+        if ((Test-Path $jplan) -and -not (Test-Path $kept) -and -not (Test-KnowsHook $jplan)) { Copy-Item $jplan $kept }
         foreach ($target in $jmayor, $jplan) {
             & $go build -C $jplanSource -ldflags '-s -w' -o $target .
             if ($LASTEXITCODE -ne 0) { throw "build of $target failed" }
@@ -108,22 +113,27 @@ function Set-Config {
     $config = if (Test-Path $configPath) { Get-Content $configPath -Raw | ConvertFrom-Json } else { Get-Content (Join-Path $Source 'claude/mayor/config.template.json') -Raw | ConvertFrom-Json }
     if (-not $config.orphanSince) { $config.orphanSince = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz') }
     if ($Runner) { $config | Add-Member -NotePropertyName runner -NotePropertyValue $Runner -Force }
+    elseif (-not $config.runner) { $config | Add-Member -NotePropertyName runner -NotePropertyValue (Get-DefaultRunner $config) -Force }
     New-Item -ItemType Directory -Force (Join-Path $mayorRoot 'run') | Out-Null
     $config | ConvertTo-Json -Depth 5 | Set-Content $configPath -Encoding utf8
 }
 
+function Get-DefaultRunner($config) {
+    $t3 = if ($config -and $config.t3Command) { $config.t3Command } else { 't3' }
+    if (Get-Command $t3 -ErrorAction SilentlyContinue) { 't3' } else { 'claude' }
+}
+
 function Get-EffectiveRunner {
     if ($Runner) { return $Runner }
-    if (Test-Path $configPath) {
-        $configured = (Get-Content $configPath -Raw | ConvertFrom-Json).runner
-        if ($configured) { return $configured }
-    }
-    't3'
+    $config = if (Test-Path $configPath) { Get-Content $configPath -Raw | ConvertFrom-Json } else { $null }
+    if ($config.runner) { return $config.runner }
+    Get-DefaultRunner $config
 }
 
 function Register-JmayorTask([string]$name, [string]$arguments, $trigger, [int]$limitMinutes, [string]$schedule) {
     $commandLine = "--headless `"$jmayor`" $arguments"
     Write-Host "task $name runs: conhost.exe $commandLine"
+    Write-Host "task $name schedule: $schedule"
     $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $commandLine
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes $limitMinutes)
     if ($PSCmdlet.ShouldProcess($name, 'register scheduled task')) {
@@ -138,8 +148,8 @@ function Register-SyncTask {
 }
 
 function Register-DailyTask {
-    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At '08:30'
-    Register-JmayorTask $dailyTask 'mayor run daily' $trigger 20 'Monday to Friday 08:30'
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $DailyTime
+    Register-JmayorTask $dailyTask 'mayor run daily' $trigger 20 "Monday to Friday $DailyTime"
 }
 
 function Unregister-JmayorTask([string]$name) {
@@ -152,6 +162,11 @@ function Unregister-JmayorTask([string]$name) {
 function Write-GuardFile {
     $guard = Get-Content (Join-Path $Source 'claude/mayor/project-settings.json') -Raw | ConvertFrom-Json -AsHashtable
     $guard.hooks.PreToolUse[0].hooks[0].command = $hookCommand
+    $plugins = (Read-Settings).enabledPlugins
+    if ($plugins -and $plugins.Count) {
+        $guard.enabledPlugins = [ordered]@{}
+        foreach ($id in $plugins.Keys | Sort-Object) { $guard.enabledPlugins[$id] = $false }
+    }
     if ($PSCmdlet.ShouldProcess($guardFile, 'write the guard file')) {
         New-Item -ItemType Directory -Force (Split-Path $guardFile) | Out-Null
         $guard | ConvertTo-Json -Depth 10 | Set-Content $guardFile -Encoding utf8
@@ -167,7 +182,7 @@ Runner t3: set up the daily run in T3 Code once.
   1. Add this folder as a T3 project: $(Join-Path $mayorRoot 'run')
   2. Open one thread in it titled Mayor, with a Sonnet model and runtime mode approval-required, and pin it.
   3. Paste this into that thread:
-       Call schedule_task with title "jmayor: daily", prompt "$dailyPrompt", schedule {type: "fixed_time", timeOfDay: "08:30", weekdays: [1,2,3,4,5]}, bindToCurrentThread: true, freshSession: true.
+       Call schedule_task with title "jmayor: daily", prompt "$dailyPrompt", schedule {type: "fixed_time", timeOfDay: "$DailyTime", weekdays: [1,2,3,4,5]}, bindToCurrentThread: true, freshSession: true.
   4. Run the guard, which must come after the schedule exists because it blocks the mcp tools:
        $guardCommand
   5. Set "enabled": true in $configPath
@@ -212,7 +227,7 @@ function Invoke-Install {
     } else {
         Write-Host 'add to your crontab:'
         Write-Host '*/10 * * * * $HOME/.claude/bin/jmayor sync'
-        if ($runnerNow -eq 'claude') { Write-Host '30 8 * * 1-5 $HOME/.claude/bin/jmayor mayor run daily' }
+        if ($runnerNow -eq 'claude') { Write-Host "$([int]$DailyTime.Substring(3)) $([int]$DailyTime.Substring(0, 2)) * * 1-5 `$HOME/.claude/bin/jmayor mayor run daily" }
     }
 
     if ($runnerNow -eq 'claude') { Step 'Guard'; Write-GuardFile } else { Write-T3Steps }
@@ -238,11 +253,13 @@ function Invoke-Remove {
     }
 
     Step 'Files'
-    foreach ($path in $guardFile, $mayorHome, $jmayor) {
-        if ((Test-Path $path) -and $PSCmdlet.ShouldProcess($path, 'delete')) { Remove-Item $path -Recurse -Force; Write-Host "deleted  $path" }
-    }
+    foreach ($path in $guardFile, $mayorHome, $jmayor, (Join-Path $Root 'BOARD.md')) { Remove-Path $path }
     $kept = Join-Path $backups (Split-Path $jplan -Leaf)
-    if ((Test-Path $kept) -and $PSCmdlet.ShouldProcess($jplan, 'restore the previous jplan')) { Copy-Item $kept $jplan -Force; Write-Host 'restored the previous jplan' }
+    if ((Test-Path $kept) -and $PSCmdlet.ShouldProcess($jplan, 'restore the previous jplan')) {
+        Copy-Item $kept $jplan -Force
+        Remove-Item $kept
+        Write-Host 'restored the previous jplan'
+    }
 
     Step 'Config'
     if ((Test-Path $configPath) -and $PSCmdlet.ShouldProcess($configPath, 'set enabled to false')) {
@@ -252,7 +269,19 @@ function Invoke-Remove {
         Write-Host 'enabled is false; data under _mayor stays'
     }
 
-    Write-Host 'If the T3 runner was used, ask the Mayor thread: "List the scheduled tasks and delete every one titled jmayor: daily."'
+    if ($Purge) {
+        Step 'Purge'
+        foreach ($path in $stateDir, $mayorRoot) { Remove-Path $path }
+    }
+
+    Write-Host ''
+    Write-Host '!! MANUAL STEP, NOT DONE BY THIS SCRIPT: the T3 schedule "jmayor: daily" keeps firing until you delete it.'
+    Write-Host '!! Paste this into any T3 thread:'
+    Write-Host '!!   List the scheduled tasks and delete every one titled "jmayor: daily".'
+}
+
+function Remove-Path([string]$path) {
+    if ((Test-Path $path) -and $PSCmdlet.ShouldProcess($path, 'delete')) { Remove-Item $path -Recurse -Force; Write-Host "deleted  $path" }
 }
 
 function Measure-HookLatency {
@@ -289,6 +318,25 @@ function Get-TaskLine([string]$name) {
     "$($task.State), last result $((Get-ScheduledTaskInfo -TaskName $name).LastTaskResult)"
 }
 
+function Get-T3ProjectLines($config) {
+    $t3 = if ($config.t3Command) { $config.t3Command } else { 't3' }
+    $seen = @{}
+    foreach ($project in @($config.t3Projects)) {
+        try {
+            $global:LASTEXITCODE = 0
+            $text = & $t3 thread list --project $project --json 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw ($text.Trim() -split "`n")[0] }
+            $ids = @(@($text | ConvertFrom-Json) | ForEach-Object { $_.threadId } | Sort-Object)
+            $signature = $ids -join ','
+            if ($signature -and $seen.ContainsKey($signature)) { "t3 project ${project}: duplicate of $($seen[$signature])"; continue }
+            if ($signature) { $seen[$signature] = $project }
+            "t3 project ${project}: ok ($($ids.Count) threads)"
+        } catch {
+            "t3 project ${project}: error: $($_.Exception.Message)"
+        }
+    }
+}
+
 function Invoke-Status {
     $config = if (Test-Path $configPath) { Get-Content $configPath -Raw | ConvertFrom-Json } else { $null }
     $settings = Read-Settings
@@ -297,6 +345,7 @@ function Invoke-Status {
 
     Write-Output "config: $(if ($config) { "$configPath enabled=$($config.enabled) link=$($config.link)" } else { 'missing' })"
     Write-Output "runner: $(if ($config) { $config.runner } else { 'n/a' })"
+    if ($config) { Get-T3ProjectLines $config }
     foreach ($hookEvent in $hookEvents) {
         $registered = $settings.hooks -and $settings.hooks[$hookEvent] -and (@($settings.hooks[$hookEvent]) | Where-Object { Test-MayorHook $_ })
         Write-Output "hook ${hookEvent}: $(if ($registered) { 'registered' } else { 'not registered' })"

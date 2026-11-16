@@ -18,7 +18,8 @@ import (
 // isolate points the Mayor's home-folder state at a temp folder and fails any external command that a test did not stub.
 func isolate(t *testing.T) {
 	t.Helper()
-	realState, realClaude, realExec, realNow := stateDir, claudeDir, execCmd, now
+	realState, realClaude, realExec, realNow, realLook := stateDir, claudeDir, execCmd, now, lookPath
+	lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
 	home := t.TempDir()
 	claudeDir = func() string { return filepath.Join(home, ".claude") }
 	stateDir = func() string { return filepath.Join(claudeDir(), "state", "jmayor") }
@@ -26,7 +27,9 @@ func isolate(t *testing.T) {
 		t.Errorf("unexpected command %s %v", name, args)
 		return nil, os.ErrInvalid
 	}
-	t.Cleanup(func() { stateDir, claudeDir, execCmd, now = realState, realClaude, realExec, realNow })
+	t.Cleanup(func() {
+		stateDir, claudeDir, execCmd, now, lookPath = realState, realClaude, realExec, realNow, realLook
+	})
 }
 
 func writeConfig(t *testing.T, root string, cfg map[string]any) {
@@ -64,6 +67,50 @@ func TestConfigDefaultsAndBOM(t *testing.T) {
 	cfg := loadConfig(root)
 	if !cfg.Enabled || cfg.Runner != "claude" || cfg.StallDays != 3 || cfg.RetentionDays != 30 || cfg.T3Command != "t3" || cfg.OrphanIdleHours != 20 || cfg.MaxOrphansPerRun != 10 {
 		t.Fatalf("defaults: %+v", cfg)
+	}
+}
+
+func TestRunnerDefaultsToT3OnlyWhenTheT3CommandExists(t *testing.T) {
+	isolate(t)
+	var looked []string
+	for _, tc := range []struct {
+		config    string
+		t3Exists  bool
+		want      string
+		lookedFor string
+	}{
+		{`{"enabled": true}`, true, "t3", "t3"},
+		{`{"enabled": true}`, false, "claude", "t3"},
+		{`{"enabled": true, "runner": ""}`, false, "claude", "t3"},
+		{`{"enabled": true, "runner": "other"}`, false, "claude", "t3"},
+		{`{"enabled": true, "runner": "other", "t3Command": "my-t3"}`, true, "t3", "my-t3"},
+		{`{"enabled": true, "runner": "claude"}`, true, "claude", ""},
+		{`{"enabled": true, "runner": "t3"}`, false, "t3", ""},
+	} {
+		root := t.TempDir()
+		os.MkdirAll(mayorPath(root), 0o755)
+		os.WriteFile(mayorPath(root, "config.json"), []byte(tc.config), 0o644)
+		looked = nil
+		lookPath = func(name string) (string, error) {
+			looked = append(looked, name)
+			if tc.t3Exists {
+				return name, nil
+			}
+			return "", exec.ErrNotFound
+		}
+		if got := loadConfig(root).Runner; got != tc.want {
+			t.Errorf("%s with t3 present=%v: runner %q, want %q", tc.config, tc.t3Exists, got, tc.want)
+		}
+		if tc.lookedFor == "" && len(looked) != 0 || tc.lookedFor != "" && strings.Join(looked, " ") != tc.lookedFor {
+			t.Errorf("%s: looked for %v, want %q", tc.config, looked, tc.lookedFor)
+		}
+	}
+}
+
+func TestAbsentConfigIsDisabledWithoutAssumingT3(t *testing.T) {
+	isolate(t)
+	if cfg := loadConfig(t.TempDir()); cfg.Enabled || cfg.Runner != "claude" {
+		t.Fatalf("config: %+v", cfg)
 	}
 }
 

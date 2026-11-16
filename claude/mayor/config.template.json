@@ -1,7 +1,6 @@
 {
   "enabled": false,
   "link": true,
-  "runner": "t3",
   "claudeCommand": "claude",
   "t3Command": "t3",
   "t3Projects": [],
