@@ -853,6 +853,24 @@ func TestInstallSkipsTheCopyOntoTheRunningProgram(t *testing.T) {
 	}
 }
 
+func keepRunning(t *testing.T, program string) (stop func()) {
+	t.Helper()
+	proc := exec.Command(program, "sleep")
+	if err := proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	stop = func() {
+		if !stopped {
+			stopped = true
+			proc.Process.Kill()
+			proc.Wait()
+		}
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
 func TestInstallReplacesAProgramThatIsRunningOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("only Windows refuses to overwrite a running program")
@@ -866,19 +884,7 @@ func TestInstallReplacesAProgramThatIsRunningOnWindows(t *testing.T) {
 	if err := os.WriteFile(target, []byte(running), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	proc := exec.Command(target, "sleep")
-	if err := proc.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stopped := false
-	stop := func() {
-		if !stopped {
-			stopped = true
-			proc.Process.Kill()
-			proc.Wait()
-		}
-	}
-	t.Cleanup(stop)
+	stop := keepRunning(t, target)
 	executablePath = func() (string, error) { return fakeProgram(t, false), nil }
 
 	sb.mustRun(t, "install", "runner=t3")
@@ -1722,17 +1728,55 @@ func TestRemoveRenamesTheRunningJmayorOnWindows(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")
 	running := filepath.Join(sb.home, "bin", "jmayor.exe")
+	stop := keepRunning(t, running)
 	executablePath = func() (string, error) { return running, nil }
 
 	out := sb.mustRun(t, "remove")
 
-	if pathExists(running) || !pathExists(running+".old") || !strings.Contains(out, "cannot delete itself") {
+	if pathExists(running) || !pathExists(running+".old") || !strings.Contains(out, "in use and cannot be deleted") {
 		t.Fatalf("output:\n%s", out)
 	}
+	stop()
 	executablePath = func() (string, error) { return fakeProgram(t, true), nil }
 	sb.mustRun(t, "remove")
 	if pathExists(running + ".old") {
 		t.Fatal("the next run must delete jmayor.exe.old")
+	}
+}
+
+func TestRemoveFinishesEverythingElseWhenJmayorIsInUse(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows cannot delete a program in use")
+	}
+	sb := newSandbox(t)
+	sb.writeSettings(t, userSettingsFixture)
+	sb.mustRun(t, "install", "runner=claude")
+	sb.editConfig(t, func(cfg map[string]any) { cfg["enabled"] = true })
+	board := filepath.Join(sb.root, "BOARD.md")
+	writeFiles(t, map[string]string{board: "# board"})
+	inUse := filepath.Join(sb.home, "bin", "jmayor.exe")
+	keepRunning(t, inUse)
+
+	out, err := sb.run("remove")
+
+	if err != nil {
+		t.Fatalf("remove must exit 0 when jmayor.exe is in use: %v\n%s", err, out)
+	}
+	if pathExists(inUse) || !pathExists(inUse+".old") || !strings.Contains(out, "in use") {
+		t.Fatalf("jmayor.exe must be renamed to .old with a line saying so:\n%s", out)
+	}
+	for _, gone := range []string{board, sb.guardPath(), filepath.Join(sb.home, "mayor")} {
+		if pathExists(gone) {
+			t.Errorf("%s was not deleted", gone)
+		}
+	}
+	var cfg mayorConfig
+	readInto(t, sb.configPath(), &cfg)
+	if cfg.Enabled {
+		t.Error("enabled must be false")
+	}
+	if got := readText(t, sb.settingsPath()); got != userSettingsFixture {
+		t.Errorf("the hooks were not removed:\n%s", got)
 	}
 }
 

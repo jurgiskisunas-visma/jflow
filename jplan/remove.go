@@ -28,10 +28,6 @@ func (s *setup) remove() error {
 	if err != nil {
 		return err
 	}
-	exe, err := executablePath()
-	if err != nil {
-		return fmt.Errorf("locate the running program: %w", err)
-	}
 	if !s.dry {
 		removeStaleBinaries(s.bin)
 	}
@@ -42,13 +38,19 @@ func (s *setup) remove() error {
 	if err := s.removeHooks(settings, unhooked, hooksChanged); err != nil {
 		return err
 	}
-	if err := s.removeFiles(exe); err != nil {
+	if err := s.restoreJplan(); err != nil {
 		return err
 	}
 	if err := s.disableConfig(config); err != nil {
 		return err
 	}
+	if err := s.removeFiles(); err != nil {
+		return err
+	}
 	if err := s.purgeData(purged); err != nil {
+		return err
+	}
+	if err := s.removeJmayor(); err != nil {
 		return err
 	}
 	s.say("")
@@ -115,20 +117,14 @@ func (s *setup) removeHooks(before settingsFile, after orderedObject, changed bo
 	})
 }
 
-func (s *setup) removeFiles(exe string) error {
+func (s *setup) removeFiles() error {
 	s.step("Files")
-	for _, path := range []string{s.guardFile, s.mayorHome} {
+	for _, path := range []string{s.guardFile, s.mayorHome, filepath.Join(s.root, "BOARD.md")} {
 		if err := s.deletePath(path); err != nil {
 			return err
 		}
 	}
-	if err := s.removeJmayor(exe); err != nil {
-		return err
-	}
-	if err := s.deletePath(filepath.Join(s.root, "BOARD.md")); err != nil {
-		return err
-	}
-	return s.restoreJplan()
+	return nil
 }
 
 func (s *setup) deletePath(path string) error {
@@ -144,23 +140,32 @@ func (s *setup) deletePath(path string) error {
 	})
 }
 
-// A running .exe cannot be deleted on Windows but can be renamed; the next install or remove deletes the .old file.
-func (s *setup) removeJmayor(exe string) error {
-	if runtime.GOOS != "windows" || !pathExists(s.jmayor) || !samePath(exe, s.jmayor) {
-		return s.deletePath(s.jmayor)
+// A program in use cannot be deleted on Windows but can be renamed; the next install or remove deletes the .old file.
+func (s *setup) removeJmayor() error {
+	if !pathExists(s.jmayor) {
+		return nil
 	}
-	old := s.jmayor + ".old"
-	return s.do("rename the running "+s.jmayor+" to "+old, func() error {
-		os.Remove(old)
-		if err := os.Rename(s.jmayor, old); err != nil {
+	return s.do("delete "+s.jmayor, func() error {
+		err := os.Remove(s.jmayor)
+		if err == nil {
+			s.say("deleted  %s", s.jmayor)
+			return nil
+		}
+		if runtime.GOOS != "windows" {
 			return err
 		}
-		s.say("renamed  %s to %s: the running program cannot delete itself", s.jmayor, old)
+		old := s.jmayor + ".old"
+		os.Remove(old)
+		if renameErr := os.Rename(s.jmayor, old); renameErr != nil {
+			return errors.Join(err, renameErr)
+		}
+		s.say("renamed  %s to %s: the program is in use and cannot be deleted", s.jmayor, old)
 		return nil
 	})
 }
 
 func (s *setup) restoreJplan() error {
+	s.step("jplan")
 	kept := filepath.Join(s.backups, filepath.Base(s.jplan))
 	if !pathExists(kept) {
 		return nil
