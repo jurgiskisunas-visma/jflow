@@ -32,7 +32,7 @@ const usage = `jplan - task ledger
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
-  jplan hook                                  Claude Code hook entry point: reads the event JSON on stdin
+  jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
