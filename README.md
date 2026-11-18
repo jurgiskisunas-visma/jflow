@@ -77,6 +77,8 @@ In Claude Code: `/jflow PROJ-123`, or `/jflow investigate <question>`. A project
 
 ## Mayor
 
+How to install it, the daily look, a sample board and what lands in the inbox are in [docs/mayor.md](docs/mayor.md); the exact rules of each part follow here.
+
 Opt-in and off by default: with no `<planning root>/_mayor/config.json`, or `"enabled": false`, `jplan` behaves as before. When enabled it joins the ledger, GitHub, T3 Code threads and Claude sessions. The sensors spend no tokens; only the daily run below does. Install copies the program that runs it twice: as `jmayor` for everything the Mayor runs (hooks, scheduled tasks, guard) and as `jplan` for session linking, so a `jplan` rebuilt from `main` loses only the linking and nothing errors.
 
 - `jmayor hook` records every Claude session (SessionStart and Stop, which stay silent on any payload) under `~/.claude/state/jmayor`; `jplan new|set|event` inside a session adds the session id and T3 thread id to the task.
