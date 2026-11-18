@@ -4,6 +4,60 @@ An agentic development workflow for Claude Code: a task ledger (`jplan`), a pipe
 
 Runs on Windows, macOS and Linux. The idea, the build log and the improvement paths are in [docs/how-it-works.md](docs/how-it-works.md).
 
+## Why
+
+Mining five weeks of the owner's own Claude sessions (to 2026-11-11) gave three numbers. Each one became a part of the design.
+
+| Finding | What it showed | The part that answers it |
+|---|---|---|
+| 65% of all weighted tokens sat in nine chat sessions older than a week | The task lived in the chat | The ledger: state in files, one task per session |
+| "What's left?" was asked 17 times | Nobody, human or agent, knew the state | A status and a `next` line per task: `jplan ls` |
+| 15 stray PR approvals from one prompt | Nothing stood between the agent and the outside | Gates in hooks and scripts, not in prompts |
+
+## The idea
+
+The agent writes the code. You decide twice: once at the plan, before anything is written, and once at the evidence, before anything is merged. Between those two points nothing depends on the agent remembering an instruction. Every gate is a hook or a script.
+
+## How one task moves
+
+```mermaid
+flowchart LR
+    I[Intake] --> P[Plan]
+    P --> G1{{Plan gate: you}}
+    G1 --> B[Implement]
+    B --> V[Verify]
+    V --> R[Review by risk]
+    R -->|findings, max 3 rounds| B
+    R --> T[Validate]
+    T --> D[Draft PR]
+    D --> G2{{Evidence gate: you}}
+    G2 --> C[Close]
+    C --> M[Improve]
+```
+
+| Stop | Ledger status | What happens |
+|---|---|---|
+| Intake | `todo` | The task gets a folder in the ledger |
+| Plan | `active` | The planner reads the code and writes `plan.md` |
+| **Plan gate** | `waiting` | The task does not move until you approve the plan |
+| Implement, Verify, Review | `active` | Code in a worktree, the project's own build and tests, review at a depth that follows risk. Findings go back to Implement, three rounds at most |
+| Validate, Draft PR | `active`, then `review` | A check on a running stack, then a draft PR |
+| **Evidence gate** | `waiting` | You read the evidence before the PR leaves draft |
+| Close, Improve | `done` | After merge the task closes. Improve reads the statistics across tasks and proposes one change to the workflow |
+
+Every stop writes its state to the ledger (`task.json`, `plan.md`, `evidence/`, `handoff.md`), so a fresh session picks the task up from the files alone.
+
+## Many tasks at once
+
+One task is easy to hold in your head. In practice several run at once, each in its own thread, and each stops at a different gate. `jplan ls` lists every open task with its status and what it waits for.
+
+The Mayor is an opt-in overseer for exactly this: a small program that the OS scheduler starts every 10 minutes, at zero tokens, to join GitHub, threads, sessions and the ledger into one board and an inbox. It is on trial on branch `trial/jmayor` and is not part of `main` until the trial has passed.
+
+## Measured so far
+
+- First task through `/jflow`: a CI run for a pull request went from 36 to 41 minutes down to 18m31s, with the same 8,163 tests.
+- The ledger tool takes 25 ms per call, against 343 to 538 ms for the PowerShell script it replaced. That is cheap enough to update after every stage.
+
 ## New machine
 
 1. Install Claude Code and sign in.
@@ -77,7 +131,59 @@ In Claude Code: `/jflow PROJ-123`, or `/jflow investigate <question>`. A project
 
 ## Mayor
 
-How to install it, the daily look, a sample board and what lands in the inbox are in [docs/mayor.md](docs/mayor.md); the exact rules of each part follow here.
+The Mayor watches every task at once and tells you which one waits for you. How to install it, the daily look, a sample board and what lands in the inbox are in [docs/mayor.md](docs/mayor.md).
+
+```mermaid
+flowchart LR
+    GH[GitHub] --> S
+    T3[T3 threads] --> S
+    CS[Claude sessions] -->|hook| S
+    L[Ledger] --> S
+    S[sync: every 10 min, 0 tokens] --> B[BOARD.md: the whole picture]
+    S --> X[Inbox: only what changed]
+    S --> D[Daily run: one Sonnet session, sandboxed]
+    D --> B
+    D --> X
+```
+
+### Crons watch, models act
+
+| Part | When | Cost | What it does |
+|---|---|---|---|
+| Hook | Every session start and stop | 41 ms at the 95th percentile, no tokens | One record per Claude session. A session that touches the ledger is linked to its task. One that never does is an orphan |
+| Sync | Every 10 minutes | No tokens | Polls GitHub and the threads, joins them with the ledger, rewrites the board, raises an inbox item only on a change |
+| Daily run | 09:30 on working days | One fresh Sonnet session | Judges only what the sensors cannot, and writes a digest of at most 120 words |
+
+There is no model on every tick, because a fresh session spends 66 to 72 thousand input tokens before it does any work (measured on ten local transcripts).
+
+### Sessions that never became a task
+
+Not every session needs a task, and the Mayor does not force one. After 20 idle hours the daily run reads the last lines of the session once and gives one verdict:
+
+| Verdict | Meaning | Result |
+|---|---|---|
+| `nothing` | Answered or finished | Recorded, not shown |
+| `idea` | A thought worth keeping | One sentence in `IDEAS.md`, with a link back to the session |
+| `unfinished` | Open PR, unpushed commits or stated next steps | Inbox item |
+| `waiting-on-owner` | The session ended on a question | Inbox item "Waiting on you: ..." |
+
+The verdict is stored with the session's last change, so a session is read again only when it changes.
+
+### What the Mayor cannot do
+
+- **Act outside its folder.** A hook denies every tool call except reading its own prompt files and one `jmayor` command from a fixed list. No `git`, no `gh`, no edits, no MCP servers, no plugins.
+- **Run unguarded.** Without a guard stamp from the last two minutes there is no run. A guard that failed to load stops everything.
+- **Change the workflow.** It files a proposal with evidence. You apply it or dismiss it.
+
+### The pipeline reviews itself
+
+Every sync computes eight metrics from the ledger, for free: gate failures, rework rounds, stalled tasks, missed runs, the Mayor's own token use and others. A model looks only when one of them passes its limit. The daily run then reads the tasks behind the number and proposes one change to the generator: a hook first, then a skill, then a note. The change is applied only after your yes, and proposed for removal when the number did not drop in ten more tasks.
+
+### Not proven yet
+
+The Mayor has not run for real. Review before its first run led to 30 fixes (14 and 9 from two full rounds, 7 from the review of the Go setup port), among them a guard that failed open. A trial of 10 working days decides whether it merges. Its pass criteria include a token budget, zero outbound actions and correct orphan verdicts.
+
+### Exact rules of each part
 
 Opt-in and off by default: with no `<planning root>/_mayor/config.json`, or `"enabled": false`, `jplan` behaves as before. When enabled it joins the ledger, GitHub, T3 Code threads and Claude sessions. The sensors spend no tokens; only the daily run below does. Install copies the program that runs it twice: as `jmayor` for everything the Mayor runs (hooks, scheduled tasks, guard) and as `jplan` for session linking, so a `jplan` rebuilt from `main` loses only the linking and nothing errors.
 
