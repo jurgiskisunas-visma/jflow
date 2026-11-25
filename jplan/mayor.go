@@ -759,6 +759,9 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 			return err
 		}
 		st.LastRun, st.ReportedThrough, st.Reconciled = &run, st.BriefedThrough, nil
+		if st.ImproveBriefed != "" {
+			st.ImproveWeek = st.ImproveBriefed
+		}
 		if err := writeJSON(mayorPath(root, "state.json"), st); err != nil {
 			return err
 		}
@@ -830,8 +833,12 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 		return err
 	}
 	text, printedThrough := renderBrief(in)
-	if printedThrough > in.state.BriefedThrough {
-		if err := markBriefed(root, printedThrough); err != nil {
+	improve := ""
+	if week := isoWeekLabel(now()); strings.Contains(text, "\nIMPROVE week="+week+"\n") && in.state.ImproveBriefed != week {
+		improve = week
+	}
+	if printedThrough > in.state.BriefedThrough || improve != "" {
+		if err := markBriefed(root, printedThrough, improve); err != nil {
 			return err
 		}
 	}
@@ -840,13 +847,16 @@ func cmdBrief(root string, args []string, out io.Writer) error {
 }
 
 // The done line acknowledges what the brief printed, not what the inbox holds by then.
-func markBriefed(root string, through int) error {
+func markBriefed(root string, through int, improveWeek string) error {
 	return withLock(root, func() error {
 		var st mayorState
 		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		st.BriefedThrough = max(st.BriefedThrough, through)
+		if improveWeek != "" {
+			st.ImproveBriefed = improveWeek
+		}
 		return writeJSON(mayorPath(root, "state.json"), st)
 	})
 }
@@ -858,6 +868,7 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 	week := isoWeekLabel(now())
 	var unfiled []healthMetric
 	trips := 0
+	improve := false
 	for _, m := range computeHealth(in) {
 		if !m.tripped {
 			continue
@@ -865,11 +876,15 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 		trips++
 		if !in.inbox.hasKey("health:" + m.name + ":" + week) {
 			unfiled = append(unfiled, m)
+			improve = improve || (m.name == patternMetric && in.state.ImproveWeek != week)
 		}
 	}
 	tripped := trippedLines(unfiled)
 
 	var body strings.Builder
+	if improve {
+		body.WriteString(improveSection(in, week))
+	}
 	if n := len(in.state.Reconciled); n > 0 {
 		fmt.Fprintf(&body, "RECONCILED (%d closed)\n", n)
 		for _, line := range in.state.Reconciled {
@@ -907,6 +922,28 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 		}
 	}
 	return head + freshness + cut + health, printedThrough
+}
+
+const improveInstruction = "Improve is owed for the pattern classes below; this section replaces the self-review for " + patternMetric + ". " +
+	"Name the common cause of each pattern class in one line. " +
+	"When a common cause exists, propose exactly one change to the generator - a hook or script, a skill, a project profile, a project-notes line, in that order of preference - " +
+	"as one inbox item with the evidence (task keys, notes): jmayor inbox add health key=health:" + patternMetric + ":%s title=\"<the common cause>\" detail=\"<task keys, notes, the one change>\". " +
+	"When no common cause exists, say so in the digest and propose nothing. Never apply a change. " +
+	"A lesson from one task or one repository's quirk goes to project notes, not to a skill.\n"
+
+// The instruction comes first so that a cut brief loses evidence lines, never the instruction.
+func improveSection(in healthInput, week string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "IMPROVE week=%s\n"+improveInstruction, week, week)
+	for _, p := range unaddressedPatterns(in) {
+		fmt.Fprintf(&b, "- %s (%d tasks): %s\n", plainText(p.class, 60), len(p.tasks), p.keys())
+		for _, t := range p.tasks {
+			for _, e := range t.events {
+				fmt.Fprintf(&b, "  - %s %s <<<%s>>>\n", t.key, day(e.at), plainText(e.note, 300))
+			}
+		}
+	}
+	return b.String()
 }
 
 func syncLines(st mayorState) string {

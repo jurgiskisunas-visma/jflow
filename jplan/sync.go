@@ -97,6 +97,7 @@ type verdict struct {
 // a source that never answered, or was off at the previous run, is only baselined on its first good poll.
 // BriefedThrough and ReportedThrough are inbox item ids: the highest one the brief printed, and the one the last done line acknowledged.
 // Reconciled lists the tasks the daily run closed since the last done line.
+// ImproveBriefed and ImproveWeek are ISO weeks: the one whose Improve section the brief printed, and the one a done line acknowledged.
 type mayorState struct {
 	SyncedAt        string                       `json:"syncedAt"`
 	T3PolledAt      string                       `json:"t3PolledAt,omitempty"`
@@ -113,6 +114,8 @@ type mayorState struct {
 	Reconciled      []string                     `json:"reconciled,omitempty"`
 	BriefedThrough  int                          `json:"briefedThrough,omitempty"`
 	ReportedThrough int                          `json:"reportedThrough,omitempty"`
+	ImproveBriefed  string                       `json:"improveBriefed,omitempty"`
+	ImproveWeek     string                       `json:"improveWeek,omitempty"`
 }
 
 type condition struct{ id, key, kind, title, link string }
@@ -201,7 +204,8 @@ func (r *syncRun) run() error {
 	r.sessions = loadSessions()
 	readJSON(mayorPath(r.root, "state.json"), &r.prev)
 	r.st = mayorState{SyncedAt: stamp(), Sources: map[string]sourceState{}, Conditions: map[string]map[string]string{}, LastRun: r.prev.LastRun, LastPrune: r.prev.LastPrune,
-		Reconciled: r.prev.Reconciled, BriefedThrough: r.prev.BriefedThrough, ReportedThrough: r.prev.ReportedThrough}
+		Reconciled: r.prev.Reconciled, BriefedThrough: r.prev.BriefedThrough, ReportedThrough: r.prev.ReportedThrough,
+		ImproveBriefed: r.prev.ImproveBriefed, ImproveWeek: r.prev.ImproveWeek}
 
 	r.pollGitHub()
 	r.pollT3()

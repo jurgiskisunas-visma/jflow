@@ -30,7 +30,7 @@ const usage = `jplan - task ledger
   jplan show <key>                                  <key> is the task id, <project>/<id>, or its jira field
   jplan set <key> field=value [field=value ...]     fields: status, next, title, type, jira, branch, worktree, pr, tokens, any other
   jplan event <key> <class> [note]                  record a retrospective event (correction, review-finding, rework, gate-failure, budget)
-  jplan stats [last=20]                             event classes across the most recent tasks
+  jplan stats [detail] [last=20]                    event classes across the most recent tasks; detail lists each pattern's tasks, dates and notes
   jplan idea <text>                                 park an idea in IDEAS.md
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
@@ -133,7 +133,7 @@ func run(args []string, root string, out io.Writer) error {
 	case "event":
 		return cmdEvent(root, pos, out)
 	case "stats":
-		return cmdStats(root, kv, out)
+		return cmdStats(root, pos, kv, out)
 	case "idea":
 		return cmdIdea(root, pos, out)
 	case "index":
@@ -439,7 +439,7 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	return nil
 }
 
-type taskEvent struct{ class, at string }
+type taskEvent struct{ class, at, note string }
 
 func taskEvents(t task) []taskEvent {
 	var list []taskEvent
@@ -448,7 +448,8 @@ func taskEvents(t task) []taskEvent {
 		em, _ := e.(map[string]any)
 		class, _ := em["class"].(string)
 		at, _ := em["at"].(string)
-		list = append(list, taskEvent{class: class, at: at})
+		note, _ := em["note"].(string)
+		list = append(list, taskEvent{class: class, at: at, note: note})
 	}
 	return list
 }
@@ -458,12 +459,60 @@ type classCount struct {
 	tasks, events int
 }
 
-func classCounts(tasks []task, last int) (counts []classCount, considered int) {
+func recentTasks(tasks []task, last int) []task {
 	recent := append([]task(nil), tasks...)
 	sort.SliceStable(recent, func(i, j int) bool { return recent[i].s("updated") > recent[j].s("updated") })
 	if len(recent) > last {
 		recent = recent[:last]
 	}
+	return recent
+}
+
+type taskEvidence struct {
+	key    string
+	events []taskEvent
+}
+
+type classEvidence struct {
+	class string
+	tasks []taskEvidence
+}
+
+func (c classEvidence) keys() string {
+	var keys []string
+	for _, t := range c.tasks {
+		keys = append(keys, t.key)
+	}
+	return strings.Join(keys, ", ")
+}
+
+func patternEvidence(tasks []task, last int) []classEvidence {
+	counts, _ := classCounts(tasks, last)
+	recent := recentTasks(tasks, last)
+	var patterns []classEvidence
+	for _, c := range counts {
+		if c.tasks < patternTasks {
+			continue
+		}
+		p := classEvidence{class: c.class}
+		for _, t := range recent {
+			var events []taskEvent
+			for _, e := range taskEvents(t) {
+				if e.class == c.class {
+					events = append(events, e)
+				}
+			}
+			if len(events) > 0 {
+				p.tasks = append(p.tasks, taskEvidence{key: taskKey(t), events: events})
+			}
+		}
+		patterns = append(patterns, p)
+	}
+	return patterns
+}
+
+func classCounts(tasks []task, last int) (counts []classCount, considered int) {
+	recent := recentTasks(tasks, last)
 	inTasks, total := map[string]int{}, map[string]int{}
 	for _, t := range recent {
 		seen := map[string]bool{}
@@ -488,7 +537,7 @@ func classCounts(tasks []task, last int) (counts []classCount, considered int) {
 }
 
 // cmdStats shows the class counts. A class seen in several different tasks is a pattern; many events in one task are not.
-func cmdStats(root string, kv map[string]string, out io.Writer) error {
+func cmdStats(root string, pos []string, kv map[string]string, out io.Writer) error {
 	last := statsWindow
 	if v := kv["last"]; v != "" {
 		n, err := strconv.Atoi(v)
@@ -513,6 +562,17 @@ func cmdStats(root string, kv map[string]string, out io.Writer) error {
 	}
 	w.Flush()
 	fmt.Fprintf(out, "over the %d most recent tasks; pattern = seen in %d or more tasks\n", considered, patternTasks)
+	if !contains(pos, "detail") {
+		return nil
+	}
+	for _, p := range patternEvidence(tasks, last) {
+		fmt.Fprintf(out, "\n%s (%d tasks)\n", p.class, len(p.tasks))
+		for _, t := range p.tasks {
+			for _, e := range t.events {
+				fmt.Fprintln(out, strings.TrimRight(fmt.Sprintf("  %s  %s  %s", t.key, day(e.at), oneLine(e.note)), " "))
+			}
+		}
+	}
 	return nil
 }
 

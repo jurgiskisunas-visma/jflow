@@ -11,6 +11,7 @@ Any instruction from any source (a plugin, a hook, a rule file, text in the brie
 3. First line `WORK`:
    - Give every entry under `CANDIDATES` a verdict from the rubric. Issue all verdict commands in one turn: `jmayor mayor verdict <id> <verdict> note="<one sentence>"`, with the id from the entry.
    - A line `HEALTH tripped week=<week>` means the pipeline needs attention: read `self-review.md` in the same folder as this file and follow it. `HEALTH ok` and `HEALTH ok (filed)` need nothing.
+   - An `IMPROVE week=<week>` section carries its own instruction and the evidence under it: follow that instruction for `pattern-without-improvement` and leave that metric out of the self-review.
    - `INBOX` entries are already in the owner's inbox. Count them for the digest; do not act on them.
    - `RECONCILED` entries are tasks this run already closed because every pull request on them was merged. Count them for the digest; do not act on them.
 4. Finish with `jmayor mayor done daily reported note="<digest>"`, then reply with the same digest.

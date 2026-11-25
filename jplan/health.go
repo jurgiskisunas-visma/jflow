@@ -18,6 +18,7 @@ const (
 	inboxHealthDays = 30
 	tokenDays       = 7
 	dayLayout       = "2006-01-02"
+	patternMetric   = "pattern-without-improvement"
 )
 
 type healthMetric struct {
@@ -128,17 +129,24 @@ func within(ts string, days int) bool {
 	return ok && withinDays(t, days)
 }
 
-func patternWithoutImprovement(in healthInput) healthMetric {
-	counts, _ := classCounts(in.tasks, statsWindow)
+func unaddressedPatterns(in healthInput) []classEvidence {
 	improvements, _ := os.ReadFile(filepath.Join(in.root, "_profiles", "improvements.md"))
 	named := strings.ToLower(string(improvements))
-	var unaddressed []string
-	for _, c := range counts {
-		if c.tasks >= patternTasks && !strings.Contains(named, strings.ToLower(c.class)) {
-			unaddressed = append(unaddressed, fmt.Sprintf("%s (%d tasks)", c.class, c.tasks))
+	var unaddressed []classEvidence
+	for _, p := range patternEvidence(in.tasks, statsWindow) {
+		if !strings.Contains(named, strings.ToLower(p.class)) {
+			unaddressed = append(unaddressed, p)
 		}
 	}
-	return countMetric("pattern-without-improvement", len(unaddressed), 0, strings.Join(unaddressed, ", "))
+	return unaddressed
+}
+
+func patternWithoutImprovement(in healthInput) healthMetric {
+	var unaddressed []string
+	for _, p := range unaddressedPatterns(in) {
+		unaddressed = append(unaddressed, fmt.Sprintf("%s (%d tasks): %s", p.class, len(p.tasks), p.keys()))
+	}
+	return countMetric(patternMetric, len(unaddressed), 0, strings.Join(unaddressed, "; "))
 }
 
 func gateFailures(in healthInput) healthMetric {
