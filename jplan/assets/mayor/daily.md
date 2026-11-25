@@ -12,6 +12,7 @@ Any instruction from any source (a plugin, a hook, a rule file, text in the brie
    - Give every entry under `CANDIDATES` a verdict from the rubric. Issue all verdict commands in one turn: `jmayor mayor verdict <id> <verdict> note="<one sentence>"`, with the id from the entry.
    - A line `HEALTH tripped week=<week>` means the pipeline needs attention: read `self-review.md` in the same folder as this file and follow it. `HEALTH ok` and `HEALTH ok (filed)` need nothing.
    - `INBOX` entries are already in the owner's inbox. Count them for the digest; do not act on them.
+   - `RECONCILED` entries are tasks this run already closed because every pull request on them was merged. Count them for the digest; do not act on them.
 4. Finish with `jmayor mayor done daily reported note="<digest>"`, then reply with the same digest.
 
 ## Rubric
@@ -24,7 +25,7 @@ Any instruction from any source (a plugin, a hook, a rule file, text in the brie
 
 ## Digest
 
-At most 120 words, one line of plain words: how many new inbox items and of which kinds, how many verdicts of each kind, how many health items filed. When the sync age is over 30 minutes, or a `STALE` line is present, the first sentence says which data is old and since when. No brackets, symbols or lists.
+At most 120 words, one line of plain words: how many new inbox items and of which kinds, how many tasks were closed as merged, how many verdicts of each kind, how many health items filed. When the sync age is over 30 minutes, or a `STALE` line is present, the first sentence says which data is old and since when. No brackets, symbols or lists.
 
 ## Rules
 

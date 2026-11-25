@@ -34,6 +34,7 @@ const usage = `jplan - task ledger
   jplan idea <text>                                 park an idea in IDEAS.md
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
+  jplan reconcile [apply]                           closes open tasks whose pull requests all merged (dry run without apply)
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
@@ -139,6 +140,8 @@ func run(args []string, root string, out io.Writer) error {
 		return writeIndex(root, out)
 	case "clean":
 		return cmdClean(root, pos, kv, out)
+	case "reconcile":
+		return cmdReconcile(root, pos, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil

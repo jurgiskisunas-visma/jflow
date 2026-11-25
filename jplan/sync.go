@@ -96,6 +96,7 @@ type verdict struct {
 // Conditions holds, per source, the identity and inbox key of every condition seen at the last fresh poll;
 // a source that never answered, or was off at the previous run, is only baselined on its first good poll.
 // BriefedThrough and ReportedThrough are inbox item ids: the highest one the brief printed, and the one the last done line acknowledged.
+// Reconciled lists the tasks the daily run closed since the last done line.
 type mayorState struct {
 	SyncedAt        string                       `json:"syncedAt"`
 	T3PolledAt      string                       `json:"t3PolledAt,omitempty"`
@@ -109,6 +110,7 @@ type mayorState struct {
 	Conditions      map[string]map[string]string `json:"conditions"`
 	LastRun         *runInfo                     `json:"lastRun,omitempty"`
 	LastPrune       string                       `json:"lastPrune,omitempty"`
+	Reconciled      []string                     `json:"reconciled,omitempty"`
 	BriefedThrough  int                          `json:"briefedThrough,omitempty"`
 	ReportedThrough int                          `json:"reportedThrough,omitempty"`
 }
@@ -199,7 +201,7 @@ func (r *syncRun) run() error {
 	r.sessions = loadSessions()
 	readJSON(mayorPath(r.root, "state.json"), &r.prev)
 	r.st = mayorState{SyncedAt: stamp(), Sources: map[string]sourceState{}, Conditions: map[string]map[string]string{}, LastRun: r.prev.LastRun, LastPrune: r.prev.LastPrune,
-		BriefedThrough: r.prev.BriefedThrough, ReportedThrough: r.prev.ReportedThrough}
+		Reconciled: r.prev.Reconciled, BriefedThrough: r.prev.BriefedThrough, ReportedThrough: r.prev.ReportedThrough}
 
 	r.pollGitHub()
 	r.pollT3()

@@ -758,7 +758,7 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		st.LastRun, st.ReportedThrough = &run, st.BriefedThrough
+		st.LastRun, st.ReportedThrough, st.Reconciled = &run, st.BriefedThrough, nil
 		if err := writeJSON(mayorPath(root, "state.json"), st); err != nil {
 			return err
 		}
@@ -776,6 +776,9 @@ func cmdRun(root string, args []string) error {
 	}
 	if err := requireGuard(root); err != nil {
 		return err
+	}
+	if err := reconcileDaily(root); err != nil {
+		return failDaily(root, "reconcile: "+plainText(err.Error(), 200))
 	}
 	if err := cmdSync(root, io.Discard); err != nil {
 		return failDaily(root, "sync: "+plainText(err.Error(), 200))
@@ -867,6 +870,12 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 	tripped := trippedLines(unfiled)
 
 	var body strings.Builder
+	if n := len(in.state.Reconciled); n > 0 {
+		fmt.Fprintf(&body, "RECONCILED (%d closed)\n", n)
+		for _, line := range in.state.Reconciled {
+			body.WriteString("- " + line + "\n")
+		}
+	}
 	if len(news) > 0 {
 		fmt.Fprintf(&body, "INBOX (%d new)\n", len(news))
 		for _, it := range news {
@@ -880,7 +889,7 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 		}
 	}
 	head, health := "NOTHING\n", "HEALTH ok\n"
-	if len(news)+len(candidates)+len(tripped) > 0 {
+	if len(news)+len(candidates)+len(tripped)+len(in.state.Reconciled) > 0 {
 		head = "WORK\n"
 	}
 	switch {
