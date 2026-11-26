@@ -26,12 +26,19 @@ You need a Jira key or a task description. With neither, ask; do not invent a pr
 
 If two reasonable readings lead to materially different implementations, ask the one question that separates them. Otherwise pick the likelier reading, state it as an assumption, continue.
 
+**Depth.** The goal is a deeper plan, not a bigger one. Answer four questions in a line or two each before reading the code, correct them after, and put them at the top of the plan:
+
+1. **Unasked.** What would a senior person in this field (name the role: a payments engineer, a build engineer, an accountant who tests this screen) do here that the ticket does not ask for? Each item is adopted, and then appears in the steps, or declined with the reason. Adopting is not a licence to grow the scope: growth goes under `Scope vs ticket`.
+2. **Raw source.** What is the least-digested material for the decisive facts? The ticket's own repro steps and attachments, the schema with its constraints and indexes, the log, the payload, the telemetry rows, the configuration that is actually installed. `task.md`, an earlier plan, a README and another agent's summary are pointers to sources, not sources. Read the raw one; every claim in the plan traces to it, and what you did not read, say you did not read.
+3. **Method.** Which named technique and tool does the risky part call for?
+4. **Oracle.** What, other than you and the human, will show the result is right?
+
 ## 1. Read the code
 
 - **Read the right code.** Read in the worktree the caller gives you. Given none, check `git -C <repo> branch --show-current` and `git status -sb`: on the default branch and up to date, proceed; otherwise read through `git show origin/<default>:<path>`. A plan written against a feature branch describes code that is not on the default branch.
 - **Both altitudes.** Big picture: which service and layer own the behaviour, how data gets in and out, what is downstream, what is persisted, cached or broadcast, whether there is a tenant or shard dimension. Small picture: the functions that change, their callers, their tests, and the nearest sibling that already solves a similar problem. The plan must look like the code around it.
 - **When something looks odd, read how it got there** (`git log --follow -n 15 -- <file>`, the comments, the earlier ticket) before planning to change it. Odd code often encodes a constraint.
-- **Record the files and line ranges you relied on.** Every claim in the plan traces to something you read. What you did not read, say you did not read.
+- **Record the files and line ranges you relied on.**
 - **Locating may be delegated, judging may not.** With two or more independent questions, launch read-only locator agents in one message (up to four; a cheaper model is fine for locating) with the exact questions and the output shape `path:line - symbol - what it does`. Read what they cite yourself before you rely on it.
 
 ## 2. Form the approach
@@ -72,11 +79,19 @@ Normal, readable prose for a competent reader with zero context. Other people re
 Class: <simple | normal | hard: why>
 # <Ticket key / short title>
 
+## Depth
+Unasked: <item: adopted | declined, why>. Raw source: <what was read>. Method: <technique, tool>.
+
 ## The problem
 Symptom and cause, with evidence: file:line, stack frame, ticket quote.
 
 ## Acceptance criteria
-Observable outcomes that mean done, as a checklist. A grader reads this section alone.
+Observable outcomes that mean done, one line each, each with its oracle:
+- [ ] <outcome> - Oracle: <a test that fails before and passes after | a CI job | the repo's own
+  checker | a query and the rows it must return | the design to compare with | a metric after rollout>
+One criterion per repro path the ticket lists. A control (a guard, a gate, a permission) gets a
+criterion that shows it is in force, not only that it exists. A criterion nothing outside the
+session can show is marked `judgment only`.
 
 ## The approach
 The mechanism of the cause, then the solution in prose. The alternatives and why each
@@ -115,7 +130,7 @@ Left empty; the caller records the human's choice here.
 
 Before returning, read the plan as a hostile reader and confirm:
 
-1. Every claim traces to a file you read or a ticket field you fetched.
+1. Every claim traces to a raw source you read, and every acceptance criterion has an oracle or is marked `judgment only`.
 2. Every finding of step 3 is fixed, accepted or refuted, and the outcome is in the plan.
 3. Nothing contradicts anything else (a common one: "no migration" in the summary, a schema change in the steps), and each step is possible after the one before it.
 4. Every named file, symbol, flag and config key exists (grep) or is marked new.
@@ -128,6 +143,7 @@ Report, briefly; the file is the deliverable, do not paste it:
 - The recommended approach in two or three sentences; the rejected ones, one line each; the options for the human, if any.
 - `Feature flag:` the name, or `none, because <reason>`.
 - `Scope vs ticket:` `same`, or `grew: <what and why>`.
+- `Depth:` the unasked items, adopted or declined, and the criteria marked `judgment only`.
 - The top three risks that survived, and any blocking open question.
 
 ## Re-entry

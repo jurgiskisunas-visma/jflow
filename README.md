@@ -56,7 +56,7 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
 | `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
 | `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
-| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
+| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests. Two more hooks are `jplan usage`: token use per task at Stop, the hand-off notice at 150K tokens of context. |
 | `jplan/` | The ledger tool in Go, with tests |
 | `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
 | `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
@@ -95,7 +95,7 @@ Commit with a message that says why. The Improve step of `/jflow` proposes chang
 
 ## Tested
 
-- Windows 11: full flow in daily use; 64 hook tests, 6 `jplan` tests.
+- Windows 11: full flow in daily use; 64 hook tests, 12 `jplan` tests.
 - Linux (the `mcr.microsoft.com/powershell` container, 2026-11-16): install from scratch including the Go download, a second run with `-PluginSets ato`, `jplan`, the slot lock, the guard as a hook, all 64 hook tests.
 - macOS: not tested. It uses the same code path as Linux, plus Homebrew for tools.
 

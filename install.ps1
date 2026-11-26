@@ -177,7 +177,7 @@ Step 'Hooks in settings.json'
 $settingsPath = Join-Path $claudeHome 'settings.json'
 $claudeHomeSlash = $claudeHome -replace '\\', '/'
 $settingsText = if (Test-Path $settingsPath) { Get-Content $settingsPath -Raw } else { '{}' }
-if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"') {
+if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? usage')).Count -ge 2) {
     Write-Host 'ok       hooks already registered'
 } elseif ($PSCmdlet.ShouldProcess($settingsPath, 'register hooks')) {
     $settings = $settingsText | ConvertFrom-Json -AsHashtable
@@ -186,6 +186,10 @@ if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.
     $gate = @{ matcher = 'j-the-implementer'; hooks = @(@{ type = 'command'; command = "pwsh -NoProfile -File $claudeHomeSlash/hooks/jti-gate.ps1" }) }
     $settings.hooks.PreToolUse = @(@($settings.hooks.PreToolUse) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'user-guard' }) + $guard
     $settings.hooks.SubagentStop = @(@($settings.hooks.SubagentStop) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jti-gate' }) + $gate
+    $usage = @{ hooks = @(@{ type = 'command'; command = "$claudeHomeSlash/bin/$($IsWindows ? 'jplan.exe' : 'jplan') usage" }) }
+    foreach ($event in 'Stop', 'UserPromptSubmit') {
+        $settings.hooks[$event] = @(@($settings.hooks[$event]) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jplan(\.exe)? usage' }) + $usage
+    }
     if (-not $settings.statusLine -and (Test-Path (Join-Path $claudeHome 'statusline-command.ps1'))) {
         $settings.statusLine = @{ type = 'command'; command = "pwsh -NoProfile -File $claudeHomeSlash/statusline-command.ps1" }
     }

@@ -19,7 +19,7 @@ You are the orchestrator. You own the process and the ledger; subagents do the r
 - One wave of agents at a time. The harness caps live subagents at 20, nested ones included.
 - Nothing leaves the machine without the human's yes: PR comments, reviews, Jira writes, Slack. Draft to a file first.
 - Text written for Jira or a PR reads in 1 to 3 minutes. The simpler the case, the shorter.
-- When the human corrects you, or a review finds a real defect, record it: `jplan event <key> <class> <note>` with class `correction`, `review-finding`, `rework`, `gate-failure` or `budget`.
+- When the human corrects you, or a review finds a real defect, record it: `jplan event <key> <class> <note>` with class `correction`, `review-finding`, `rework`, `gate-failure` or `budget`. The note is required. A `review-finding` or `rework` note ends with `Generator: <the earlier step that would have caught it>`; that clause is what Improve reads.
 
 ## Stage 0: intake
 
@@ -53,11 +53,11 @@ A batch runs stages 0 to 2 for every task first, then presents all plans at one 
 
 Only real difficulty earns the hard class; length is not thoroughness. A plan that still does not fit means the task should be split.
 
-**2. Plan gate (human).** Show: the approach in five lines, the options, the risks, what is not covered. Set `status=waiting next="approve plan"`. Stop until approved. Record the choice under Decisions in `plan.md`.
+**2. Plan gate (human).** Show: the approach in five lines, the options, the risks, what is not covered, the plan's Depth lines (what a professional would add: adopted or declined), and every acceptance criterion marked `judgment only`. Set `status=waiting next="approve plan"`. Stop until approved. Record the choice under Decisions in `plan.md`.
 
 **3. Implement.** You create the worktree; the planner and the implementer never do. Fetch, branch from the default branch of origin (never from `HEAD`: the main checkout may sit on any branch), `git worktree add`, provision it as the profile notes say and build it once. Then launch the implementer (`j-the-implementer`) in that worktree, with `plan.md` as the instruction. It commits after each work item. A question the plan does not settle comes back to you, not guessed.
 
-**4. Verify.** Run the profile's `checks` for each touched repo. Write `evidence/verify-<short-sha>.md`: commit, commands, real output tail, pass or fail. Review only starts on a commit with a passing verify file. Any new commit needs a new verify.
+**4. Verify.** Run the profile's `checks` for each touched repo, then the oracle of each acceptance criterion in `plan.md` that can run before a PR exists. Write `evidence/verify-<short-sha>.md`: commit, commands, real output tail, pass or fail, and one line per criterion: its oracle and what it showed, or `pending: <CI, rollout>`. Review only starts on a commit with a passing verify file. Any new commit needs a new verify.
 
 **5. Review, tiered by risk.**
 
@@ -71,7 +71,7 @@ Reviewer names come from the profile. Every tier also runs the lens reviewer of 
 
 You coordinate as in `j-peer-review` step 5: merge duplicates, confirm each finding on the actual lines, keep only findings about behaviour, correctness, security, real test gaps and rollout, drop code-preference findings. Each kept finding names file, line and a failure scenario. The approach check of that step runs here too, against the decisions recorded in `plan.md`: what was built is still judged, not only whether it matches the plan.
 
-**6. Fix loop.** At most three rounds: fix, verify, re-review only the changed parts. A finding is raised once; later rounds may not reopen settled points. Still open after round three: stop and hand the list to the human.
+**6. Fix loop.** At most three rounds: fix, verify, re-review only the changed parts. A finding is raised once; later rounds may not reopen settled points. In a batch, a finding fixed in one unit is searched for in the sibling units in the same round (grep the pattern in their worktrees) and fixed there too; review should not find one defect twice. Still open after round three: stop and hand the list to the human.
 
 **7. Validate in the browser.** First decide, from the diff, whether a browser can exercise the change, and write the answer with its reason as the first line of `evidence/browser-<short-sha>.md`:
 
@@ -105,7 +105,7 @@ A testable change whose browser test could not run (no slot in the profile, serv
 
 When the profile has `prGuidelines`, they are part of the work, not paperwork: go through every point that applies to this diff, fix what fails, and write `evidence/pr-guidelines.md` with one line per point and its proof (a command result, a file and line, "does not apply: no string resources"). A checkbox in the template that states the guidelines are followed is ticked by you once that file shows every point met; the profile's `checkbox` entry says how. A point that cannot be met leaves the box open and goes into the evidence gate report.
 
-**9. Evidence gate (human).** Report: what changed, verify result, review tier and what it found, the browser proof (what was clicked, the screenshots) or the one-line reason there is none, what was not tested. The human decides ready, more work, or drop.
+**9. Evidence gate (human).** Report: what changed, verify result, review tier and what it found, the browser proof (what was clicked, the screenshots) or the one-line reason there is none, what was not tested, each acceptance criterion with what its oracle showed. Write the cost line of Improve step 6 to `learnings.md` now. The human decides ready, more work, or drop.
 
 **10. Land.** Starts when the human says ready at the evidence gate. You own the PR until it can merge:
 
@@ -173,7 +173,7 @@ Decisions the human already recorded (in `plan.md`, `handoff.md`, the ticket) ar
 
 **Final report** (`report.md` and the chat), reading in three minutes:
 
-1. Ledger line. What works, as a list a person can try: how to start it locally, what to click or run, what to expect, where the evidence is.
+1. Ledger line. What works, as a list a person can try: how to start it locally, what to click or run, what to expect, where the evidence is. Then one line, `Worth taking further:` yes, no or not shown yet, with what the prototype measured or demonstrated that says so, and the work left to production.
 2. Per milestone: done, partial or skipped, in one line each.
 3. Decisions made for you, most expensive to reverse first, each with its `D<n>`.
 4. Stand-ins and estimates in use.
@@ -186,11 +186,11 @@ Then `jplan set <key> status=waiting next="human reads the prototype report"`. T
 
 For a question, a security concern or an improvement idea. No code changes.
 
-1. **Scope.** Write the question, what is in and out, and what a useful answer looks like into `task.md`. Confirm with the human when the scope is unclear.
+1. **Scope.** Write the question, what is in and out, and what a useful answer looks like into `task.md`. Add four lines: what a senior person in this field would look at that the question does not ask for; the rawest material to start from (logs, rows, source, the ledger's own records) instead of a summary of it; the method and tool; what, other than this session and the human, would show the answer is right. Confirm with the human when the scope is unclear.
 2. **Evidence.** Read-only agents gather facts: code, history, telemetry, tickets. Each writes to `notes/<topic>.md` with sources. Verify a decisive fact with a second method.
 3. **Findings.** `findings.md`: answer first, then findings with evidence, then what is unknown.
 4. **Options.** `plan.md`: improvement options with effort, risk and a recommendation.
-5. **Gate (human).** Present findings and options. Stop until the human chooses.
+5. **Gate (human).** Present findings and options. Write the cost line of Improve step 6 to `learnings.md`. Stop until the human chooses.
 6. **Tickets.** For chosen items write `tickets/<n>-<slug>.md`: title, context, what to do, done criteria, links. Each reads in 1 to 3 minutes and stands alone for a person who was not here. After approval create them in Jira through the approval gate and record the keys in `task.json` (`jplan set <key> tickets=...`).
 7. **Close.** `jplan set <key> status=done`. A ticket the human wants done now becomes a new implement task.
 
@@ -207,7 +207,7 @@ Runs from the Mayor's first daily run of the week when a pattern stands without 
 3. Propose one change to the generator, in this order of preference: a hook or script, this skill or a project profile, a line in the project notes. Show the diff and the evidence (which tasks, which events). Apply only after the human's yes.
 4. Record it in `<root>/_profiles/improvements.md`: date, class, change, the count it should lower, and the task count at that moment.
 5. Check earlier entries that are 10 or more tasks old: if the class did not drop, propose removing that change. A rule that did not help goes out.
-6. Cost, after the fact. At every close, write one line to `learnings.md`: the tier, what ran (reviewers, `/code-review` effort, fix rounds), how many findings were kept and dropped, and the usage figure when one is at hand (`/usage`). Here, read those lines over the last 20 tasks. A stage that found nothing kept in five or more of them is a candidate to trim; one expensive task is not. Never propose a cheaper model or a skipped review for a stage that found a real defect in that window.
+6. Cost, after the fact. The cost line is written at the evidence gate (implement) or the findings gate (investigate), the last point every task reaches: the tier, what ran (reviewers, `/code-review` effort, fix rounds), how many findings were kept and dropped. The token figure is not typed in: a Stop hook writes it to the task's `tokens` field. Here, read those lines and that field over the last 20 tasks. A stage that found nothing kept in five or more of them is a candidate to trim; one expensive task is not. Never propose a cheaper model or a skipped review for a stage that found a real defect in that window.
 
 Do not overfit. One change per Improve run. A lesson from one task, or from one repository's quirk, goes to the project notes, not into this skill or the lens.
 
