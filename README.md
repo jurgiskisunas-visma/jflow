@@ -58,7 +58,7 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
 | `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
 | `jplan/` | The ledger tool in Go, with tests |
-| `sets/ato/claude` | ATO only: `j-crew` and `/jcrew`, `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
+| `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
 | `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
 | `sets/personal/claude` | The owner's status line |
 | `personal/CLAUDE.md` | The owner's own user-level rules; installed only with `-Personal` |

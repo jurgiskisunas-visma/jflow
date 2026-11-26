@@ -9,9 +9,24 @@
   "reviewers": {
     "_note": "No project reviewers mapped yet. Use general-purpose reviewers with the repo's own rules until this is filled in."
   },
+  "confluence": {
+    "homePage": "https://confluence.visma.com/pages/viewpage.action?pageId=62260663",
+    "spaceKey": "VEA",
+    "tool": "confluence-spiris server: confluence_get_content_by_id 62260663 with expand=space gives the space key, then confluence_search_site with that space_key.",
+    "_note": "2026-11-25: home page given by the owner. The space key VEA is assumed; the page lookup timed out twice. Read the key from the home page on first use and correct it here."
+  },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "migration", "sql"],
-  "validationSlots": [],
-  "_slotsNote": "The repo has its own LocalDevSlot scheme (a port offset per slot). Not wired here yet; the local checkout is 537 commits behind and must be updated first.",
+  "validationSlots": [
+    {
+      "name": "localdev",
+      "_note": "2026-11-25: read from docs/local-apps-kestrel.md on origin/master; not yet run through the pipeline. Slots 1 to 9 are for agents, slot 0 is the IDE's. Slot N uses the slot 0 port plus N x 100. Run every command from the root of the task's worktree, which must be on a commit that has Start-LocalApps.ps1.",
+      "acquire": "Take the lowest N from 1 to 9 whose folder .localdev\\slot-N\\ in the worktree and in D:\\Projects\\eaccounting holds no state file and whose Web.Core port 5N50 does not answer. Record it: jplan set <key> slot=N.",
+      "start": ".\\Start-LocalApps.ps1 -Slot N -Build -Apps WebCore,ApiCore,TestTool (add Admintool to log in by hand, PluginApi and CloudPayrollApi for the integration tests). The script waits until every app answers and prints the urls.",
+      "exercise": "UI tests: Visma.eEkonomi.Web.UI.Tests\\RunTests.ps1 -Slot N. By browser, driven with Playwriter: Admintool at http://localhost:5N75, auto-login on a company, which opens Web.Core at http://localhost:5N50; use a browser profile of its own per slot, cookies are not kept apart by port. Integration tests: $env:LocalDevSlot='N', then dotnet test on a Debug build.",
+      "stop": ".\\Stop-LocalApps.ps1 -Slot N",
+      "release": "jplan set <key> slot="
+    }
+  ],
   "rules": [
     "Never resolve a review thread; that is the commenter's call."
   ]

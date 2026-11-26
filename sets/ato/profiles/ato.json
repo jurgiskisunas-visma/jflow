@@ -4,7 +4,46 @@
   "root": "D:\\Projects\\ATO",
   "repos": ["core", "Recon", "taxation", "tna", "common.common", "common.infra", "common.dbfixes"],
   "checks": {
-    "_note": "Per repo: build, lint and test commands. Not filled in yet; until then take them from each repo's CLAUDE.md and record what was run."
+    "_note": "Per repo: backend build, lint and test commands. Not filled in yet; until then take them from each repo's CLAUDE.md and record what was run.",
+    "webapps": {
+      "paths": {
+        "Core.WebApp": "core/src/apps/core.cloudservice/Core.WebApp",
+        "Toolsite": "core/src/apps/toolsite/Core.Tools.WebApp",
+        "AdminTool": "core/src/apps/admintool/AdvisoryTools.AdminTool.Web",
+        "Recon.WebApp": "Recon/Recon.WebApp",
+        "Taxation.WebApp": "taxation/Taxation.WebApp",
+        "TNA.WebApp": "tna/Visma.TransactionAnalysis.WebApp"
+      },
+      "install": "npm ci (Core.WebApp, Toolsite and Recon.WebApp need SPCS_GITHUB_TOKEN from core/build/docker/.env)",
+      "build": "npm run build:dev (runs lint:check, then the development build)",
+      "test": "npm test -- --watch=false",
+      "_note": "2026-11-18: script names read from each package.json. The --watch=false flag is not yet confirmed per app; correct this line after the first run."
+    }
+  },
+  "sources": {
+    "aikido": {
+      "input": "Screenshots of Aikido issues, or nothing: the feed itself is the record.",
+      "confirm": "Call aikido_issues_list (filter by repo_name or severity) and match every screenshot row to an issue id, severity, remediation and SLA date. A row with no match in the feed is reported, not guessed.",
+      "fixUnit": [
+        "open_source in npm: one package across every webapp that has it, one aligned target version, one PR per repo on the same branch name.",
+        "open_source in NuGet: one package across the repos that reference it.",
+        "sast, leaked_secret, iac and the rest: one finding, or one rule in one repo when the fix is the same edit repeated."
+      ],
+      "small": "Fix now, no Jira ticket: a patch or minor bump, or an indirect package pinned through overrides, with no source change; or a code fix under 100 changed lines that touches no sensitivePaths entry and needs no feature flag.",
+      "bigger": "Hand off with a ticket: a direct major bump, any Angular major, a bump that needs source changes, a fix that touches a sensitivePaths entry or changes behaviour (flag needed), a finding with no fixed version, or a leaked secret (rotation is not a code change).",
+      "ticket": {
+        "issueType": "Standalone technical task",
+        "body": "What Aikido reports (issue id, severity, SLA date, link), where it is (repos, apps, files), why it is not a small fix, the proposed fix and what was already tried, done criteria. Reads in 1 to 3 minutes for a person who was not here.",
+        "assignee": "Proposed per ticket at the gate; the human picks. Default is unassigned, not the current user.",
+        "epic": "Ask at the gate. ATO-8 was used for security follow-ups before."
+      },
+      "naming": "A small fix has no ticket: branch aikido-<package-or-rule>-<yyyymmdd>, PR title 'Aikido: <what>', the Aikido issue ids in the PR body.",
+      "plan": "For npm use steps 1 and 2 of ato-maintenance:frontend-package-updates to choose the target version; for NuGet use ato-maintenance:package-updates the same way. Stop there: those skills' own fan-out, wrap-up, PR and bot-watch steps are not used, jflow owns them.",
+      "implement": "npm: one ato-agents:webapp-package-updater per affected app, each in the task's worktree, told the exact target and told to commit its own app folder with explicit paths. Code findings: j-the-implementer as usual.",
+      "verify": "The webapp checks for every touched app, plus proof the finding is gone: `npm ls <package>` showing only fixed versions for a bump, aikido_scan_paths on the touched files for a code finding.",
+      "review": "A diff that only changes package.json, lockfiles or Directory.Packages.props: code reviewer only, no feature-flag reviewer; state in the PR that a dependency bump cannot sit behind a flag. Any source change follows the normal tiers.",
+      "close": "After merge to the default branch, list the feed again and record that the issue is gone. aikido_ignore_issue is an outward write: draft the reason, wait for the human's yes."
+    }
   },
   "reviewers": {
     "code": "ato-agents:code-reviewer",
@@ -12,7 +51,18 @@
     "featureFlag": "ato-agents:feature-flag-reviewer",
     "security": "ato-agents:security-reviewer",
     "architecture": "ato-agents:architect-reviewer",
-    "sceptic": "ato-agents:sceptic-reviewer"
+    "sceptic": "ato-agents:sceptic-reviewer",
+    "performance": "ato-agents:performance-reviewer",
+    "copilotStyle": "ato-agents:copilot-style-reviewer",
+    "consequence": "ato-agents:consequence-reviewer"
+  },
+  "jiraNote": {
+    "technicalTester": "Robin",
+    "_note": "2026-11-25: a ticket a business analyst can test through the UI gets a note written for the analyst; a technical one that Robin takes gets a technical note; nothing to test by hand gets no note."
+  },
+  "confluence": {
+    "spaceKey": "ATO",
+    "tool": "The ato-workflow:confluence-lookup skill, or confluence_search_site of the confluence-spiris server with space_key ATO."
   },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "tenant", "shard", "migration", "sql", "saga", "bicep"],
   "validationSlots": [

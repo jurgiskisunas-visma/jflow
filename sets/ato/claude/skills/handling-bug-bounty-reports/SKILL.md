@@ -27,38 +27,18 @@ If it is unclear, ask which stage rather than guessing.
 
 - **Validation**: run it. Read-only.
 - **The decide step**: agree with the user first whether the case is worth working on. Do not create the ATO case before that.
-- **ATO case**: create it directly once the decision is made. No draft needed - it is internal.
+- **ATO case**: create it once the decision is made, with no draft round - it is internal. The outbound approval prompt still appears; that is expected.
 - **Every BUB comment**: draft it, show it, do not post until the user says so.
-- **BUB status changes**: apply without asking, but only when the stage clearly calls for it (In Progress at stage 3, Resolved at stage 4).
+- **BUB status changes**: apply with no draft round (the approval prompt still appears), but only when the stage clearly calls for it (In Progress at stage 3, Resolved at stage 4).
 
 ## Keep this skill current
 
-**When the user corrects you on how this work is done, update this file in the same turn.** The point of the skill is that a preference is stated once.
+When the user corrects how bug bounty work is done (a rule contradicted, a draft rejected for shape or tone, a judgement overruled, a new fixed value), update this file in the same turn and say in one line what changed.
 
-Signals that a correction just happened:
-
-- A rule here is contradicted ("the tiers are different", "that field should be empty")
-- A draft is rejected for its shape, length or tone ("too long", "too much", "simpler")
-- A judgement is overruled ("that risk is low, not worth it", "this is overkill")
-- A new fixed value appears (a field, a link type, a status, an epic)
-- The user explains why something was wrong - the reason matters more than the correction
-
-**Before editing, apply one test: will this apply to the next report too?**
-
-- Yes, it is a standing rule → update this file.
-- No, it is specific to this one case → do not write it down.
-
-How to edit:
-
-- Change the line that was wrong. Do not append a second rule next to it that says the opposite.
-- Write the rule, and the reason when the reason is what makes it usable.
-- Put it in the section it belongs to. Do not start a "notes" or "updates" pile at the end.
-- Keep the file about the same size. If a section grows past its usefulness, tighten it rather than letting the skill spread.
+- Test first: will this apply to the next report too? A correction about one case, or about a code fix, is not written here.
+- Change the line that was wrong, in the section it belongs to. Do not append an opposite rule or start a notes pile; keep the file about the same size.
+- A case that exposes a trap this skill does not cover (a policy lever, a Jira field, a wording constraint) is added the same way.
 - If the correction removes something the user asked for earlier, ask before deleting it.
-
-Then say in one line what was updated. Do not narrate more than that.
-
-Only do this when the correction is about **how bug bounty work is done**. Corrections about a specific code fix belong in the ATO case, not here.
 
 ---
 
@@ -289,20 +269,3 @@ This matters most when one ATO case covers several BUB cases. Each BUB case gets
 - Findings we made that the researcher did not report - that is handing over free findings
 - Internal ticket keys, file paths, branch names, feature flag names
 - Anything about how our infrastructure is built
-
-## Common mistakes
-
-| Mistake | Do this instead |
-|---|---|
-| Proposing `Informative` or `Out of scope` as a severity | They are closing states. Propose a tier, or propose closing. |
-| Scoring with CVSS | BUB uses the class table plus impact. |
-| Accepting the report's impact claim | Check cross-tenant reachability yourself. It is usually not reachable. |
-| Rejecting a report because one claim is wrong | Split it. Confirm and refute each claim separately. |
-| Opening one ATO case per BUB case | Group by root cause. Two reports on the same handler are one case. |
-| Writing a long ATO description | Problem, repro, fix, criteria. Nothing else. |
-| Asking for translation of a backend string | Check first whether it reaches the UI at all. |
-| Resolving the BUB case when the PR merges | Wait until it is on Stage. |
-
-## Self-improvement
-
-If a BUB case exposes a rule or trap this skill does not cover - a policy lever, a Jira field, a wording constraint - add it here in the same session (per `friction-to-skill`). Next report should not rediscover it.
