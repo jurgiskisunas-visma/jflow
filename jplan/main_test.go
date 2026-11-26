@@ -91,8 +91,16 @@ func TestUnknownFieldsSurviveAndEventsCount(t *testing.T) {
 		pp(t, root, "new", "p", id)
 		pp(t, root, "event", id, "correction", "scope too wide")
 	}
-	pp(t, root, "event", "A", "rework")
-	pp(t, root, "event", "A", "rework")
+	pp(t, root, "event", "A", "rework", "tests rewritten")
+	pp(t, root, "event", "A", "rework", "tests rewritten again")
+	for _, args := range [][]string{{"event", "A", "rework"}, {"event", "A", "rework", " "}, {"stats", "detial"}} {
+		if err := run(args, root, &bytes.Buffer{}); err == nil {
+			t.Fatalf("pp %v must fail", args)
+		}
+	}
+	if detail := pp(t, root, "stats", "detail"); !strings.Contains(detail, "p/B  "+time.Now().Format("2006-01-02")+"  scope too wide") || strings.Contains(detail, "tests rewritten") {
+		t.Fatalf("detail lists the events of pattern classes only:\n%s", detail)
+	}
 	pp(t, root, "set", "A", "custom=kept")
 	pp(t, root, "set", "A", "status=active")
 	if show := pp(t, root, "show", "A"); !strings.Contains(show, `"custom": "kept"`) || !strings.Contains(show, "scope too wide") {
