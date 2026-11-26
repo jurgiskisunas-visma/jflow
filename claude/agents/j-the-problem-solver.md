@@ -88,6 +88,8 @@ with its file set.
 
 ## Feature flag and rollout
 Which flag gates which path. Behaviour with the flag off. Rollback.
+Removal later: every test of the gated code states the flag's value, so that
+removing the flag only deletes the tests of the disabled path.
 
 ## What NOT to do
 The tempting wrong turns and why they are wrong.

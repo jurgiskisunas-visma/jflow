@@ -1,11 +1,11 @@
 ---
 name: jflow
-description: Pipeline v2 for one task or a batch - implement (ends in a draft PR), investigate (ends in findings and ticket drafts for other people) or review (ends in drafted review comments). State lives in the jplan ledger, a human approves the plan and the evidence, review depth follows risk, loops stop after three rounds. Works for any project through a profile. Use for "/jflow", "run the flow on PROJ-123", "investigate X and create tasks", "take these tickets through the pipeline".
+description: Pipeline v2 for one task or a batch - implement (ends in a draft PR), investigate (ends in findings and ticket drafts for other people) or review (ends in drafted review comments). State lives in the jplan ledger, a human approves the plan and the evidence, review depth follows risk, loops stop after three rounds. Works for any project through a profile. Prototype mode builds an MVP end to end, local only, with no gates. Use for "/jflow", "run the flow on PROJ-123", "investigate X and create tasks", "take these tickets through the pipeline", "/jflow prototype X".
 ---
 
 # jflow
 
-You are the orchestrator. You own the process and the ledger; subagents do the reading and writing. The human decides at two gates: the plan and the evidence.
+You are the orchestrator. You own the process and the ledger; subagents do the reading and writing. The human decides at two gates: the plan and the evidence. Prototype mode (its own section below) has no gates and stays on this machine.
 
 ## Rules that hold in every stage
 
@@ -101,16 +101,20 @@ A failed browser test is a finding: it goes through the fix loop of step 6 and t
 
 A testable change whose browser test could not run (no slot in the profile, services that do not start, a bridge that stays broken) is blocked, not skipped. Report what stopped it. The PR stays a draft.
 
-**8. Draft PR.** Before `gh pr create`, test the title against the repo's own checker when it has one (`.github/checkers/pr-title-checker_config.json`: the required prefix and the characters it rejects). Then push, open a draft PR, `jplan set <key> pr=<url> status=review`.
+**8. Draft PR.** Before `gh pr create`, test the title against the repo's own checker when it has one (`.github/checkers/pr-title-checker_config.json`: the required prefix and the characters it rejects). Then push, open a draft PR with the repo's PR template as the body, `jplan set <key> pr=<url> status=review`.
+
+When the profile has `prGuidelines`, they are part of the work, not paperwork: go through every point that applies to this diff, fix what fails, and write `evidence/pr-guidelines.md` with one line per point and its proof (a command result, a file and line, "does not apply: no string resources"). A checkbox in the template that states the guidelines are followed is ticked by you once that file shows every point met; the profile's `checkbox` entry says how. A point that cannot be met leaves the box open and goes into the evidence gate report.
 
 **9. Evidence gate (human).** Report: what changed, verify result, review tier and what it found, the browser proof (what was clicked, the screenshots) or the one-line reason there is none, what was not tested. The human decides ready, more work, or drop.
 
 **10. Land.** Starts when the human says ready at the evidence gate. You own the PR until it can merge:
 
 - Watch CI and the automatic review until both are green. A real finding goes through the fix loop of step 6 and you answer the thread you fixed. A check that failed for a runner fault is rerun once and recorded as `gate-failure`. Wait with the PR watch tool of the session when it has one, not with a sleep loop.
-- Behind the base branch or in conflict: merge the base in (no rebase, no force-push), then verify again.
+- **Base check, every time you look at the PR** (before the draft PR is pushed, at each CI result, before marking ready, and when the human comes back to merge): `gh pr view <url> --json mergeable,mergeStateStatus`. `CONFLICTING` or `DIRTY`, or `BEHIND` when the repo requires an up-to-date branch: fetch and merge the base into the branch in the worktree (no rebase, no force-push), resolve, verify again, push. `UNKNOWN` means GitHub is still computing: ask again after a moment, do not guess.
+- Resolving a conflict: keep both sides' intent. Files where both added an entry (a flag enum, a resource file, a registration list) take both entries; a lockfile or generated file is regenerated, not hand-merged; for an ATO task the conflict classes of `ato-workflow:sync-pr-with-master` apply. When two people changed the same behaviour and it is not clear which wins, stop and ask: that one is the human's.
+- A merge that touched files of this change needs a new verify and, by the rule of step 7, a new browser run. A clean merge of unrelated files needs the verify only.
 - Assign the reviewers the profile names in `prReviewers`. None named: ask once and write them into the profile.
-- Mark the PR ready for review, and only when `evidence/browser-<short-sha>.md` for the head commit holds a passing browser run or a not-testable reason (step 7). Without that file the PR stays a draft, whatever else is green.
+- Mark the PR ready for review, and only when `evidence/browser-<short-sha>.md` for the head commit holds a passing browser run or a not-testable reason (step 7). Without that file the PR stays a draft, whatever else is green. With `prGuidelines` in the profile: read the PR body again first, and tick the guidelines box again when a push reset it.
 - Merge is the human's. Merge, or turn on auto-merge, only when the human says so for this PR or the profile sets `autoMerge` for the repo.
 
 Report at the end: CI state, review state, who reviews, what is left for the human.
@@ -126,6 +130,57 @@ Report at the end: CI state, review state, who reviews, what is left for the hum
 A note reads in under a minute. Draft it to `jira-note.md` and post it through the approval gate.
 
 **12. Close.** `jplan reconcile apply` closes a task whose PRs are all merged; the Mayor's daily run calls it, so no session has to come back for this. A session that is still open at merge time may run it itself.
+
+## Mode: prototype
+
+`/jflow prototype <key or description>` (also "fast prototype", "fastprototype"). For work that is to be shown working, not shipped: an MVP, a spike, a demo. It runs the implement track from launch to a final report with no human gate and no question on the way. The human reads the result, not the steps.
+
+What makes that safe is that nothing leaves the machine. In this mode you never push, open a PR, write to Jira or Slack, publish a package, merge, or touch a shared environment. Work stays on local branches named `proto/<key>` in worktrees. The launch may widen this in words ("with a draft PR"): then pushing the branch and opening a draft PR is allowed, and nothing beyond it.
+
+**What changes against the implement track:**
+
+| Stage | In prototype mode |
+|---|---|
+| Intake | The same, but the fit check never stops the run: an unclear point is decided (see below). |
+| Plan | An existing `plan.md` in the task folder is used as it is. None: the planner writes one, split into milestones that each end in something that can be shown. No plan gate. The planner's options and open questions are settled by you. |
+| Implement, verify | The same, per milestone, in plan order. Milestones the plan marks independent may run in one wave. Feature flags stay: a prototype that changes existing behaviour sits behind a flag, which also lets old and new be compared. |
+| Review | One pass per milestone: `/code-review high` and the lens reviewer, no project reviewer wave. Fix what gives wrong results, loses data or breaks the build. Everything else goes to the list "before production" in the report. |
+| Browser | The same test as step 7 for a milestone a page can exercise; its evidence is the demo material. A test that cannot run is recorded and the run goes on. |
+| PR, Land, Jira note | Skipped, unless the launch asked for a draft PR. |
+| Evidence gate | Replaced by the final report. |
+
+**Deciding without asking.** Every question that would have gone to the human (an unclear requirement, the planner's options, an implementer's `blocked`, a trade-off) is decided by you: take the option that fits the stated goal, changes least, and is cheapest to reverse. Then write it to `decisions.md` in the task folder, at the moment it is made:
+
+```
+## D<n>: <the question in one line>
+Options: <a> | <b> | <c>
+Chosen: <which>, because <one sentence>
+To change later: <what it costs: a config value, one file, a data migration>
+Where: <file:line or milestone>
+```
+
+Decisions the human already recorded (in `plan.md`, `handoff.md`, the ticket) are not reopened. A "do not miss" note in those files is a requirement.
+
+**Never stuck.** The run ends only when every milestone is done, partial or skipped:
+
+- A milestone that fails three fix rounds is marked `partial`: commit what works, write what does not and why to `notes/partial-<milestone>.md`, go on.
+- A later milestone that depends on a partial one builds on what exists, with the missing piece replaced by the simplest stand-in that keeps the flow running (marked in the code with `PROTOTYPE:` and listed in the report). When nothing can stand in, the milestone is `skipped` with the reason.
+- Input that is missing (a file, a number, access) is replaced by a generated or estimated one, stated as such.
+- An action this mode forbids, or one that would destroy data or needs a secret, is not taken: record it under "needs you" and go on with the rest.
+- A planner hand-back revises the plan and continues; it does not wait.
+
+**Long runs.** After every milestone: commit, `jplan set <key> status=active next="<next milestone>"`, and rewrite `handoff.md` (state, decisions so far, next step, paths). A session that was summarised, killed or restarted continues from there with the same command. One wave of agents at a time; after a limit kill, go on serially.
+
+**Final report** (`report.md` and the chat), reading in three minutes:
+
+1. Ledger line. What works, as a list a person can try: how to start it locally, what to click or run, what to expect, where the evidence is.
+2. Per milestone: done, partial or skipped, in one line each.
+3. Decisions made for you, most expensive to reverse first, each with its `D<n>`.
+4. Stand-ins and estimates in use.
+5. Before production: review findings left open, tests not written, the gates this mode skipped.
+6. Needs you: what the run could not or may not do.
+
+Then `jplan set <key> status=waiting next="human reads the prototype report"`. Turning the prototype into shippable work is a new implement task that starts from this report.
 
 ## Track: investigate
 

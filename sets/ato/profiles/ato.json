@@ -60,6 +60,11 @@
     "technicalTester": "Robin",
     "_note": "2026-11-25: a ticket a business analyst can test through the UI gets a note written for the analyst; a technical one that Robin takes gets a technical note; nothing to test by hand gets no note."
   },
+  "flagRemoval": {
+    "author": "svc-ato",
+    "headPrefix": "claude/remove-flag-",
+    "_note": "2026-11-26: PRs opened by the workflow .github/workflows/claude-remove-flag.yml, title '<ATO key> Remove feature flag <name>'. Seen on core#9676. The PR body states that the enabled path was kept after confirmed rollout."
+  },
   "confluence": {
     "spaceKey": "ATO",
     "tool": "The ato-workflow:confluence-lookup skill, or confluence_search_site of the confluence-spiris server with space_key ATO."
