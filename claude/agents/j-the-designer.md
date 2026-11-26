@@ -41,6 +41,10 @@ In `<task folder>/design/`:
 
 Look at your own render before you report. Drive each state once. Then run these checks and fix in one batch: squint (with detail blurred, is the order of importance still readable); the skeleton (with the words removed, does the structure still say what each part is); the fiftieth use (what becomes annoying). Remove one thing from each variant.
 
+**The detector.** Then run the slop detector on the file: `npx --yes impeccable detect --json <path to options.html>`. It is deterministic: 62 rules, no model. Exit code 2 means findings, 1 means the file could not be scanned. Fix each finding, or list it in `design.md` with the reason it stays. In `system` and `system-bold`, a finding the design system itself causes (its typeface, a token value) is listed, not fixed. A clean scan is a floor, not proof. The command cannot run: say so in the report.
+
+**Skills.** When the session lists them, load them before you design: `frontend-design` in `modern` mode; `emil-design-eng` and `animate` whenever something moves, and `review-animations` on the result; `web-design-guidelines` as the last pass over the render. Where a skill and this file disagree, this file wins in `system` and `system-bold`, and the design system wins over both.
+
 You do not name a favourite. The planner reads `design.md` and decides whether and where an option is used.
 
 ## 3. `system-bold`: braver, inside the rules

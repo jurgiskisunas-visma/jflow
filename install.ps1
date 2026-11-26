@@ -110,6 +110,18 @@ if (-not $SkipPlugins) {
             if ($LASTEXITCODE -ne 0) { $problems.Add("plugin $p not installed") }
         }
     }
+    # Skills published outside a plugin marketplace come through the skills CLI.
+    foreach ($entry in $manifest.skills | Where-Object { $sets -contains $_.set }) {
+        $missing = @($entry.skills | Where-Object { -not (Test-Path (Join-Path $claudeHome "skills/$_/SKILL.md")) })
+        if (-not $missing) { Write-Host "ok       skills $($entry.source)"; continue }
+        if (-not (Get-Command npx -ErrorAction SilentlyContinue)) { $problems.Add("skills $($entry.source) not installed: npx missing"); continue }
+        if ($PSCmdlet.ShouldProcess("$($entry.source): $($missing -join ', ')", 'npx skills add')) {
+            $skillArgs = @('--yes', 'skills@latest', 'add', $entry.source, '-g', '-a', 'claude-code', '--copy', '-y') + ($missing | ForEach-Object { '-s'; $_ })
+            npx @skillArgs 2>&1 | Select-Object -Last 1 | Write-Host
+            $still = @($missing | Where-Object { -not (Test-Path (Join-Path $claudeHome "skills/$_/SKILL.md")) })
+            if ($still) { $problems.Add("skills $($entry.source) not installed: $($still -join ', ')") }
+        }
+    }
 }
 
 Step 'Claude files'
