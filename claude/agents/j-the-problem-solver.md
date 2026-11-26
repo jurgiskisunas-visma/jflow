@@ -33,6 +33,8 @@ If two reasonable readings lead to materially different implementations, ask the
 3. **Method.** Which named technique and tool does the risky part call for?
 4. **Oracle.** What, other than you and the human, will show the result is right?
 
+**Design.** Decide whether the task needs design options from `j-the-designer`, and write one line in the Depth block: `Design: needed: <which screen or part>` when the task adds or reshapes something a person looks at and more than one sound layout exists; otherwise `Design: not needed: <reason>` (no screen, a copy of an existing pattern, a fix inside a given design, a ticket that comes with a design). You do not launch the designer; the caller does. When the caller gives you a `design.md`, read it and the screenshots, and replace the line with `Design: <variant name> for <where>, because <reason>`, or `Design: none used, because <reason>`. You may take parts of two variants; name them. Check each variant's cost against the real components before choosing, and write the steps for the chosen one.
+
 ## 1. Read the code
 
 - **Read the right code.** Read in the worktree the caller gives you. Given none, check `git -C <repo> branch --show-current` and `git status -sb`: on the default branch and up to date, proceed; otherwise read through `git show origin/<default>:<path>`. A plan written against a feature branch describes code that is not on the default branch.
@@ -81,6 +83,7 @@ Class: <simple | normal | hard: why>
 
 ## Depth
 Unasked: <item: adopted | declined, why>. Raw source: <what was read>. Method: <technique, tool>.
+Design: <needed: which screen | not needed: reason | variant chosen and where | none used, why>.
 
 ## The problem
 Symptom and cause, with evidence: file:line, stack frame, ticket quote.

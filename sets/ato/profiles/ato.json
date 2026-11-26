@@ -65,6 +65,11 @@
     "headPrefix": "claude/remove-flag-",
     "_note": "2026-11-26: PRs opened by the workflow .github/workflows/claude-remove-flag.yml, title '<ATO key> Remove feature flag <name>'. Seen on core#9676. The PR body states that the enabled path was kept after confirmed rollout."
   },
+  "design": {
+    "system": "Spiris Design System 2.7",
+    "notes": "ato.design.md",
+    "_note": "Normal look for every ATO screen. j-the-designer runs in mode system; system-bold when the owner asks for more. Owner rule, 2026-11-26."
+  },
   "confluence": {
     "spaceKey": "ATO",
     "tool": "The ato-workflow:confluence-lookup skill, or confluence_search_site of the confluence-spiris server with space_key ATO."

@@ -54,12 +54,12 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/skills/jflow` | Pipeline v2: implement, investigate and review tracks |
 | `claude/skills/j-peer-review` | Review of a colleague's PR: inbox scope, risk tier, the owner's lens (`lens.md`), drafted comments, gate, posting. `/jpeerreview` |
 | `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
-| `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
+| `claude/agents` | JTPS (planner, `j-the-problem-solver`), JTI (implementer, `j-the-implementer`) and JTD (designer, `j-the-designer`: UI options as an HTML prototype and screenshots, in the project's design system, the same system used more bravely, or a modern look where there is no system) |
 | `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
 | `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests. Two more hooks are `jplan usage`: token use per task at Stop, the hand-off notice at 150K tokens of context. |
 | `jplan/` | The ledger tool in Go, with tests |
 | `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
-| `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
+| `sets/<set>/profiles` | That project's profile (`<project>.json`), notes (`<project>.md`) and design system notes (`<project>.design.md`, named by the profile's `design` entry); seeds for the planning root |
 | `sets/personal/claude` | The owner's status line |
 | `personal/CLAUDE.md` | The owner's own user-level rules; installed only with `-Personal` |
 | `plugins.json` | Marketplaces, plugins and tools in sets: `core`, `ato`, `eaccounting`, `personal` |

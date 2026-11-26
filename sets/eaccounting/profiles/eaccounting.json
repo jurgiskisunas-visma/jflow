@@ -9,6 +9,11 @@
   "reviewers": {
     "_note": "No project reviewers mapped yet. Use general-purpose reviewers with the repo's own rules until this is filled in."
   },
+  "design": {
+    "system": "Spiris Design System 2.7 (Web) and 3.0 (React.Components, Admintool)",
+    "notes": "eaccounting.design.md",
+    "_note": "Normal look for every eAccounting screen. j-the-designer runs in mode system; system-bold when the owner asks for more. Owner rule, 2026-11-26."
+  },
   "confluence": {
     "homePage": "https://confluence.visma.com/pages/viewpage.action?pageId=62260663",
     "spaceKey": "VEA",
