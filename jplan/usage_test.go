@@ -27,6 +27,23 @@ func hookSession(t *testing.T, lines ...string) (home, transcriptPath string) {
 	return home, transcriptPath
 }
 
+func setHandoffTokens(t *testing.T, home string, tokens int) {
+	t.Helper()
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	if err := os.WriteFile(filepath.Join(home, ".claude", "jflow.json"), []byte(fmt.Sprintf(`{"handoffTokens":%d}`, tokens)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPromptWithoutAConfiguredLimitNeverAsksForAHandoff(t *testing.T) {
+	root := t.TempDir()
+	pp(t, root, "new", "p", "T-1")
+	_, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 900000, "Ledger: p/T-1 - x"))
+	if out := fire(t, root, "UserPromptSubmit", path); out != "" {
+		t.Fatalf("the gate is off unless handoffTokens is set: %s", out)
+	}
+}
+
 func fire(t *testing.T, root, event, transcriptPath string) string {
 	t.Helper()
 	stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"s1","transcript_path":%q,"hook_event_name":%q}`, transcriptPath, event))
@@ -92,6 +109,7 @@ func TestPromptAsksForAHandoffOncePerStepAboveTheLimit(t *testing.T) {
 	root := t.TempDir()
 	pp(t, root, "new", "p", "T-1")
 	home, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 100000, "Ledger: p/T-1 - x"))
+	setHandoffTokens(t, home, 150000)
 	grow := func(id string, read int) {
 		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 		f.WriteString(assistantLine(id, 10, 100, 1000, read, "work") + "\n")
@@ -129,7 +147,8 @@ func TestPromptAsksForAHandoffOncePerStepAboveTheLimit(t *testing.T) {
 
 func TestPromptWithoutALedgerTaskSaysSo(t *testing.T) {
 	root := t.TempDir()
-	_, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 200000, "no task here"))
+	home, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 200000, "no task here"))
+	setHandoffTokens(t, home, 150000)
 	if out := fire(t, root, "UserPromptSubmit", path); !strings.Contains(out, "names no ledger task") {
 		t.Fatalf("no task, no path: %s", out)
 	}

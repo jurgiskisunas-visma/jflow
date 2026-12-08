@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	handoffDefault = 150000
+	// Off by default: the owner keeps the main session going and keeps subagent contexts small instead.
+	handoffDefault = 0
 	handoffStep    = 50000
 )
 
