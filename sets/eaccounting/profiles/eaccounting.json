@@ -9,9 +9,52 @@
   "reviewers": {
     "_note": "No project reviewers mapped yet. Use general-purpose reviewers with the repo's own rules until this is filled in."
   },
+  "design": {
+    "system": "Spiris Design System 2.7 (Web) and 3.0 (React.Components, Admintool)",
+    "notes": "eaccounting.design.md",
+    "_note": "Normal look for every eAccounting screen. j-the-designer runs in mode system; system-bold when the owner asks for more. Owner rule, 2026-11-26."
+  },
+  "confluence": {
+    "homePage": "https://confluence.visma.com/pages/viewpage.action?pageId=62260663",
+    "spaceKey": "VEA",
+    "tool": "confluence-spiris server: confluence_get_content_by_id 62260663 with expand=space gives the space key, then confluence_search_site with that space_key.",
+    "_note": "2026-11-25: home page given by the owner. The space key VEA is assumed; the page lookup timed out twice. Read the key from the home page on first use and correct it here."
+  },
+  "prGuidelines": {
+    "source": "https://github.com/Visma-eAccounting/eaccounting/wiki/Pull-Requests (private; read it with: git clone --depth 1 https://github.com/Visma-eAccounting/eaccounting.wiki.git, file Pull-Requests.md)",
+    "_note": "2026-11-26: read in full on this date. Read the page again when its last commit is newer than this date, and correct the points below.",
+    "title": "VEA-<number>: <summary>, or <type>(VEA-<number>): <summary> with type feat, fix, chore, docs, style, refactor, perf, test, build, ci or revert. The check .github/workflows/pr-title-check.yaml runs once the PR is not a draft.",
+    "beforeThePr": [
+      "New files are formatted to the repo's .editorconfig. Existing files are reformatted only when the change in them is small.",
+      "No new build warnings or errors, and no new ESLint errors from the change.",
+      "The base branch is merged in, so the branch is up to date when the PR is created."
+    ],
+    "thePr": [
+      "Open as a draft with no reviewers.",
+      "Before ready for review: CI finished, all unit tests pass, the self-review is done.",
+      "New code is covered by tests, edge cases included (zero, null, min and max), not only the happy path.",
+      "A change to logic is behind a feature flag or a minor flag, or the PR says why not.",
+      "At least one named person is added as reviewer besides the automatic team; the aim is two approvals. For a flag removal by someone other than the flag's implementer, add that implementer.",
+      "Keep it small; a task too big to review is split.",
+      "Commit messages say what was done. A commit that answers a review comment describes the change, never 'pr comments'.",
+      "A description is added when the title does not make the change clear.",
+      "New string resources are prefixed with '+' and follow the resource naming convention.",
+      "Database: constraint naming convention, primitive column types (no money), at most 20 to 30 columns per table, DTO attributes aligned with the table."
+    ],
+    "checkbox": "The PR body keeps the template's Baseline checklist (.github/pull_request_template.md). Tick '- [x] This pull request follows the guidelines in [pull requests]...' when every point above that applies is verified against the diff and written to evidence/pr-guidelines.md with its proof. A point that fails is fixed first; one that cannot be met leaves the box open and is reported. Never tick 'I am NOT confident that my changes are correct'; when the flow is not confident, say so at the evidence gate. The checklist check fails the PR while the first box is open, and a workflow can rewrite the body on push: read the body again after each push and tick the box again when it was reset. Owner rule, 2026-11-26."
+  },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "migration", "sql"],
-  "validationSlots": [],
-  "_slotsNote": "The repo has its own LocalDevSlot scheme (a port offset per slot). Not wired here yet; the local checkout is 537 commits behind and must be updated first.",
+  "validationSlots": [
+    {
+      "name": "localdev",
+      "_note": "2026-11-25: read from docs/local-apps-kestrel.md on origin/master; not yet run through the pipeline. Slots 1 to 9 are for agents, slot 0 is the IDE's. Slot N uses the slot 0 port plus N x 100. Run every command from the root of the task's worktree, which must be on a commit that has Start-LocalApps.ps1.",
+      "acquire": "Take the lowest N from 1 to 9 whose folder .localdev\\slot-N\\ in the worktree and in D:\\Projects\\eaccounting holds no state file and whose Web.Core port 5N50 does not answer. Record it: jplan set <key> slot=N.",
+      "start": ".\\Start-LocalApps.ps1 -Slot N -Build -Apps WebCore,ApiCore,TestTool (add Admintool to log in by hand, PluginApi and CloudPayrollApi for the integration tests). The script waits until every app answers and prints the urls.",
+      "exercise": "UI tests: Visma.eEkonomi.Web.UI.Tests\\RunTests.ps1 -Slot N. By browser, driven with Playwriter: Admintool at http://localhost:5N75, auto-login on a company, which opens Web.Core at http://localhost:5N50; use a browser profile of its own per slot, cookies are not kept apart by port. Integration tests: $env:LocalDevSlot='N', then dotnet test on a Debug build.",
+      "stop": ".\\Stop-LocalApps.ps1 -Slot N",
+      "release": "jplan set <key> slot="
+    }
+  ],
   "rules": [
     "Never resolve a review thread; that is the commenter's call."
   ]

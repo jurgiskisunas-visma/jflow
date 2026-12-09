@@ -72,6 +72,10 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - Outbound gate, live check: `gh pr comment --help` in a T3 session ran without being blocked. Whether a prompt was shown is not visible to the agent, so the gate's value depends on the client's permission mode.
 - Seen and not fixed: the plan was 1,600 words plus a 5 KB appendix against a 1,500 limit; `tokens` was never recorded on the task; a workflow that pushes images was reviewed at the light tier because the tier follows line count and `sensitivePaths` has no entry for CI workflows.
 
+### 2026-12-08: no size limit for the main session
+
+- In a batch peer review of four PRs, the 150K context gate stopped the main session twice. The owner's ruling: the main session keeps going; only subagent contexts are kept small. The `jplan usage` gate is now off by default (`handoffDefault = 0`) and fires only when `handoffTokens` is set in `~/.claude/jflow.json`. `jflow-rules.md` says the main session has no size limit; the hand-off file stays for tasks paused for the day.
+
 ## 6. Improvement paths
 
 - Measure first: tokens and wall time per task, review passes per ticket, findings accepted against findings raised.

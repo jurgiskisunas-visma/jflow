@@ -30,7 +30,7 @@ Go is needed only to build `jplan`, and the installer gets it: `winget` on Windo
 
 | Command | For | Result |
 |---|---|---|
-| `install.ps1` | anyone | The flow, `jplan`, hooks, the `core` plugins (`superpowers`, `context7`). Your `~/.claude/CLAUDE.md` is kept; one line is added that imports `jflow-rules.md`. |
+| `install.ps1` | anyone | The flow, `jplan`, hooks, the `core` plugins (`superpowers`, `context7`, `frontend-design`). Your `~/.claude/CLAUDE.md` is kept; one line is added that imports `jflow-rules.md`. |
 | `install.ps1 -PluginSets ato` | ATO developers | The same, plus the ATO marketplace, its plugins, the ATO-only skills, the ATO seed profile and `node`, `dotnet`, `az`. Needs access to the private marketplace. |
 | `install.ps1 -Personal` | the owner | Every set, and `personal/CLAUDE.md` replaces `~/.claude/CLAUDE.md` (the old file is backed up). |
 
@@ -54,15 +54,15 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/skills/jflow` | Pipeline v2: implement, investigate and review tracks |
 | `claude/skills/j-peer-review` | Review of a colleague's PR: inbox scope, risk tier, the owner's lens (`lens.md`), drafted comments, gate, posting. `/jpeerreview` |
 | `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
-| `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
+| `claude/agents` | JTPS (planner, `j-the-problem-solver`), JTI (implementer, `j-the-implementer`) and JTD (designer, `j-the-designer`: UI options as an HTML prototype and screenshots, in the project's design system, the same system used more bravely, or a modern look where there is no system) |
 | `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
-| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
+| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests. Two more hooks are `jplan usage`: token use per task at Stop, the hand-off notice, off unless `handoffTokens` is set in `~/.claude/jflow.json`. |
 | `jplan/` | The ledger tool in Go, with tests |
-| `sets/ato/claude` | ATO only: `j-crew` and `/jcrew`, `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
-| `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
+| `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
+| `sets/<set>/profiles` | That project's profile (`<project>.json`), notes (`<project>.md`) and design system notes (`<project>.design.md`, named by the profile's `design` entry); seeds for the planning root |
 | `sets/personal/claude` | The owner's status line |
 | `personal/CLAUDE.md` | The owner's own user-level rules; installed only with `-Personal` |
-| `plugins.json` | Marketplaces, plugins and tools in sets: `core`, `ato`, `eaccounting`, `personal` |
+| `plugins.json` | Marketplaces, plugins, skills from outside a marketplace (installed with `npx skills`) and tools, in sets: `core`, `ato`, `eaccounting`, `personal` |
 | `docs/` | How it works, build log, improvement paths |
 
 ## Daily use
@@ -95,7 +95,7 @@ Commit with a message that says why. The Improve step of `/jflow` proposes chang
 
 ## Tested
 
-- Windows 11: full flow in daily use; 64 hook tests, 6 `jplan` tests.
+- Windows 11: full flow in daily use; 64 hook tests, 12 `jplan` tests.
 - Linux (the `mcr.microsoft.com/powershell` container, 2026-11-16): install from scratch including the Go download, a second run with `-PluginSets ato`, `jplan`, the slot lock, the guard as a hook, all 64 hook tests.
 - macOS: not tested. It uses the same code path as Linux, plus Homebrew for tools.
 

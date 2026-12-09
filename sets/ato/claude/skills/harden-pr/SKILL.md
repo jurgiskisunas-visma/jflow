@@ -14,7 +14,7 @@ Converge an existing PR to "no findings" by looping: **review (5 parallel review
 - NOT for a branch with no PR yet — use `ato-workflow:push-pr` first.
 - NOT per-commit. One run = 5 reviewer agents + a fix pass + CI wait, per iteration.
 
-Related: `ato-workflow:pre-pr-review` (broader 7-reviewer one-shot report, no fixing), `ato-workflow:pr-review-resolver` (answers and resolves *human/bot* threads). This skill is the closed loop with self-review as the driver.
+Related: `ato-workflow:pre-pr-review` (broader one-shot report from every reviewer, no fixing), `ato-workflow:pr-review-resolver` (answers and resolves *human/bot* threads). This skill is the closed loop with self-review as the driver.
 
 ## User Input
 
@@ -108,7 +108,7 @@ Role-specific additions to the shared block:
 
 - **correctness**: "For each mutable piece of state the diff introduces or touches, list every write site and every reset site. A write with no reset on some reachable path is a HIGH finding."
 - **flags**: "Output a table: code path | flag | gated? | legacy else-branch present?. Ungated paths are findings even if intentional — the author must justify or bundle."
-- **spec**: fetch the ticket first — `mcp__spiris-jira__jira_issues_get` for `ATO-NNNNN`, or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
+- **spec**: fetch the ticket first — the `jira_issues_get` tool of whichever Jira server is live in the session, for `ATO-NNNNN`, or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
 
 ---
 
