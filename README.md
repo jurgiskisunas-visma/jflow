@@ -54,8 +54,8 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/skills/jflow` | Pipeline v2: implement, investigate and review tracks |
 | `claude/skills/j-peer-review` | Review of a colleague's PR: inbox scope, risk tier, the owner's lens (`lens.md`), drafted comments, gate, posting. `/jpeerreview` |
 | `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
-| `claude/agents` | JTPS (planner, `j-the-problem-solver`), JTI (implementer, `j-the-implementer`) and JTD (designer, `j-the-designer`: UI options as an HTML prototype and screenshots, in the project's design system, the same system used more bravely, or a modern look where there is no system) |
-| `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
+| `claude/agents` | JTPS (planner, `j-the-problem-solver`), JTI (implementer, `j-the-implementer`) and JTD (designer, `j-the-designer`: UI options as an HTML prototype and screenshots, in the project's design system, the same system used more bravely, or a modern look where there is no system) and JTM (muse, `j-the-muse`: one problem through 14 distant lenses, the three simplest surprising ideas against the obvious baseline; the planner calls it when the approach is open, `/jmuse` in conversation) |
+| `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti`, `/jdesign`, `/jmuse` |
 | `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests. Two more hooks are `jplan usage`: token use per task at Stop, the hand-off notice, off unless `handoffTokens` is set in `~/.claude/jflow.json`. |
 | `jplan/` | The ledger tool in Go, with tests |
 | `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |

@@ -45,6 +45,8 @@ If two reasonable readings lead to materially different implementations, ask the
 
 ## 2. Form the approach
 
+**Muse.** When more than one sound approach exists and none is clearly best (a new capability, a design choice, a problem that keeps coming back; not a bug with a known cause), launch `j-the-muse` once before you pick: the problem in five lines, the repo path, the real constraints. Each idea it returns becomes a candidate or is rejected with one line under the rejected approaches. Record `Muse: used, <idea taken or "baseline won">` or `Muse: not used: <reason>` in the Depth block.
+
 Produce at least two candidates. For each: the mechanism in three to five sentences, what it changes, what it leaves alone, the blast radius, the cost of being wrong.
 
 Recommend one and say why the others lost. "Simpler" is not a reason; name the complexity avoided. Where a real choice exists that the human should make, present a **minimal** and a **robust** option with the trade-off; the caller shows them at the plan gate.
@@ -84,6 +86,7 @@ Class: <simple | normal | hard: why>
 ## Depth
 Unasked: <item: adopted | declined, why>. Raw source: <what was read>. Method: <technique, tool>.
 Design: <needed: which screen | not needed: reason | variant chosen and where | none used, why>.
+Muse: <used, idea taken or "baseline won" | not used: reason>.
 
 ## The problem
 Symptom and cause, with evidence: file:line, stack frame, ticket quote.
