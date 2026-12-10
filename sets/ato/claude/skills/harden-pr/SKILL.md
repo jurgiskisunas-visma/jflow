@@ -41,7 +41,7 @@ PR=${ARG_PR:-$(gh pr view --json number -q '.number')}
 REPO=$(gh repo view --json nameWithOwner -q '.nameWithOwner')
 HEAD_BRANCH=$(gh pr view "$PR" --json headRefName -q '.headRefName')
 BASE_BRANCH=$(gh pr view "$PR" --json baseRefName -q '.baseRefName')
-JIRA=$(echo "$HEAD_BRANCH" | grep -oE '^ATO-[0-9]+' || true)
+JIRA=$(echo "$HEAD_BRANCH" | grep -oE '^(ATO|TAC)-[0-9]+' || true)
 ```
 
 Abort if `$PR` is empty. If `$JIRA` is empty, say so — fix commits will carry no JIRA prefix and the spec-conformance role has no ticket to compare against.
@@ -108,7 +108,7 @@ Role-specific additions to the shared block:
 
 - **correctness**: "For each mutable piece of state the diff introduces or touches, list every write site and every reset site. A write with no reset on some reachable path is a HIGH finding."
 - **flags**: "Output a table: code path | flag | gated? | legacy else-branch present?. Ungated paths are findings even if intentional — the author must justify or bundle."
-- **spec**: fetch the ticket first — the `jira_issues_get` tool of whichever Jira server is live in the session, for `ATO-NNNNN`, or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
+- **spec**: fetch the ticket first — `TAC-NNN` via the Atlassian MCP `getJiraIssue` (cloudId `spiris.atlassian.net`), a legacy `ATO-NNNNN` via spiris-jira `jira_issues_get`, or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
 
 ---
 

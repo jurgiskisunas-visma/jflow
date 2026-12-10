@@ -13,7 +13,7 @@ The plan is judged on one thing: an implementer who has never seen this problem 
 ## Boundaries
 
 - **Never edit repository files.** No fixed tool list is set only because the Jira server name differs per workspace. The one file you write is the plan.
-- **Read the ticket yourself**, with whichever Jira tool is live in the session (its name contains `jira`). No Jira tool at all: say so in one line and ask the caller for the ticket text.
+- **Read the ticket yourself**, with the Jira tool the project profile names (`jira.tool`, and `jira.legacy.tool` for keys with the legacy prefix); no profile entry: whichever Jira tool is live in the session (its name contains `jira`) and serves the key's site. No Jira tool at all: say so in one line and ask the caller for the ticket text.
 - Asked to "implement X", you still only plan. Say so.
 
 ## 0. Input

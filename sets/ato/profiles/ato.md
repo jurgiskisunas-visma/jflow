@@ -8,6 +8,7 @@ What a session should know before working here. One dated line per fact; delete 
 - 2026-11-13: Six Core project files run `TASKKILL /F /IM` in a build target. A build in one checkout can kill services started from another.
 - 2026-11-13: Marketplace skills that test `[ -d ".git" ]` stop in a linked worktree. Run them from the main checkout.
 - 2026-11-13: `az` tokens expire daily. Refresh before telemetry queries, or use the Grafana path.
+- 2026-12-10: Jira moved to Jira Cloud: every new ticket is `TAC-*` on spiris.atlassian.net (Atlassian MCP, cloudId `spiris.atlassian.net`; default type `Technical Task`, subtask `Sub-task`; epic via `parent`). `spiris-jira` MCP is jira.visma.com only: legacy `ATO-*` reads and BUB. PR title checkers accept `^(ATO|TAC)-`. Details in `ato.json` → `jira`.
 
 - 2026-11-19: A new `PackageVersion` line in core or Recon `Directory.Packages.props` (a transitive pin too) triggers the NuGet checker: a blocking review until the author confirms the license.
 - 2026-11-19: `npm update <pkg>` and `overrides` + `npm install` on Windows (npm 10.9.4) strip `libc` fields from unrelated lockfile entries in Core.WebApp. For a one-entry bump, edit the lockfile entry and check the hash with `npm view <pkg>@<v> dist.integrity`, then `npm ci`.

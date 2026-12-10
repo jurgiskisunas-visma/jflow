@@ -2,6 +2,7 @@
 param([string]$Script = (Join-Path $PSScriptRoot '../user-guard.ps1'))
 
 $jira = 'mcp__claude_ai_Atlassian_Jira__'
+$cloud = 'mcp__claude_ai_Atlassian_MCP__'
 $slack = 'mcp__claude_ai_Slack__'
 $cases = @(
     @('deny',  'Bash', 'git add -A'),
@@ -62,6 +63,18 @@ $cases = @(
     @('allow', ($jira + 'jira_search_jql'), ''),
     @('allow', ($jira + 'jira_issue_create_preflight'), ''),
     @('allow', ($jira + 'jira_my_issues'), ''),
+    @('ask',   ($cloud + 'createJiraIssue'), ''),
+    @('ask',   ($cloud + 'editJiraIssue'), ''),
+    @('ask',   ($cloud + 'transitionJiraIssue'), ''),
+    @('ask',   ($cloud + 'addOrEditJiraIssueComment'), ''),
+    @('ask',   ($cloud + 'executeWrite'), ''),
+    @('ask',   ($cloud + 'executeDestructive'), ''),
+    @('allow', ($cloud + 'getJiraIssue'), ''),
+    @('allow', ($cloud + 'searchJiraIssuesUsingJql'), ''),
+    @('allow', ($cloud + 'listJiraIssueComments'), ''),
+    @('allow', ($cloud + 'executeRead'), ''),
+    @('allow', ($cloud + 'discover'), ''),
+    @('allow', ($cloud + 'atlassianUserInfo'), ''),
     @('ask',   ($slack + 'slack_send_message'), ''),
     @('ask',   ($slack + 'slack_add_list_record'), ''),
     @('allow', ($slack + 'slack_send_message_draft'), ''),
