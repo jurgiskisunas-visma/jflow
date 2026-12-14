@@ -44,6 +44,8 @@ $cases = @(
     @('ask',   'PowerShell', 'gh pr merge 123 --squash'),
     @('ask',   'Bash', 'gh pr ready https://github.com/o/r/pull/5'),
     @('ask',   'Bash', 'gh pr edit 5 --add-reviewer alice'),
+    @('ask',   'Bash', "gh pr edit 5 \`n  --add-reviewer alice"),
+    @('ask',   'PowerShell', "gh pr edit 5 ```n  --remove-assignee bob"),
     @('allow', 'Bash', 'gh pr edit 5 --body-file body.md'),
     @('ask',   'Bash', 'gh issue comment 5 --body "x"'),
     @('ask',   'Bash', 'gh api repos/o/r/pulls/1/comments -f body=hi'),
