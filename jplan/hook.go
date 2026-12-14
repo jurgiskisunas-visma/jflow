@@ -219,10 +219,10 @@ func checkShell(command string) error {
 	if !ok || len(fields) == 0 {
 		return errors.New("command has an unbalanced quote")
 	}
-	if !isInstalledJmayor(fields[0]) {
-		return fmt.Errorf("%q is not the installed jmayor", fields[0])
+	if !isInstalledJplan(fields[0]) {
+		return fmt.Errorf("%q is not the installed jplan", fields[0])
 	}
-	return checkJmayorArgs(fields[1:])
+	return checkJplanArgs(fields[1:])
 }
 
 func isShellSyntax(r rune) bool {
@@ -254,17 +254,17 @@ func splitFields(command string) ([]string, bool) {
 	return fields, !inQuote
 }
 
-func isInstalledJmayor(command string) bool {
+func isInstalledJplan(command string) bool {
 	if !strings.ContainsAny(command, `/\:`) {
-		return command == "jmayor" || command == "jmayor.exe"
+		return command == "jplan" || command == "jplan.exe"
 	}
 	bin := filepath.Join(claudeDir(), "bin")
-	return samePath(command, filepath.Join(bin, "jmayor")) || samePath(command, filepath.Join(bin, "jmayor.exe"))
+	return samePath(command, filepath.Join(bin, "jplan")) || samePath(command, filepath.Join(bin, "jplan.exe"))
 }
 
-func checkJmayorArgs(args []string) error {
+func checkJplanArgs(args []string) error {
 	if len(args) == 0 {
-		return errors.New("jmayor without a subcommand is not on the allowlist")
+		return errors.New("jplan without a subcommand is not on the allowlist")
 	}
 	allowed := false
 	switch args[0] {
@@ -276,7 +276,7 @@ func checkJmayorArgs(args []string) error {
 		allowed = len(args) == 1 || (len(args) == 2 && args[1] == "all") || args[1] == "add"
 	}
 	if !allowed {
-		return fmt.Errorf("jmayor %s is not on the allowlist", capRunes(oneLine(strings.Join(args[:min(len(args), 2)], " ")), 60))
+		return fmt.Errorf("jplan %s is not on the allowlist",capRunes(oneLine(strings.Join(args[:min(len(args), 2)], " ")), 60))
 	}
 	return nil
 }

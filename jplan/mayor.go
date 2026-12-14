@@ -32,19 +32,20 @@ var (
 )
 
 type mayorConfig struct {
-	Enabled          bool     `json:"enabled"`
-	Link             bool     `json:"link"`
-	Runner           string   `json:"runner"`
-	ClaudeCommand    string   `json:"claudeCommand"`
-	T3Command        string   `json:"t3Command"`
-	T3Projects       []string `json:"t3Projects"`
-	OrphanSince      string   `json:"orphanSince"`
-	OrphanIdleHours  int      `json:"orphanIdleHours"`
-	MaxOrphansPerRun int      `json:"maxOrphansPerRun"`
-	StallDays        int      `json:"stallDays"`
-	RetentionDays    int      `json:"retentionDays"`
-	T3PollMinutes    int      `json:"t3PollMinutes"`
-	IncludeDrafts    bool     `json:"includeDrafts"`
+	Enabled          bool       `json:"enabled"`
+	Link             bool       `json:"link"`
+	Runner           string     `json:"runner"`
+	ClaudeCommand    string     `json:"claudeCommand"`
+	T3Command        string     `json:"t3Command"`
+	T3Projects       []string   `json:"t3Projects"`
+	OrphanSince      string     `json:"orphanSince"`
+	OrphanIdleHours  int        `json:"orphanIdleHours"`
+	MaxOrphansPerRun int        `json:"maxOrphansPerRun"`
+	StallDays        int        `json:"stallDays"`
+	RetentionDays    int        `json:"retentionDays"`
+	T3PollMinutes    int        `json:"t3PollMinutes"`
+	IncludeDrafts    bool       `json:"includeDrafts"`
+	Jobs             []mayorJob `json:"jobs"`
 }
 
 func defaultConfig() mayorConfig {
@@ -605,16 +606,16 @@ func cmdMayor(root string, pos []string, kv map[string]string, out io.Writer) er
 		case "done":
 			return cmdDone(root, pos[1:], kv, out)
 		case "run":
-			return cmdRun(root, pos[1:])
+			return cmdRun(root, pos[1:], out)
 		}
 	}
-	return errors.New("usage: jplan mayor brief daily | verdict <id> <verdict> [note=...] | done daily <nothing|reported> [note=...] | run daily")
+	return errors.New("usage: jplan mayor brief daily | verdict <id> <verdict> [note=...] | done daily <nothing|reported> [note=...] | run daily|jobs")
 }
 
 func requireGuard(root string) error {
 	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return fmt.Errorf("guard file %s is missing; run jmayor setup guard", path)
+		return fmt.Errorf("guard file %s is missing; run jplan setup guard", path)
 	}
 	return nil
 }
@@ -773,13 +774,21 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 	})
 }
 
-func cmdRun(root string, args []string) error {
-	if len(args) != 1 || args[0] != "daily" {
-		return errors.New("usage: jplan mayor run daily")
+// The daily run starts the due jobs after its own model run, whatever that run's outcome.
+func cmdRun(root string, args []string, out io.Writer) error {
+	if len(args) != 1 || (args[0] != "daily" && args[0] != "jobs") {
+		return errors.New("usage: jplan mayor run daily|jobs")
+	}
+	if args[0] == "jobs" {
+		return runJobs(root, out)
 	}
 	if err := requireGuard(root); err != nil {
 		return err
 	}
+	return errors.Join(runDailyModel(root), runJobs(root, out))
+}
+
+func runDailyModel(root string) error {
 	if err := reconcileDaily(root); err != nil {
 		return failDaily(root, "reconcile: "+plainText(err.Error(), 200))
 	}
@@ -927,7 +936,7 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 const improveInstruction = "Improve is owed for the pattern classes below; this section replaces the self-review for " + patternMetric + ". " +
 	"Name the common cause of each pattern class in one line. " +
 	"When a common cause exists, propose exactly one change to the generator - a hook or script, a skill, a project profile, a project-notes line, in that order of preference - " +
-	"as one inbox item with the evidence (task keys, notes): jmayor inbox add health key=health:" + patternMetric + ":%s title=\"<the common cause>\" detail=\"<task keys, notes, the one change>\". " +
+	"as one inbox item with the evidence (task keys, notes): jplan inbox add health key=health:" + patternMetric + ":%s title=\"<the common cause>\" detail=\"<task keys, notes, the one change>\". " +
 	"When no common cause exists, say so in the digest and propose nothing. Never apply a change. " +
 	"A lesson from one task or one repository's quirk goes to project notes, not to a skill.\n"
 
@@ -941,6 +950,12 @@ func improveSection(in healthInput, week string) string {
 			for _, e := range t.events {
 				fmt.Fprintf(&b, "  - %s %s <<<%s>>>\n", t.key, day(e.at), plainText(e.note, 300))
 			}
+		}
+	}
+	if groups, _ := mineTranscripts(7); len(groups) > 0 {
+		b.WriteString("Tool calls that failed and then worked, last 7 days (count, group, failed call, the call that worked):\n")
+		for _, g := range groups[:min(5, len(groups))] {
+			fmt.Fprintf(&b, "- %d %s %s then %s\n", g.count, plainText(g.key, 60), data(g.fail), data(g.success))
 		}
 	}
 	return b.String()

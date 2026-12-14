@@ -226,7 +226,7 @@ func (sb sandbox) path(parts ...string) string {
 }
 
 func (sb sandbox) hookCommand() string {
-	return strings.ReplaceAll(sb.home, `\`, "/") + "/bin/jmayor" + exeSuffix() + " hook"
+	return strings.ReplaceAll(sb.home, `\`, "/") + "/bin/jplan" + exeSuffix() + " hook"
 }
 
 func (sb sandbox) settingsPath() string { return filepath.Join(sb.home, "settings.json") }
@@ -408,6 +408,24 @@ func settingsWithExistingEvents(oldJplan string) string {
       }
     ],
     "SubagentStop": [`, 1)
+}
+
+func TestInstallReplacesOldJmayorEntriesAndKeepsTheCoreJplanEntries(t *testing.T) {
+	sb := newSandbox(t)
+	bin := strings.ReplaceAll(sb.home, `\`, `/`) + "/bin/"
+	sb.writeSettings(t, `{"hooks":{
+  "SessionStart":[{"matcher":"startup|resume","hooks":[{"type":"command","command":"`+bin+`jmayor.exe hook"}]},{"matcher":"compact","hooks":[{"type":"command","command":"`+bin+`jplan.exe card"}]}],
+  "Stop":[{"hooks":[{"type":"command","command":"`+bin+`jmayor.exe hook"}]},{"hooks":[{"type":"command","command":"`+bin+`jplan.exe usage"}]}]}}`)
+
+	sb.mustRun(t, "install", "runner=t3")
+
+	hooks := readSettingsView(t, sb.settingsPath()).Hooks
+	for event, keep := range map[string]string{"SessionStart": bin + "jplan.exe card", "Stop": bin + "jplan.exe usage"} {
+		commands := strings.Join(commandsOf(hooks[event]), "\n")
+		if strings.Contains(commands, "jmayor") || !strings.Contains(commands, sb.hookCommand()) || !strings.Contains(commands, keep) {
+			t.Errorf("%s: %s", event, commands)
+		}
+	}
 }
 
 func TestInstallTwiceLeavesOneMayorEntryPerEvent(t *testing.T) {
@@ -692,7 +710,7 @@ func TestInstallWritesTheEmbeddedPromptsToTheMayorFolder(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")
 
-	for _, name := range []string{"daily.md", "self-review.md"} {
+	for _, name := range append([]string{"daily.md", "self-review.md"}, jobPrompts...) {
 		want, err := readAsset(name)
 		if err != nil {
 			t.Fatal(err)
@@ -701,8 +719,11 @@ func TestInstallWritesTheEmbeddedPromptsToTheMayorFolder(t *testing.T) {
 			t.Errorf("%s differs from the embedded copy", name)
 		}
 	}
-	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor")); len(entries) != 2 {
-		t.Errorf("the Mayor folder holds %d files, want the two prompts", len(entries))
+	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor")); len(entries) != 3 {
+		t.Errorf("the Mayor folder holds %d entries, want the two prompts and jobs", len(entries))
+	}
+	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor", "jobs")); len(entries) != len(jobPrompts) {
+		t.Errorf("the jobs folder holds %d files, want the job prompts", len(entries))
 	}
 }
 
@@ -835,15 +856,17 @@ func TestDryRunInstallWritesNothing(t *testing.T) {
 	}
 }
 
-func TestInstallCopiesTheRunningProgramAsJmayorAndJplan(t *testing.T) {
+func TestInstallCopiesTheRunningProgramAsJplanAndDeletesAnOldJmayor(t *testing.T) {
 	sb := newSandbox(t)
+	jmayor := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
+	writeFiles(t, map[string]string{jmayor: "old"})
 	sb.mustRun(t, "install", "runner=t3")
 
-	want := readText(t, fakeProgram(t, true))
-	for _, name := range []string{"jmayor", "jplan"} {
-		if readText(t, filepath.Join(sb.home, "bin", name+exeSuffix())) != want {
-			t.Errorf("%s is not a copy of the running program", name)
-		}
+	if readText(t, filepath.Join(sb.home, "bin", "jplan"+exeSuffix())) != readText(t, fakeProgram(t, true)) {
+		t.Error("jplan is not a copy of the running program")
+	}
+	if pathExists(jmayor) {
+		t.Error("the old jmayor must be deleted: jplan is the only binary")
 	}
 }
 
@@ -884,21 +907,21 @@ func TestOldJplanWithoutHookIsBackedUpOnceAndNewOneIsNot(t *testing.T) {
 
 func TestInstallSkipsTheCopyOntoTheRunningProgram(t *testing.T) {
 	sb := newSandbox(t)
-	running := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
+	running := filepath.Join(sb.home, "bin", "jplan"+exeSuffix())
 	if err := os.MkdirAll(filepath.Dir(running), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(running, []byte(readText(t, fakeProgram(t, false))), 0o755); err != nil {
+	if err := os.WriteFile(running, []byte(readText(t, fakeProgram(t, true))), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	executablePath = func() (string, error) { return running, nil }
 
 	out := sb.mustRun(t, "install", "runner=t3")
 
-	if !strings.Contains(out, "skipped") || !pathExists(filepath.Join(sb.home, "bin", "jplan"+exeSuffix())) {
-		t.Fatalf("the running jmayor must be skipped and jplan still installed:\n%s", out)
+	if !strings.Contains(out, "skipped") {
+		t.Fatalf("the running jplan must be skipped:\n%s", out)
 	}
-	if readText(t, running) != readText(t, fakeProgram(t, false)) {
+	if readText(t, running) != readText(t, fakeProgram(t, true)) {
 		t.Fatal("the running program was overwritten")
 	}
 }
@@ -926,7 +949,7 @@ func TestInstallReplacesAProgramThatIsRunningOnWindows(t *testing.T) {
 		t.Skip("only Windows refuses to overwrite a running program")
 	}
 	sb := newSandbox(t)
-	target := filepath.Join(sb.home, "bin", "jmayor.exe")
+	target := filepath.Join(sb.home, "bin", "jplan.exe")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -945,7 +968,7 @@ func TestInstallReplacesAProgramThatIsRunningOnWindows(t *testing.T) {
 	stop()
 	sb.mustRun(t, "install", "runner=t3")
 	if pathExists(target + ".old") {
-		t.Fatal("the next run must delete jmayor.exe.old")
+		t.Fatal("the next run must delete jplan.exe.old")
 	}
 }
 
@@ -1041,8 +1064,8 @@ func TestSyncTaskRunsEveryTenMinutesWithoutADuration(t *testing.T) {
 	sb.mustRun(t, "install", "runner=t3")
 
 	doc := parseTaskDoc(t, sb.tasks.documents[syncTask])
-	jmayor := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
-	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jmayor+`" sync` {
+	jplan := filepath.Join(sb.home, "bin", "jplan"+exeSuffix())
+	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jplan+`" sync` {
 		t.Errorf("action = %+v", doc.Actions.Exec)
 	}
 	trigger := doc.Triggers.Time
@@ -1067,8 +1090,8 @@ func TestDailyTaskRunsOnWeekdaysAtTheGivenTime(t *testing.T) {
 	out := sb.mustRun(t, "install", "runner=claude", "time=07:45")
 
 	doc := parseTaskDoc(t, sb.tasks.documents[dailyTask])
-	jmayor := filepath.Join(sb.home, "bin", "jmayor"+exeSuffix())
-	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jmayor+`" mayor run daily` {
+	jplan := filepath.Join(sb.home, "bin", "jplan"+exeSuffix())
+	if doc.Actions.Exec.Command != "conhost.exe" || doc.Actions.Exec.Arguments != `--headless "`+jplan+`" mayor run daily` {
 		t.Errorf("action = %+v", doc.Actions.Exec)
 	}
 	trigger := doc.Triggers.Calendar
@@ -1079,7 +1102,7 @@ func TestDailyTaskRunsOnWeekdaysAtTheGivenTime(t *testing.T) {
 	if days.Monday == nil || days.Tuesday == nil || days.Wednesday == nil || days.Thursday == nil || days.Friday == nil || days.Saturday != nil || days.Sunday != nil {
 		t.Errorf("days = %+v", days)
 	}
-	if doc.Settings.ExecutionTimeLimit != "PT20M" || doc.Settings.MultipleInstancesPolicy != "IgnoreNew" || !doc.Settings.StartWhenAvailable || doc.Settings.DisallowStartIfOnBatteries || doc.Settings.StopIfGoingOnBatteries {
+	if doc.Settings.ExecutionTimeLimit != "PT2H" || doc.Settings.MultipleInstancesPolicy != "IgnoreNew" || !doc.Settings.StartWhenAvailable || doc.Settings.DisallowStartIfOnBatteries || doc.Settings.StopIfGoingOnBatteries {
 		t.Errorf("settings = %+v", doc.Settings)
 	}
 	for _, want := range []string{"task jmayor-sync runs: conhost.exe --headless", "task jmayor-daily schedule: Monday to Friday 07:45", "registered jmayor-sync (every 10 minutes)", "registered jmayor-daily"} {
@@ -1087,8 +1110,8 @@ func TestDailyTaskRunsOnWeekdaysAtTheGivenTime(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if regexp.MustCompile(`runs: conhost\.exe --headless "[^"]*jplan`).MatchString(out) {
-		t.Errorf("the tasks must run jmayor, never jplan:\n%s", out)
+	if regexp.MustCompile(`runs: conhost\.exe --headless "[^"]*jmayor`).MatchString(out) {
+		t.Errorf("the tasks must run jplan, never jmayor:\n%s", out)
 	}
 }
 
@@ -1213,12 +1236,12 @@ func TestNonWindowsHostsPrintCrontabLinesAndRegisterNothing(t *testing.T) {
 	claude := sb.mustRun(t, "install", "runner=claude", "time=07:05")
 	t3 := sb.mustRun(t, "install", "runner=t3")
 
-	for _, want := range []string{"add to your crontab:", "*/10 * * * * $HOME/.claude/bin/jmayor sync", "5 7 * * 1-5 $HOME/.claude/bin/jmayor mayor run daily"} {
+	for _, want := range []string{"add to your crontab:", "*/10 * * * * $HOME/.claude/bin/jplan sync", "5 7 * * 1-5 $HOME/.claude/bin/jplan mayor run daily"} {
 		if !strings.Contains(claude, want) {
 			t.Errorf("claude output lacks %q:\n%s", want, claude)
 		}
 	}
-	if strings.Contains(t3, "mayor run daily") || !strings.Contains(t3, "jmayor sync") {
+	if strings.Contains(t3, "mayor run daily") || !strings.Contains(t3, "jplan sync") {
 		t.Errorf("t3 output must hold only the sync line:\n%s", t3)
 	}
 	if len(sb.tasks.calls) != 0 {
@@ -1278,7 +1301,7 @@ func TestStatusReportsConfigRunnerHooksAndGuardWithoutBinaries(t *testing.T) {
 		"config: " + sb.configPath() + " enabled=True link=True", "runner: claude",
 		"hook SessionStart: registered", "hook Stop: registered", "guard file: present",
 		"last sync: never", "last prune: never", "open inbox items: 0",
-		"jmayor present: no", "jplan knows hook: no",
+		"jplan knows hook: no",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -1291,7 +1314,7 @@ func TestStatusWithNothingInstalled(t *testing.T) {
 
 	out := sb.mustRun(t, "status")
 
-	for _, want := range []string{"config: missing", "runner: n/a", "hook SessionStart: not registered", "hook Stop: not registered", "guard file: missing", "jmayor present: no", "jplan knows hook: no"} {
+	for _, want := range []string{"config: missing", "runner: n/a", "hook SessionStart: not registered", "hook Stop: not registered", "guard file: missing", "jplan knows hook: no"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
@@ -1318,7 +1341,7 @@ func TestStatusMeasuresTheInstalledHookAndNoticesAStaleJplan(t *testing.T) {
 	sb.mustRun(t, "install", "runner=t3", "schedule=off")
 
 	out := sb.mustRun(t, "status")
-	if !regexp.MustCompile(`jmayor present: yes`).MatchString(out) || !regexp.MustCompile(`jmayor hook p95 of 20 calls: \d+ ms`).MatchString(out) || !strings.Contains(out, "jplan knows hook: yes (session linking active)") {
+	if !regexp.MustCompile(`jplan hook p95 of 20 calls: \d+ ms`).MatchString(out) || !strings.Contains(out, "jplan knows hook: yes (session linking active)") || strings.Contains(out, "jmayor present") {
 		t.Fatalf("status after install:\n%s", out)
 	}
 
@@ -1326,9 +1349,10 @@ func TestStatusMeasuresTheInstalledHookAndNoticesAStaleJplan(t *testing.T) {
 	if err := os.WriteFile(stale, []byte(readText(t, fakeProgram(t, false))), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFiles(t, map[string]string{filepath.Join(sb.home, "bin", "jmayor"+exeSuffix()): "old"})
 	out = sb.mustRun(t, "status")
-	if !strings.Contains(out, "jplan knows hook: no (session linking inactive; rerun install)") || !strings.Contains(out, "jmayor present: yes") || !strings.Contains(out, "p95 of 20 calls") {
-		t.Fatalf("status with a stale jplan:\n%s", out)
+	if !strings.Contains(out, "jplan knows hook: no (session linking inactive; rerun install)") || !strings.Contains(out, "jmayor present: yes") || strings.Contains(out, "p95 of 20 calls") {
+		t.Fatalf("status with a stale jplan and a left-over jmayor:\n%s", out)
 	}
 }
 
@@ -1970,6 +1994,7 @@ func TestRemoveRenamesTheRunningJmayorOnWindows(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")
 	running := filepath.Join(sb.home, "bin", "jmayor.exe")
+	writeFiles(t, map[string]string{running: readText(t, fakeProgram(t, true))})
 	stop := keepRunning(t, running)
 	executablePath = func() (string, error) { return running, nil }
 
@@ -1997,6 +2022,7 @@ func TestRemoveFinishesEverythingElseWhenJmayorIsInUse(t *testing.T) {
 	board := filepath.Join(sb.root, "BOARD.md")
 	writeFiles(t, map[string]string{board: "# board"})
 	inUse := filepath.Join(sb.home, "bin", "jmayor.exe")
+	writeFiles(t, map[string]string{inUse: readText(t, fakeProgram(t, true))})
 	keepRunning(t, inUse)
 
 	out, err := sb.run("remove")

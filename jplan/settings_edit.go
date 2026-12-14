@@ -12,7 +12,7 @@ import (
 var (
 	utf8BOM          = []byte{0xEF, 0xBB, 0xBF}
 	hookEvents       = []string{"SessionStart", "Stop"}
-	mayorHookCommand = regexp.MustCompile(`(jmayor(\.exe)?|jplan") hook$`)
+	mayorHookCommand = regexp.MustCompile(`(jmayor|jplan)(\.exe)?"? hook$`)
 )
 
 type member struct {

@@ -16,10 +16,10 @@ import (
 )
 
 const setupUsage = `usage:
-  jmayor setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
-  jmayor setup guard   [home=<dir>] [root=<dir>]
-  jmayor setup status  [home=<dir>] [root=<dir>]
-  jmayor setup remove  [purge] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]`
+  jplan setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
+  jplan setup guard   [home=<dir>] [root=<dir>]
+  jplan setup status  [home=<dir>] [root=<dir>]
+  jplan setup remove  [purge] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]`
 
 var (
 	executablePath = os.Executable
@@ -134,7 +134,7 @@ func newSetup(root string, kv map[string]string, flags []string, out io.Writer) 
 	s.mayorRoot = filepath.Join(planningRoot, "_mayor")
 	s.configPath = filepath.Join(s.mayorRoot, "config.json")
 	s.guardFile = filepath.Join(s.mayorRoot, "run", ".claude", "settings.json")
-	s.hookCommand = forwardSlashes(home) + "/bin/jmayor" + suffix + " hook"
+	s.hookCommand = forwardSlashes(home) + "/bin/jplan" + suffix + " hook"
 	return s, nil
 }
 
@@ -376,8 +376,8 @@ func orDefault(value, fallback string) string {
 }
 
 func (s *setup) installBinaries(exe string) error {
-	s.step("jmayor and jplan")
-	return s.do(fmt.Sprintf("copy %s to %s and %s", exe, s.jmayor, s.jplan), func() error {
+	s.step("jplan")
+	if err := s.do(fmt.Sprintf("copy %s to %s", exe, s.jplan), func() error {
 		removeStaleBinaries(s.bin)
 		if err := os.MkdirAll(s.backups, 0o755); err != nil {
 			return err
@@ -388,18 +388,22 @@ func (s *setup) installBinaries(exe string) error {
 		if err := s.backUpOldJplan(); err != nil {
 			return err
 		}
-		for _, target := range []string{s.jmayor, s.jplan} {
-			if samePath(exe, target) {
-				s.say("skipped  %s is the running program", target)
-				continue
-			}
-			if err := installFile(exe, target); err != nil {
-				return err
-			}
-			s.say("installed %s", target)
+		if samePath(exe, s.jplan) {
+			s.say("skipped  %s is the running program", s.jplan)
+			return nil
 		}
+		if err := installFile(exe, s.jplan); err != nil {
+			return err
+		}
+		s.say("installed %s", s.jplan)
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	if samePath(exe, s.jmayor) {
+		return nil
+	}
+	return s.removeJmayor()
 }
 
 func (s *setup) backUpOldJplan() error {
@@ -478,7 +482,7 @@ func copyFile(src, dst string) error {
 
 func (s *setup) installPrompts() error {
 	s.step("Mayor files")
-	for _, name := range []string{"daily.md", "self-review.md"} {
+	for _, name := range append([]string{"daily.md", "self-review.md"}, jobPrompts...) {
 		data, err := readAsset(name)
 		if err != nil {
 			return err
@@ -604,7 +608,7 @@ func (s *setup) printT3Steps() {
 }
 
 func (s *setup) guardCommand() string {
-	command := s.jmayor + " setup guard"
+	command := s.jplan + " setup guard"
 	if s.homeGiven {
 		command += " home=" + s.home
 	}

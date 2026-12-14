@@ -8,5 +8,9 @@
   "orphanIdleHours": 20,
   "maxOrphansPerRun": 10,
   "stallDays": 3,
-  "retentionDays": 30
+  "retentionDays": 30,
+  "jobs": [
+    { "name": "flag-rollout", "prompt": "flag-rollout.md", "every": "daily", "enabled": false, "maxTurns": 150, "checks": ["az", "docker"] },
+    { "name": "audit", "prompt": "audit.md", "every": "weekly", "enabled": false, "maxTurns": 80, "checks": [] }
+  ]
 }
