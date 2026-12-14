@@ -37,6 +37,8 @@ const usage = `jplan - task ledger
   jplan reconcile [apply]                           closes open tasks whose pull requests all merged (dry run without apply)
   jplan verify <key> [baseline] [force="reason"]    run the profile checks in the worktree; writes evidence/verify-<sha>.md
                                                     (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
+  jplan tier <key>                                  review tier, reasons, /code-review effort and reviewer roles from the diff;
+                                                    stored in task.json; set tier= below it needs force="reason"
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
@@ -147,6 +149,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdReconcile(root, pos, out)
 	case "verify":
 		return cmdVerify(root, pos, kv, out)
+	case "tier":
+		return cmdTier(root, pos, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
@@ -417,6 +421,12 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err != nil {
 		return err
 	}
+	if _, ok := kv["tier"]; ok {
+		if err := setTier(root, t, kv); err != nil {
+			return err
+		}
+	}
+	delete(kv, "force")
 	if err := apply(t, kv); err != nil {
 		return err
 	}
