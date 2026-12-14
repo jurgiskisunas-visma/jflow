@@ -237,6 +237,81 @@ func TestVerifyPassesACheckThatAlsoFailedAtTheBaseline(t *testing.T) {
 	}
 }
 
+func putEvidence(t *testing.T, root, name, body string) {
+	t.Helper()
+	path := filepath.Join(root, "p", "a", "evidence", filepath.FromSlash(name))
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewStatusListsEverythingThatIsMissing(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	head := commitFile(t, wt, "main.go", lines(3))
+	_, err := runErr(root, "set", "a", "status=review")
+	if err == nil || err.Error() != "status=review needs evidence/verify-"+head[:7]+".md with result: pass; a computed tier (run jplan tier p/a); override with force=\"reason\"" {
+		t.Fatalf("err: %v", err)
+	}
+	if got, _ := find(root, "a"); got.s("status") != "active" {
+		t.Fatalf("status: %s", got.s("status"))
+	}
+}
+
+func TestReviewStatusNeedsACoverageReportForEveryReviewerRole(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	head := commitFile(t, wt, "main.go", lines(3))
+	putEvidence(t, root, "verify-"+head[:7]+".md", "commit "+head+"\ncheck build: exit 0\nresult: pass\n")
+	pp(t, root, "tier", "a")
+	putEvidence(t, root, "review-"+head[:7]+"/code.md", "Coverage: complete; read main.go\n\nNo findings.\n")
+	putEvidence(t, root, "review-"+head[:7]+"/lens.md", "No findings.\nCoverage: complete\n")
+	_, err := runErr(root, "set", "a", "status=review")
+	if err == nil || !strings.HasPrefix(err.Error(), "status=review needs evidence/review-*/lens.md whose first line starts with Coverage:;") {
+		t.Fatalf("err: %v", err)
+	}
+	putEvidence(t, root, "review-0000000/lens.md", "Coverage: partial; read main.go; not read the rest\n")
+	pp(t, root, "set", "a", "status=review")
+	if got, _ := find(root, "a"); got.s("status") != "review" {
+		t.Fatalf("status: %s", got.s("status"))
+	}
+}
+
+func TestReviewStatusNeedsAPassingVerifyForTheWorktreeHead(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	old := commitFile(t, wt, "main.go", lines(3))
+	putEvidence(t, root, "verify-"+old[:7]+".md", "commit "+old+"\nresult: pass\n")
+	pp(t, root, "tier", "a")
+	putEvidence(t, root, "review-x/code.md", "Coverage: complete\n")
+	putEvidence(t, root, "review-x/lens.md", "Coverage: complete\n")
+	head := commitFile(t, wt, "main.go", lines(4))
+	if _, err := runErr(root, "set", "a", "status=review"); err == nil || !strings.Contains(err.Error(), "verify-"+head[:7]+".md with result: pass") {
+		t.Fatalf("a receipt for an older commit does not count: %v", err)
+	}
+	putEvidence(t, root, "verify-"+head[:7]+".md", "commit "+head+"\nresult: fail\n")
+	if _, err := runErr(root, "set", "a", "status=review"); err == nil || !strings.Contains(err.Error(), "verify-"+head[:7]+".md with result: pass") {
+		t.Fatalf("a failed receipt does not count: %v", err)
+	}
+}
+
+func TestReviewStatusOverrideIsRecordedAsAnEvent(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	commitFile(t, wt, "main.go", lines(3))
+	pp(t, root, "set", "a", "status=review", "force=docs-only change")
+	got, _ := find(root, "a")
+	if got.s("status") != "review" || got.s("force") != "" || strings.Join(overrides(t, root), "|") != "docs-only change" {
+		t.Fatalf("task: %+v", got.m)
+	}
+}
+
+func TestReviewStatusIsNotGatedForReviewAndInvestigateTasks(t *testing.T) {
+	root := t.TempDir()
+	putTask(t, root, "a", map[string]any{"type": "review"})
+	pp(t, root, "set", "a", "status=review")
+	if got, _ := find(root, "a"); got.s("status") != "review" {
+		t.Fatalf("status: %s", got.s("status"))
+	}
+}
+
 func TestVerifyNeedsAWorktree(t *testing.T) {
 	root := t.TempDir()
 	putTask(t, root, "a", nil)

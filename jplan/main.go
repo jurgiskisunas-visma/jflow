@@ -426,6 +426,11 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 			return err
 		}
 	}
+	if kv["status"] == "review" && t.s("type") == "implement" {
+		if err := reviewGate(t, kv); err != nil {
+			return err
+		}
+	}
 	delete(kv, "force")
 	if err := apply(t, kv); err != nil {
 		return err

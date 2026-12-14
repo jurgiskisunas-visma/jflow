@@ -280,6 +280,53 @@ func latestBaseline(dir string) (string, map[string]bool) {
 	return sha, failed
 }
 
+func reviewGate(t task, kv map[string]string) error {
+	var missing []string
+	if wt := t.s("worktree"); wt == "" {
+		missing = append(missing, "a worktree in task.json")
+	} else if head, err := headSHA(wt); err != nil {
+		missing = append(missing, "the worktree HEAD: "+plainText(err.Error(), 200))
+	} else if name := "evidence/verify-" + short(head) + ".md"; !hasLine(filepath.Join(t.dir, name), "result: pass", false) {
+		missing = append(missing, name+" with result: pass")
+	}
+	roles := stringList(t.m["reviewers"])
+	if t.s("tierHead") == "" || len(roles) == 0 {
+		missing = append(missing, "a computed tier (run jplan tier "+taskKey(t)+")")
+	}
+	for _, role := range roles {
+		files, _ := filepath.Glob(filepath.Join(t.dir, "evidence", "review-*", role+".md"))
+		found := false
+		for _, f := range files {
+			found = found || hasLine(f, "Coverage:", true)
+		}
+		if !found {
+			missing = append(missing, "evidence/review-*/"+role+".md whose first line starts with Coverage:")
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return refuse(t, kv, "status=review needs "+strings.Join(missing, "; "))
+}
+
+// hasLine reports whether the file has the line want, or with first, whether its first line starts with want.
+func hasLine(path, want string, first bool) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})), "\n")
+	if first {
+		return strings.HasPrefix(lines[0], want)
+	}
+	for _, line := range lines {
+		if strings.TrimSpace(line) == want {
+			return true
+		}
+	}
+	return false
+}
+
 func runCheck(dir string, timeout time.Duration, script string) ([]byte, int) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
