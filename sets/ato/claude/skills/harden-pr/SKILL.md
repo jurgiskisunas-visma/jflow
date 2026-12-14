@@ -108,7 +108,7 @@ Role-specific additions to the shared block:
 
 - **correctness**: "For each mutable piece of state the diff introduces or touches, list every write site and every reset site. A write with no reset on some reachable path is a HIGH finding."
 - **flags**: "Output a table: code path | flag | gated? | legacy else-branch present?. Ungated paths are findings even if intentional — the author must justify or bundle."
-- **spec**: fetch the ticket first — `TAC-NNN` via the Atlassian MCP `getJiraIssue` (cloudId `spiris.atlassian.net`), a legacy `ATO-NNNNN` via spiris-jira `jira_issues_get`, or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
+- **spec**: fetch the ticket first — `TAC-NNN` or legacy `ATO-NNNNN` via the Atlassian MCP `getJiraIssue` (cloudId `spiris.atlassian.net`), or `gh issue view` — then diff against acceptance criteria. If no ticket, report `SKIPPED (no ticket)`.
 
 ---
 
