@@ -96,7 +96,8 @@ if ($cmd -match '(?i)\b(sqlcmd|Invoke-Sqlcmd)\b') {
 # 3a. GitHub posts. Wrong-session and over-broad prompts already posted approvals and comments.
 $short = if ($cmd.Length -gt 200) { $cmd.Substring(0, 200) + '...' } else { $cmd }
 
-if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close)\b') { Ask "gh pr $($Matches[1]) [$short]" }
+if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
+if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+edit\b.*--add-reviewer') { Ask "gh pr edit --add-reviewer [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "gh issue $($Matches[1]) [$short]" }
 
 $ghApi = [regex]::Match($cmd, '(?i)\bgh(?:\.exe)?\s+api\b([^|;&\r\n]*)')

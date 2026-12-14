@@ -7,7 +7,9 @@
 #
 # Usage after a green gate:
 #   pwsh -NoProfile -File ~/.claude/hooks/jti-receipt.ps1 -WorktreeRoot <path> `
-#       -Gates "build=0,lint=0,test=0" -NewWarnings 0
+#       -Gates "build=0,lint=0,test=0" -Tests 412 -NewWarnings 0
+#
+# -Tests is the number of tests the run executed; a test gate with 0 tests blocks the stop.
 #
 # New warnings that are genuinely out of scope pass the gate only when justified:
 #   ... -NewWarnings 2 -JustifiedWarnings 2 -Note "CS0618 from upstream package, tracked in PROJ-123"
@@ -19,6 +21,7 @@
 param(
     [string]$WorktreeRoot,
     [string]$Gates,
+    [int]$Tests = 0,
     [int]$NewWarnings = 0,
     [int]$JustifiedWarnings = 0,
     [string]$Note = '',
@@ -62,6 +65,7 @@ $receipt = [ordered]@{
     worktreeRoot      = $WorktreeRoot
     branch            = (& git -C $WorktreeRoot rev-parse --abbrev-ref HEAD 2>$null)
     gates             = @($gateList)
+    tests             = $Tests
     newWarnings       = $NewWarnings
     justifiedWarnings = $JustifiedWarnings
     note              = $Note
