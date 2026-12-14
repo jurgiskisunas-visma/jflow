@@ -40,8 +40,10 @@ if ($tool -like 'mcp__*') {
     if ($op -match '(?i)_draft$') { exit 0 }
     $isWrite = $op -match '(?i)^(jira|slack)_(add|update|create|send|schedule|complete)_'
     if (-not $isWrite) {
+        # Atlassian MCP (Jira Cloud) uses camelCase ops; executeWrite/executeDestructive run any discovered write.
+        if ($op -cmatch '^(get|search|list|lookup|fetch|discover|atlassianUserInfo|executeRead$)') { exit 0 }
         if ($op -match '(?i)(^|_)(get|search|list|read|current|preflight|meta|download|draft|lookup|find)(_|$)') { exit 0 }
-        $isWrite = $op -match '(?i)(transition|assign|comment|create|update|delete|link|send|schedule|reaction|add|upload|edit)'
+        $isWrite = $op -match '(?i)(transition|assign|comment|create|update|delete|link|send|schedule|reaction|add|upload|edit|execute)'
     }
     if ($isWrite) { Ask "$op via MCP" }
     exit 0

@@ -1,33 +1,35 @@
 ---
 name: handling-bug-bounty-reports
-description: Use when a Visma bug bounty (BUB) report is assigned or linked - validating whether a BUB case is real, re-scoring its severity, opening the ATO case for it, moving the BUB case to In Progress, or resolving it after a fix reaches Stage. Triggers on BUB-NNNN keys, jira.visma.com/browse/BUB-*, "bounty report", "Intigriti", "is this report valid", "bug bounty severity".
+description: Use when a Visma bug bounty (BUB) report is assigned or linked - validating whether a BUB case is real, re-scoring its severity, opening the TAC case for it, moving the BUB case to In Progress, or resolving it after a fix reaches Stage. Triggers on BUB-NNNN keys, jira.visma.com/browse/BUB-*, "bounty report", "Intigriti", "is this report valid", "bug bounty severity".
 ---
 
 # Handling Bug Bounty Reports
 
 Visma runs its bug bounty on Intigriti. Reports arrive as `BUB-NNNN` Jira cases assigned to the security engineer. This skill covers the whole path from a new report to a resolved one.
 
+**Two Jira sites.** BUB cases stay on jira.visma.com (spiris-jira MCP). The team's own case is created in project `TAC` on spiris.atlassian.net (Atlassian MCP, cloudId `spiris.atlassian.net`). Old team cases are `ATO-NNNNN` on jira.visma.com; search both when looking for existing fixes. Cross-site links are not possible: put the BUB URL in the TAC description and the TAC URL in a BUB comment.
+
 **Core principle: never accept or reject a claim without reading the code.** Researchers are often right about the pattern and wrong about the impact. Both halves matter.
 
 ## Stage detection
 
-Work out which stage the case is in before doing anything. Check the BUB case status and whether an ATO case is linked to it.
+Work out which stage the case is in before doing anything. Check the BUB case status and whether a team case (TAC, or an older ATO) is linked to it.
 
-| BUB status | ATO case linked? | Stage to run |
+| BUB status | TAC case linked? | Stage to run |
 |---|---|---|
 | Open / new | no | 1. Validate |
-| Open, validated | no | 2. Decide and create the ATO case |
+| Open, validated | no | 2. Decide and create the TAC case |
 | Open | yes | 3. Move to In Progress + comment |
-| In Progress | yes, Resolved, fix on Stage | 4. Resolve + comment |
-| Open | no, but validation finds an existing ATO case whose fix is already on Stage | Link that ATO case (`Connect`), then go straight to 4. The comment proposes duplicate and gives a severity; no new ATO case. |
+| In Progress | yes, Done (or Resolved for an old ATO case), fix on Stage | 4. Resolve + comment |
+| Open | no, but validation finds an existing team case whose fix is already on Stage | Reference that case (an old ATO case: `Connect` link on jira.visma.com; a TAC case: its URL in a BUB comment), then go straight to 4. The comment proposes duplicate and gives a severity; no new TAC case. |
 
 If it is unclear, ask which stage rather than guessing.
 
 ## Permissions
 
 - **Validation**: run it. Read-only.
-- **The decide step**: agree with the user first whether the case is worth working on. Do not create the ATO case before that.
-- **ATO case**: create it once the decision is made, with no draft round - it is internal. The outbound approval prompt still appears; that is expected.
+- **The decide step**: agree with the user first whether the case is worth working on. Do not create the TAC case before that.
+- **TAC case**: create it once the decision is made, with no draft round - it is internal. The outbound approval prompt still appears; that is expected.
 - **Every BUB comment**: draft it, show it, do not post until the user says so.
 - **BUB status changes**: apply with no draft round (the approval prompt still appears), but only when the stage clearly calls for it (In Progress at stage 3, Resolved at stage 4).
 
@@ -50,9 +52,9 @@ Each subagent must return, with `file:line` evidence for every statement:
 
 1. **Verdict**: VALID / PARTIALLY VALID / INVALID.
 2. **Every claim confirmed or refuted separately.** Researchers mix true and false claims in one report. List which is which.
-3. **Is it already fixed?** Search git history and closed ATO cases. A previous bounty fix often already covers the exact PoC.
+3. **Is it already fixed?** Search git history and closed TAC cases. A previous bounty fix often already covers the exact PoC.
 4. **Cross-tenant reachable?** This decides severity more than anything else. In ATO the answer is almost always no, because `BaseCompanyEntityRepository` adds `.Where(t => t.CompanyId == this.CompanyId)` to every query and stamps `CompanyId` on create. Verify it, do not assume it.
-5. **Existing ATO cases** covering the same thing, so we do not open a duplicate.
+5. **Existing TAC cases** covering the same thing, so we do not open a duplicate.
 6. **Fix shape**: shortest correct fix, which repo and file, and whether it needs a feature flag.
 
 ### Things that are easy to get wrong
@@ -92,20 +94,21 @@ If the severity should change, say so in the comment with the reason (see stage 
 
 ---
 
-## Stage 2 - Create the ATO case
+## Stage 2 - Create the TAC case
 
 Agree with the user first on the grouping and the fix scope. A valid or partially valid report always gets fixed, even at Low - the tier sets the payout, not whether we fix it. Never offer "close as low value" for a confirmed gap; only the expensive-fix rule below can trim scope.
 
-Group by where the fix lands: same repo + same handler/validator = one ATO case; a different repo = its own case. Our own findings that no researcher reported get a separate ATO case with no BUB link.
+Group by where the fix lands: same repo + same handler/validator = one TAC case; a different repo = its own case. Our own findings that no researcher reported get a separate TAC case with no BUB link.
 
 **Fixed fields:**
 
 | Field | Value |
 |---|---|
-| Issue type | `Standalone technical task` |
-| Epic Link (`customfield_13061`) | `ATO-8` (Security) |
-| Link to the BUB case | link type **`Connect`** - a mention in the text is not enough |
-| Feature Flag (`customfield_21760`) | leave empty - the flag number comes from the repo's next-to-use pointer at implementation time |
+| Project | `TAC` (spiris.atlassian.net) |
+| Issue type | `Technical Task` |
+| Parent (epic) | `TAC-26` (Security) |
+| Link to the BUB case | the BUB URL in the description, plus a BUB comment with the TAC URL (different Jira sites, no issue link possible) |
+| Feature Flag | leave empty - the flag number comes from the repo's next-to-use pointer at implementation time |
 | Assignee | leave unassigned so the team can pick it up |
 
 **Title:** short and plain. Say what is missing, not what could happen.
@@ -144,7 +147,7 @@ h3. Acceptance criteria
 h3. References
 
 * Report: BUB-NNNN
-* [existing ATO cases worth copying or citing]
+* [existing TAC cases worth copying or citing]
 ```
 
 Add `h3. Concerns and things to check` as a bullet list when there are traps the developer could miss. Point at *where to look*, not a full list of everything affected - the repro steps are the starting point and the developer investigates from there.
@@ -165,7 +168,7 @@ If the report asks for one of these, say in the comment that we looked at it and
 When asked to post the pickup message, post without another draft round (format agreed 2026-10-16).
 
 - **Channel:** `#spi-tax_annualaccounts-coding` (`C0A9491730S`).
-- **Which tasks:** bounty-derived ATO cases that are Open and unassigned: `project = ATO AND "Epic Link" = ATO-8 AND status = Open AND assignee is EMPTY AND (text ~ "BUB*" OR text ~ "\"bug bounty\"")`. The text filter matters - ATO-8 also holds old non-bounty tasks. Plain `text ~ "BUB"` returns nothing. Internal findings are included because their description names the BUB they came from. Nothing ready → say so, post nothing.
+- **Which tasks:** bounty-derived TAC cases that are in Backlog and unassigned: `project = TAC AND parent = TAC-26 AND status = Backlog AND assignee is EMPTY AND (text ~ "BUB*" OR text ~ "\"bug bounty\"")` on spiris.atlassian.net. The text filter matters - TAC-26 also holds non-bounty tasks. Older cases still on jira.visma.com: `project = ATO AND "Epic Link" = ATO-8 AND status = Open AND assignee is EMPTY` with the same text filter. Plain `text ~ "BUB"` returns nothing. Internal findings are included because their description names the BUB they came from. Nothing ready → say so, post nothing.
 - **Main message**, then **one thread reply per task** so people claim by reacting:
 
 Slack MCP takes standard markdown (`**bold**`, `[text](url)`), not Slack mrkdwn. Post the main message, then each task with `thread_ts` = its ts.
@@ -178,7 +181,7 @@ Every case has the steps to reproduce, the proposed fix and the acceptance crite
 ```
 
 ```
-[:rotating_light: if urgent ]**[ATO-NNNNN](https://jira.visma.com/browse/ATO-NNNNN)** · <Repo / area> · <size or **please take first**>
+[:rotating_light: if urgent ]**[TAC-NNN](https://spiris.atlassian.net/browse/TAC-NNN)** · <Repo / area> · <size or **please take first**>
 <Jira title>
 <one plain sentence: what is wrong, or what to check first>
 ```
@@ -254,15 +257,15 @@ We work in a team where nobody is a native English speaker. Simple English is a 
 - No idioms, no metaphors, no jokes that depend on English.
 - Active voice where it is natural.
 - Say the thing directly. Do not build up to it.
-- This applies to ATO case descriptions too, not only BUB comments.
+- This applies to TAC case descriptions too, not only BUB comments.
 
 ## BUB comments are read by the researcher
 
 BUB cases sync to Intigriti. Assume every comment reaches the person who reported it.
 
-**Answer only what is in this BUB case and its comments.** The BUB case is the whole context. If something was discussed in the ATO case, in a pull request, or between us and it is not part of what this researcher reported, it does not go in the comment - even when it is true and related.
+**Answer only what is in this BUB case and its comments.** The BUB case is the whole context. If something was discussed in the TAC case, in a pull request, or between us and it is not part of what this researcher reported, it does not go in the comment - even when it is true and related.
 
-This matters most when one ATO case covers several BUB cases. Each BUB case gets a comment about its own report only. Do not describe a change that belongs to the neighbouring report.
+This matters most when one TAC case covers several BUB cases. Each BUB case gets a comment about its own report only. Do not describe a change that belongs to the neighbouring report.
 
 **Never put in a BUB comment:**
 - Details of a vulnerability that is still unfixed
