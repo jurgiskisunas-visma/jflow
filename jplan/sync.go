@@ -989,6 +989,9 @@ func (r *syncRun) renderBoard() string {
 	section(&b, "My PRs", r.prRows())
 	section(&b, "Open tasks", r.taskRows())
 	section(&b, "Orphan threads and sessions", r.orphanRows())
+	if len(r.cfg.Jobs) > 0 {
+		section(&b, "Jobs", r.jobRows())
+	}
 	b.WriteString("## Pipeline health\n\n")
 	for _, m := range computeHealth(healthInput{root: r.root, cfg: r.cfg, tasks: r.tasks, state: r.st, sessions: r.sessions, inbox: r.ib}) {
 		b.WriteString("- " + m.line() + "\n")

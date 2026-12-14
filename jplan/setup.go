@@ -478,7 +478,7 @@ func copyFile(src, dst string) error {
 
 func (s *setup) installPrompts() error {
 	s.step("Mayor files")
-	for _, name := range []string{"daily.md", "self-review.md"} {
+	for _, name := range append([]string{"daily.md", "self-review.md"}, jobPrompts...) {
 		data, err := readAsset(name)
 		if err != nil {
 			return err

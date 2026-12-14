@@ -32,19 +32,20 @@ var (
 )
 
 type mayorConfig struct {
-	Enabled          bool     `json:"enabled"`
-	Link             bool     `json:"link"`
-	Runner           string   `json:"runner"`
-	ClaudeCommand    string   `json:"claudeCommand"`
-	T3Command        string   `json:"t3Command"`
-	T3Projects       []string `json:"t3Projects"`
-	OrphanSince      string   `json:"orphanSince"`
-	OrphanIdleHours  int      `json:"orphanIdleHours"`
-	MaxOrphansPerRun int      `json:"maxOrphansPerRun"`
-	StallDays        int      `json:"stallDays"`
-	RetentionDays    int      `json:"retentionDays"`
-	T3PollMinutes    int      `json:"t3PollMinutes"`
-	IncludeDrafts    bool     `json:"includeDrafts"`
+	Enabled          bool       `json:"enabled"`
+	Link             bool       `json:"link"`
+	Runner           string     `json:"runner"`
+	ClaudeCommand    string     `json:"claudeCommand"`
+	T3Command        string     `json:"t3Command"`
+	T3Projects       []string   `json:"t3Projects"`
+	OrphanSince      string     `json:"orphanSince"`
+	OrphanIdleHours  int        `json:"orphanIdleHours"`
+	MaxOrphansPerRun int        `json:"maxOrphansPerRun"`
+	StallDays        int        `json:"stallDays"`
+	RetentionDays    int        `json:"retentionDays"`
+	T3PollMinutes    int        `json:"t3PollMinutes"`
+	IncludeDrafts    bool       `json:"includeDrafts"`
+	Jobs             []mayorJob `json:"jobs"`
 }
 
 func defaultConfig() mayorConfig {
@@ -605,10 +606,10 @@ func cmdMayor(root string, pos []string, kv map[string]string, out io.Writer) er
 		case "done":
 			return cmdDone(root, pos[1:], kv, out)
 		case "run":
-			return cmdRun(root, pos[1:])
+			return cmdRun(root, pos[1:], out)
 		}
 	}
-	return errors.New("usage: jplan mayor brief daily | verdict <id> <verdict> [note=...] | done daily <nothing|reported> [note=...] | run daily")
+	return errors.New("usage: jplan mayor brief daily | verdict <id> <verdict> [note=...] | done daily <nothing|reported> [note=...] | run daily|jobs")
 }
 
 func requireGuard(root string) error {
@@ -773,13 +774,21 @@ func cmdDone(root string, args []string, kv map[string]string, out io.Writer) er
 	})
 }
 
-func cmdRun(root string, args []string) error {
-	if len(args) != 1 || args[0] != "daily" {
-		return errors.New("usage: jplan mayor run daily")
+// The daily run starts the due jobs after its own model run, whatever that run's outcome.
+func cmdRun(root string, args []string, out io.Writer) error {
+	if len(args) != 1 || (args[0] != "daily" && args[0] != "jobs") {
+		return errors.New("usage: jplan mayor run daily|jobs")
+	}
+	if args[0] == "jobs" {
+		return runJobs(root, out)
 	}
 	if err := requireGuard(root); err != nil {
 		return err
 	}
+	return errors.Join(runDailyModel(root), runJobs(root, out))
+}
+
+func runDailyModel(root string) error {
 	if err := reconcileDaily(root); err != nil {
 		return failDaily(root, "reconcile: "+plainText(err.Error(), 200))
 	}

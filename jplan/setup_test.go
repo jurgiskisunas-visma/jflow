@@ -692,7 +692,7 @@ func TestInstallWritesTheEmbeddedPromptsToTheMayorFolder(t *testing.T) {
 	sb := newSandbox(t)
 	sb.mustRun(t, "install", "runner=t3")
 
-	for _, name := range []string{"daily.md", "self-review.md"} {
+	for _, name := range append([]string{"daily.md", "self-review.md"}, jobPrompts...) {
 		want, err := readAsset(name)
 		if err != nil {
 			t.Fatal(err)
@@ -701,8 +701,11 @@ func TestInstallWritesTheEmbeddedPromptsToTheMayorFolder(t *testing.T) {
 			t.Errorf("%s differs from the embedded copy", name)
 		}
 	}
-	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor")); len(entries) != 2 {
-		t.Errorf("the Mayor folder holds %d files, want the two prompts", len(entries))
+	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor")); len(entries) != 3 {
+		t.Errorf("the Mayor folder holds %d entries, want the two prompts and jobs", len(entries))
+	}
+	if entries, _ := os.ReadDir(filepath.Join(sb.home, "mayor", "jobs")); len(entries) != len(jobPrompts) {
+		t.Errorf("the jobs folder holds %d files, want the job prompts", len(entries))
 	}
 }
 
@@ -1079,7 +1082,7 @@ func TestDailyTaskRunsOnWeekdaysAtTheGivenTime(t *testing.T) {
 	if days.Monday == nil || days.Tuesday == nil || days.Wednesday == nil || days.Thursday == nil || days.Friday == nil || days.Saturday != nil || days.Sunday != nil {
 		t.Errorf("days = %+v", days)
 	}
-	if doc.Settings.ExecutionTimeLimit != "PT20M" || doc.Settings.MultipleInstancesPolicy != "IgnoreNew" || !doc.Settings.StartWhenAvailable || doc.Settings.DisallowStartIfOnBatteries || doc.Settings.StopIfGoingOnBatteries {
+	if doc.Settings.ExecutionTimeLimit != "PT2H" || doc.Settings.MultipleInstancesPolicy != "IgnoreNew" || !doc.Settings.StartWhenAvailable || doc.Settings.DisallowStartIfOnBatteries || doc.Settings.StopIfGoingOnBatteries {
 		t.Errorf("settings = %+v", doc.Settings)
 	}
 	for _, want := range []string{"task jmayor-sync runs: conhost.exe --headless", "task jmayor-daily schedule: Monday to Friday 07:45", "registered jmayor-sync (every 10 minutes)", "registered jmayor-daily"} {
