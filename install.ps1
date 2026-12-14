@@ -110,6 +110,12 @@ if (-not $SkipPlugins) {
             if ($LASTEXITCODE -ne 0) { $problems.Add("plugin $p not installed") }
         }
     }
+    # jplan already keeps the task board; ponytail's own board would duplicate it.
+    if ($installed -match 'ponytail@ponytail' -or $sets -contains 'core') {
+        if ($PSCmdlet.ShouldProcess('ponytail', 'turn off its task board')) {
+            '{"ledger": "false", "sendNames": "false"}' | claude plugin configure ponytail@ponytail --values-stdin 2>&1 | Select-Object -Last 1 | Write-Host
+        }
+    }
     # Skills published outside a plugin marketplace come through the skills CLI.
     foreach ($entry in $manifest.skills | Where-Object { $sets -contains $_.set }) {
         $missing = @($entry.skills | Where-Object { -not (Test-Path (Join-Path $claudeHome "skills/$_/SKILL.md")) })
@@ -202,6 +208,10 @@ if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.
     foreach ($event in 'Stop', 'UserPromptSubmit') {
         $settings.hooks[$event] = @(@($settings.hooks[$event]) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jplan(\.exe)? usage' }) + $usage
     }
+    # Reviewers of a round start at once up to this number; ponytail's rules reach the implementer only among subagents.
+    if (-not $settings.env) { $settings.env = @{} }
+    if (-not $settings.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS) { $settings.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = '12' }
+    if (-not $settings.env.PONYTAIL_SUBAGENT_MATCHER) { $settings.env.PONYTAIL_SUBAGENT_MATCHER = '^j-the-implementer$' }
     if (-not $settings.statusLine -and (Test-Path (Join-Path $claudeHome 'statusline-command.ps1'))) {
         $settings.statusLine = @{ type = 'command'; command = "pwsh -NoProfile -File $claudeHomeSlash/statusline-command.ps1" }
     }
@@ -215,7 +225,9 @@ $bin = Join-Path $claudeHome 'bin'
 $jplan = Join-Path $bin ($IsWindows ? 'jplan.exe' : 'jplan')
 if ($PSCmdlet.ShouldProcess($configPath, "set planningRoot to $PlanningRoot")) {
     New-Item -ItemType Directory -Force $claudeHome | Out-Null
-    @{ planningRoot = $PlanningRoot } | ConvertTo-Json | Set-Content $configPath -Encoding utf8
+    $config = if (Test-Path $configPath) { Get-Content $configPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }
+    $config.planningRoot = $PlanningRoot
+    $config | ConvertTo-Json | Set-Content $configPath -Encoding utf8
     Write-Host "planning root: $PlanningRoot"
     if ($IsWindows -and (Get-UserEnv 'JPLAN_ROOT')) { [Environment]::SetEnvironmentVariable('JPLAN_ROOT', $PlanningRoot, 'User') }
 }
