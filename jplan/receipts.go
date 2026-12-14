@@ -280,6 +280,33 @@ func latestBaseline(dir string) (string, map[string]bool) {
 	return sha, failed
 }
 
+func queueGate(root string, t task, kv map[string]string) error {
+	tasks, err := loadAll(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	waiting := 0
+	for _, x := range tasks {
+		if x.s("status") == "waiting" || x.s("status") == "review" {
+			waiting++
+		}
+	}
+	limit := 10
+	if home, err := userHome(); err == nil {
+		var cfg struct {
+			QueueLimit *int `json:"queueLimit"`
+		}
+		if data, err := os.ReadFile(filepath.Join(home, ".claude", "jflow.json")); err == nil &&
+			json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &cfg) == nil && cfg.QueueLimit != nil {
+			limit = *cfg.QueueLimit
+		}
+	}
+	if waiting <= limit {
+		return nil
+	}
+	return refuse(t, kv, fmt.Sprintf("%d tasks wait on the owner (status waiting or review), more than queueLimit %d; settle some first", waiting, limit))
+}
+
 func reviewGate(t task, kv map[string]string) error {
 	var missing []string
 	if wt := t.s("worktree"); wt == "" {

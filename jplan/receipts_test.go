@@ -312,6 +312,60 @@ func TestReviewStatusIsNotGatedForReviewAndInvestigateTasks(t *testing.T) {
 	}
 }
 
+func homeConfig(t *testing.T, cfg string) {
+	t.Helper()
+	home := t.TempDir()
+	real := userHome
+	userHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHome = real })
+	if cfg != "" {
+		os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+		os.WriteFile(filepath.Join(home, ".claude", "jflow.json"), []byte(cfg), 0o644)
+	}
+}
+
+func TestNewRefusesPastTheQueueLimitUnlessForced(t *testing.T) {
+	homeConfig(t, `{"planningRoot": "x", "queueLimit": 2}`)
+	root := t.TempDir()
+	putTask(t, root, "w1", map[string]any{"status": "waiting"})
+	putTask(t, root, "r1", map[string]any{"status": "review"})
+	putTask(t, root, "done", map[string]any{"status": "done"})
+	putTask(t, root, "busy", nil)
+	pp(t, root, "new", "p", "third")
+	pp(t, root, "set", "third", "status=waiting")
+	_, err := runErr(root, "new", "p", "fourth")
+	if err == nil || err.Error() != `3 tasks wait on the owner (status waiting or review), more than queueLimit 2; settle some first; override with force="reason"` {
+		t.Fatalf("err: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "p", "fourth")); err == nil {
+		t.Fatal("a refused new creates no folder")
+	}
+	pp(t, root, "new", "p", "fourth", "force=production incident")
+	got, err := find(root, "fourth")
+	if err != nil || got.s("force") != "" || len(taskEvents(got)) != 1 || taskEvents(got)[0].class != "override" || taskEvents(got)[0].note != "production incident" {
+		t.Fatalf("task: %v %+v", err, got.m)
+	}
+}
+
+func TestNewQueueLimitDefaultsToTen(t *testing.T) {
+	homeConfig(t, "")
+	root := t.TempDir()
+	for i := 0; i < 10; i++ {
+		putTask(t, root, "w"+string(rune('a'+i)), map[string]any{"status": "waiting"})
+	}
+	pp(t, root, "new", "p", "eleventh")
+	pp(t, root, "set", "eleventh", "status=waiting")
+	if _, err := runErr(root, "new", "p", "twelfth"); err == nil || !strings.Contains(err.Error(), "more than queueLimit 10") {
+		t.Fatalf("err: %v", err)
+	}
+}
+
+func TestNewWorksOnARootThatDoesNotExistYet(t *testing.T) {
+	homeConfig(t, "")
+	root := filepath.Join(t.TempDir(), "plans")
+	pp(t, root, "new", "p", "first")
+}
+
 func TestVerifyNeedsAWorktree(t *testing.T) {
 	root := t.TempDir()
 	putTask(t, root, "a", nil)

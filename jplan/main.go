@@ -54,6 +54,8 @@ const usage = `jplan - task ledger
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
+Queue: new refuses while more than "queueLimit" (~/.claude/jflow.json, default 10) tasks are waiting or in review.
+Every refusal names its override, force="reason", recorded as an override event.
 `
 
 var (
@@ -323,12 +325,16 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if _, err := os.Stat(filepath.Join(dir, "task.json")); err == nil {
 		return fmt.Errorf("task %s/%s already exists", project, id)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	t := task{dir: dir, m: map[string]any{
 		"id": id, "project": project, "title": id, "type": "implement", "status": "todo", "created": stamp(),
 	}}
+	if err := queueGate(root, t, kv); err != nil {
+		return err
+	}
+	delete(kv, "force")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	if err := apply(t, kv); err != nil {
 		return err
 	}
