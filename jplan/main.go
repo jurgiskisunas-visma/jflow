@@ -35,6 +35,8 @@ const usage = `jplan - task ledger
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
   jplan reconcile [apply]                           closes open tasks whose pull requests all merged (dry run without apply)
+  jplan verify <key> [baseline] [force="reason"]    run the profile checks in the worktree; writes evidence/verify-<sha>.md
+                                                    (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
@@ -143,6 +145,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdClean(root, pos, kv, out)
 	case "reconcile":
 		return cmdReconcile(root, pos, out)
+	case "verify":
+		return cmdVerify(root, pos, kv, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
@@ -432,8 +436,7 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	events, _ := t.m["events"].([]any)
-	t.m["events"] = append(events, map[string]any{"class": pos[1], "note": strings.Join(pos[2:], " "), "at": stamp()})
+	addEvent(t, pos[1], strings.Join(pos[2:], " "))
 	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err

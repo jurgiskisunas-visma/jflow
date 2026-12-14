@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func gitT(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := runCommand("", time.Minute, "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func commitFile(t *testing.T, wt, name, body string) string {
+	t.Helper()
+	path := filepath.Join(wt, filepath.FromSlash(name))
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, wt, "add", "--", name)
+	gitT(t, wt, "commit", "-q", "-m", "change "+name)
+	return gitT(t, wt, "rev-parse", "HEAD")
+}
+
+// repoFixture makes a bare origin, a clone named app on branch feat with origin/HEAD set, and task p/a whose worktree is the clone.
+func repoFixture(t *testing.T, fields map[string]any) (root, wt string) {
+	t.Helper()
+	tmp := t.TempDir()
+	origin, seed := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "seed")
+	wt = filepath.Join(tmp, "repos", "app")
+	runCommand("", time.Minute, "git", "init", "-q", "--bare", "-b", "main", origin)
+	runCommand("", time.Minute, "git", "init", "-q", "-b", "main", seed)
+	commitFile(t, seed, "README.md", "seed\n")
+	gitT(t, seed, "push", "-q", origin, "main")
+	if out, err := runCommand("", time.Minute, "git", "clone", "-q", origin, wt); err != nil {
+		t.Fatalf("clone: %v %s", err, out)
+	}
+	gitT(t, wt, "checkout", "-q", "-b", "feat")
+	root = t.TempDir()
+	m := map[string]any{"worktree": wt}
+	for k, v := range fields {
+		m[k] = v
+	}
+	putTask(t, root, "a", m)
+	return root, wt
+}
+
+func writeProfile(t *testing.T, root string, p map[string]any) {
+	t.Helper()
+	if err := writeJSON(filepath.Join(root, "_profiles", "p.json"), p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checksProfile(t *testing.T, root string, checks ...map[string]any) {
+	t.Helper()
+	list := []any{}
+	for _, c := range checks {
+		list = append(list, c)
+	}
+	writeProfile(t, root, map[string]any{"checks": map[string]any{"app": list}})
+}
+
+func runErr(root string, args ...string) (string, error) {
+	var out bytes.Buffer
+	err := run(args, root, &out)
+	return out.String(), err
+}
+
+func evidence(t *testing.T, root, name string) string {
+	t.Helper()
+	return readFile(t, filepath.Join(root, "p", "a", "evidence", name))
+}
+
+func overrides(t *testing.T, root string) []string {
+	t.Helper()
+	got, err := find(root, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notes []string
+	for _, e := range taskEvents(got) {
+		if e.class == "override" {
+			notes = append(notes, e.note)
+		}
+	}
+	return notes
+}
+
+func TestVerifyPassesAndWritesTheReceiptAndTheLog(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "build", "run": "echo built"}, map[string]any{"name": "test", "run": "echo 'ran 3 tests'; echo 'ran 2 tests'", "tests": `ran (\d+) tests`})
+	head := commitFile(t, wt, "main.go", "package main\n")
+	out := pp(t, root, "verify", "a")
+	want := "commit " + head + "\ncheck build: exit 0\ncheck test: exit 0, tests 5\nresult: pass\n"
+	if got := evidence(t, root, "verify-"+head[:7]+".md"); got != want {
+		t.Fatalf("receipt:\n%s", got)
+	}
+	if !strings.HasPrefix(out, want) {
+		t.Fatalf("output:\n%s", out)
+	}
+	if log := readFile(t, filepath.Join(root, "p", "a", "scratch", "test-"+head[:7]+".log")); !strings.Contains(log, "ran 3 tests") {
+		t.Fatalf("log: %q", log)
+	}
+}
+
+func TestVerifyFailsWithExitOneOnANonZeroExit(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "build", "run": "exit 2"})
+	head := commitFile(t, wt, "main.go", "package main\n")
+	_, err := runErr(root, "verify", "a")
+	if exitCode(t, err) != 1 {
+		t.Fatalf("err: %v", err)
+	}
+	if got := evidence(t, root, "verify-"+head[:7]+".md"); !strings.Contains(got, "check build: exit 2\nresult: fail\n") {
+		t.Fatalf("receipt:\n%s", got)
+	}
+}
+
+func TestVerifyFailsWhenATestCountIsZeroOrNotFound(t *testing.T) {
+	for name, run := range map[string]string{"zero": "echo 'ran 0 tests'", "missing": "echo 'no summary'"} {
+		root, wt := repoFixture(t, nil)
+		checksProfile(t, root, map[string]any{"name": "test", "run": run, "tests": `ran (\d+) tests`})
+		head := commitFile(t, wt, "main.go", "package main\n")
+		if _, err := runErr(root, "verify", "a"); exitCode(t, err) != 1 {
+			t.Fatalf("%s: err %v", name, err)
+		}
+		if got := evidence(t, root, "verify-"+head[:7]+".md"); !strings.Contains(got, "check test: exit 0, tests 0\nresult: fail\n") {
+			t.Fatalf("%s: receipt:\n%s", name, got)
+		}
+	}
+}
+
+func TestVerifyMarksACheckThatRanOutOfTime(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "slow", "run": "sleep 20", "timeoutMin": 0.03})
+	head := commitFile(t, wt, "main.go", "package main\n")
+	if _, err := runErr(root, "verify", "a"); exitCode(t, err) != 1 {
+		t.Fatalf("err: %v", err)
+	}
+	if got := evidence(t, root, "verify-"+head[:7]+".md"); !strings.Contains(got, "check slow: exit -1\n") {
+		t.Fatalf("receipt:\n%s", got)
+	}
+	if log := readFile(t, filepath.Join(root, "p", "a", "scratch", "slow-"+head[:7]+".log")); !strings.Contains(log, "timed out after") {
+		t.Fatalf("log: %q", log)
+	}
+}
+
+func TestVerifyRefusesADirtyTreeUnlessForced(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "build", "run": "echo ok"})
+	commitFile(t, wt, "main.go", "package main\n")
+	os.WriteFile(filepath.Join(wt, "loose.txt"), []byte("x"), 0o644)
+	if _, err := runErr(root, "verify", "a"); err == nil || !strings.Contains(err.Error(), "uncommitted changes") || !strings.Contains(err.Error(), `force="reason"`) {
+		t.Fatalf("err: %v", err)
+	}
+	pp(t, root, "verify", "a", "force=generated file, not part of the change")
+	if got := overrides(t, root); len(got) != 1 || got[0] != "generated file, not part of the change" {
+		t.Fatalf("overrides: %v", got)
+	}
+}
+
+func TestVerifyRefusesAnEmptyDiff(t *testing.T) {
+	root, _ := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "build", "run": "echo ok"})
+	if _, err := runErr(root, "verify", "a"); err == nil || !strings.Contains(err.Error(), "nothing to verify: origin/main..HEAD is empty") {
+		t.Fatalf("err: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "p", "a", "evidence")); err == nil {
+		t.Fatal("a refused verify writes no receipt")
+	}
+}
+
+func TestVerifyWithoutAChecksListSaysHowToAddOne(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	writeProfile(t, root, map[string]any{"checks": map[string]any{"_note": "later", "app": "dotnet test", "webapps": map[string]any{"build": "npm run build"}}})
+	commitFile(t, wt, "main.go", "package main\n")
+	_, err := runErr(root, "verify", "a")
+	if err == nil || !strings.Contains(err.Error(), `no checks for app in `) || !strings.Contains(err.Error(), `"checks": {"app": [{"name": "build", "run": "dotnet build"}`) {
+		t.Fatalf("err: %v", err)
+	}
+}
+
+func TestVerifyUsesTheRepoListBeforeTheStarFallback(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	writeProfile(t, root, map[string]any{"checks": map[string]any{"*": []any{map[string]any{"name": "star", "run": "echo star"}}}})
+	commitFile(t, wt, "main.go", "package main\n")
+	if out := pp(t, root, "verify", "a"); !strings.Contains(out, "check star: exit 0\n") {
+		t.Fatalf("star fallback:\n%s", out)
+	}
+	writeProfile(t, root, map[string]any{"checks": map[string]any{"*": []any{map[string]any{"name": "star", "run": "echo star"}}, "app": []any{map[string]any{"name": "own", "run": "echo own"}}}})
+	if out := pp(t, root, "verify", "a"); !strings.Contains(out, "check own: exit 0\n") || strings.Contains(out, "star") {
+		t.Fatalf("repo list wins:\n%s", out)
+	}
+}
+
+func TestBaselineRefusesOnceTheBranchHasCommitsUnlessForced(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "build", "run": "echo ok"})
+	head := commitFile(t, wt, "main.go", "package main\n")
+	if _, err := runErr(root, "verify", "a", "baseline"); err == nil || !strings.Contains(err.Error(), "origin/main..HEAD already has 1 commits") {
+		t.Fatalf("err: %v", err)
+	}
+	pp(t, root, "verify", "a", "baseline", "force=forgot the baseline")
+	if got := evidence(t, root, "baseline-"+head[:7]+".md"); got != "commit "+head+"\ncheck build: exit 0\nresult: pass\n" {
+		t.Fatalf("baseline:\n%s", got)
+	}
+	if got := overrides(t, root); len(got) != 1 || got[0] != "forgot the baseline" {
+		t.Fatalf("overrides: %v", got)
+	}
+}
+
+func TestVerifyPassesACheckThatAlsoFailedAtTheBaseline(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	checksProfile(t, root, map[string]any{"name": "lint", "run": "exit 1"}, map[string]any{"name": "build", "run": "echo ok"})
+	baseSHA := gitT(t, wt, "rev-parse", "HEAD")
+	if _, err := runErr(root, "verify", "a", "baseline"); exitCode(t, err) != 1 {
+		t.Fatalf("a failing baseline still exits 1: %v", err)
+	}
+	head := commitFile(t, wt, "main.go", "package main\n")
+	pp(t, root, "verify", "a")
+	want := "commit " + head + "\ncheck lint: exit 1, base: also failed at " + baseSHA[:7] + "\ncheck build: exit 0\nresult: pass\n"
+	if got := evidence(t, root, "verify-"+head[:7]+".md"); got != want {
+		t.Fatalf("receipt:\n%s", got)
+	}
+	checksProfile(t, root, map[string]any{"name": "lint", "run": "exit 1"}, map[string]any{"name": "build", "run": "exit 1"})
+	if _, err := runErr(root, "verify", "a"); exitCode(t, err) != 1 {
+		t.Fatalf("a check that passed at the baseline and fails now fails: %v", err)
+	}
+}
+
+func TestVerifyNeedsAWorktree(t *testing.T) {
+	root := t.TempDir()
+	putTask(t, root, "a", nil)
+	if _, err := runErr(root, "verify", "a"); err == nil || !strings.Contains(err.Error(), "has no worktree") {
+		t.Fatalf("err: %v", err)
+	}
+}
