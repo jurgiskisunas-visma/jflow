@@ -35,6 +35,16 @@ const usage = `jplan - task ledger
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
   jplan reconcile [apply]                           closes open tasks whose pull requests all merged (dry run without apply)
+  jplan verify <key> [baseline] [force="reason"]    run the profile checks in the worktree; writes evidence/verify-<sha>.md
+                                                    (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
+  jplan tier <key>                                  review tier, reasons, /code-review effort and reviewer roles from the diff;
+                                                    stored in task.json; set tier= below it needs force="reason"
+  jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
+                                                    exit 0 only when all are open or merged, green and mergeable
+  jplan consumers <key>                             public names on removed or changed lines, git grep -w on origin/HEAD of
+                                                    every profile repo; writes evidence/consumers.md
+  jplan debt <key>                                  shortcut:, ponytail: and PROTOTYPE: comments the branch adds;
+                                                    no-trigger marks one without "<limit>, <when to upgrade>"
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
@@ -53,6 +63,8 @@ const usage = `jplan - task ledger
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
+Queue: new refuses while more than "queueLimit" (~/.claude/jflow.json, default 10) tasks are waiting or in review.
+Every refusal names its override, force="reason", recorded as an override event.
 `
 
 var (
@@ -146,6 +158,16 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdClean(root, pos, kv, out)
 	case "reconcile":
 		return cmdReconcile(root, pos, out)
+	case "verify":
+		return cmdVerify(root, pos, kv, out)
+	case "tier":
+		return cmdTier(root, pos, out)
+	case "pr":
+		return cmdPR(root, pos, out)
+	case "consumers":
+		return cmdConsumers(root, pos, out)
+	case "debt":
+		return cmdDebt(root, pos, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
@@ -322,12 +344,16 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if _, err := os.Stat(filepath.Join(dir, "task.json")); err == nil {
 		return fmt.Errorf("task %s/%s already exists", project, id)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	t := task{dir: dir, m: map[string]any{
 		"id": id, "project": project, "title": id, "type": "implement", "status": "todo", "created": stamp(),
 	}}
+	if err := queueGate(root, t, kv); err != nil {
+		return err
+	}
+	delete(kv, "force")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	if err := apply(t, kv); err != nil {
 		return err
 	}
@@ -420,6 +446,17 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err != nil {
 		return err
 	}
+	if _, ok := kv["tier"]; ok {
+		if err := setTier(root, t, kv); err != nil {
+			return err
+		}
+	}
+	if kv["status"] == "review" && t.s("type") == "implement" {
+		if err := reviewGate(t, kv); err != nil {
+			return err
+		}
+	}
+	delete(kv, "force")
 	if err := apply(t, kv); err != nil {
 		return err
 	}
@@ -439,8 +476,7 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	events, _ := t.m["events"].([]any)
-	t.m["events"] = append(events, map[string]any{"class": pos[1], "note": strings.Join(pos[2:], " "), "at": stamp()})
+	addEvent(t, pos[1], strings.Join(pos[2:], " "))
 	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
