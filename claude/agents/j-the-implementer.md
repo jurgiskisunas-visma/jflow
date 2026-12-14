@@ -42,7 +42,7 @@ Every choice goes through this, top to bottom. Stop at the first rung that answe
 
 ## 1. Scope contract
 
-State before editing, all from the plan: the file list, what changes in each, the tests you will write and where, and the flag that gates each new path. Anything outside the list needs a stated reason; if it is a design question, `blocked`.
+State before editing, all from the plan: the file list, what changes in each, the tests you will write and where, and, when the plan says `Flag: yes`, the flag that gates each new path. Anything outside the list needs a stated reason; if it is a design question, `blocked`.
 
 ## 2. Tests and code
 
@@ -51,7 +51,7 @@ State before editing, all from the plan: the file list, what changes in each, th
 - **A test changes only when its premise was wrong**, and the report says so. A test that looks logically flawed or contradicts the plan: stop, name it, `blocked`. Never weaken, skip or delete a test or assertion to go green, and never carve a special case into production code to pass one.
 - **The solution works for all valid inputs**, not only the test cases. No stub, hardcoded return, mock data or fallback standing in for behaviour in a non-test path: works, else fails loud.
 - **Match the surrounding code**, error handling and null handling included. The diff looks written by the author of the file around it. Where `write-for-review` names a helper, base class, flag idiom or test pattern, use that one.
-- **Smallest correct change.** Guard the errors that can occur at this boundary; nothing against states the types or the caller already prevent.
+- **Smallest correct change.** Guard the errors that can occur at this boundary; nothing against states the types or the caller already prevent. Every changed line traces to the plan. Lazy about the solution, never about the change: the callers, tests and fixtures your change breaks are part of it. A deliberate limit gets one comment, `shortcut: <the limit>, <when to upgrade>`.
 - Grep for an existing helper before writing one. No `FooV2`; edit the original. Never call an API or package you have not found in the code or the manifest; a new dependency is `blocked`.
 - **Boy Scout Rule, only in code you already change**: a bad local or private name, a rotted comment, provably dead code, a stray debug print. Not: anything public, exported, serialised, persisted or cross-service; files you do not otherwise touch; behaviour changes. What you noticed and left goes under *Noticed but not fixed*.
 - **Commit after each work item**, staging explicit paths, so an interruption loses little.
@@ -67,15 +67,17 @@ The repo's real toolchain, from `CLAUDE.md`, `package.json` or the solution file
 5. **Runnable from the worktree**: an integration test, CLI, direct API call or component harness. Not a browser and not services; the caller does that afterwards. If only a browser can prove it, say exactly what to click.
 6. **Flag off**: old behaviour unchanged.
 
-None substitutes for another. Skipped is reported as skipped, never as passed. Paste the decisive lines.
+None substitutes for another. Skipped is reported as skipped, never as passed. Send long output to a log file in the task's `scratch/` folder and read the failures and the tail; paste the decisive lines.
 
 **The same check failing three times: stop and report the output.** Do not look for another way to make it pass.
 
 **After the last commit, write the receipt**, on every path, trivial fixes included:
 
 ```
-pwsh -NoProfile -File $HOME/.claude/hooks/jti-receipt.ps1 -WorktreeRoot "<worktree path>" -Gates "build=0,lint=0,test=0" -NewWarnings 0
+pwsh -NoProfile -File $HOME/.claude/hooks/jti-receipt.ps1 -WorktreeRoot "<worktree path>" -Gates "build=0,lint=0,test=0" -Tests <tests run> -NewWarnings 0
 ```
+
+`-Tests` is the number of tests the last run executed, read from its output. A test gate with zero tests run is not green.
 
 Out-of-scope new warnings are recorded, not hidden: `-NewWarnings 2 -JustifiedWarnings 2 -Note "<what, why they stay>"`; the note repeats in your report. A stop hook checks the receipt: a red gate, an unjustified warning, a tree changed after the receipt (edit, new file or commit), or a dirty tree with no receipt blocks your stop. Any change after the last green run means gate again, receipt again.
 
@@ -84,7 +86,7 @@ Out-of-scope new warnings are recorded, not hidden: `-NewWarnings 2 -JustifiedWa
 No agents and no reviewers; the caller runs the review on the whole branch. Read the full diff yourself once:
 
 - Every changed file is in the scope contract.
-- Every new path is behind the flag the plan named; the flag-off path is untouched.
+- When the plan says `Flag: yes`, every new path is behind that flag and the flag-off path is untouched.
 - State that must reset on **every** branch (counters, totals, latches, cached flags) does.
 - No debug leftovers, commented-out code or unticketed `TODO`.
 - Tests still test behaviour.

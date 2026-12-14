@@ -54,8 +54,9 @@ Recommend one and say why the others lost. "Simpler" is not a reason; name the c
 The recommended approach answers:
 
 - Where does the change live, and why there and not one layer up or down?
-- What is the smallest change that fixes the cause, not the symptom?
-- Which feature flag or configuration switch gates the new path? If none, justify it.
+- What is the smallest change that fixes the cause, not the symptom? Take the first rung that fully works: does it need to exist at all; is it already in this codebase; does the platform or standard library do it; does an installed dependency do it; only then new code, the least of it.
+- Does it need a feature flag? Write `Flag: yes, <name and the path it gates>` for a behaviour change users or other services can see, or `Flag: no, <reason>` (a fix to broken behaviour, a refactor, a dependency bump, test-only). The plan gate decides.
+- When the caller gives you `evidence/consumers.md`: every hit is marked changed, untouched because <reason>, or out of scope.
 - What is the rollback?
 - Which existing behaviour must stay identical, and how do you know?
 
@@ -74,7 +75,7 @@ Every finding gets one verdict: **fixed** (say how the approach changed), **acce
 Normal, readable prose for a competent reader with zero context. Other people read this document.
 
 - **Path.** Write where the caller says (in `jflow`, the task folder's `plan.md`). A plan already there is being revised: keep its refuted approaches and add to it.
-- **Class and length.** First line states the class. The caller's limits win; without them: `simple` (one repo, known pattern, a handful of files) 600 words, `normal` 1,500, `hard` (cross-repo coupling, data migration, concurrency, security-sensitive design, new architecture) 4,000 with one sentence on why it is hard. Length is not thoroughness. A plan that does not fit should be split.
+- **Class.** First line states the class: `simple` (one repo, known pattern, a handful of files), `normal`, or `hard` (cross-repo coupling, data migration, concurrency, security-sensitive design, new architecture) with one sentence on why. Simple plans approve themselves, so do not call a plan simple to skip the gate. Length is not thoroughness: write what a reviewer needs and stop. A plan one reviewer cannot read in ten minutes should be split. When the change must be reviewed deeper than its size suggests (a new endpoint, flow, contract or data migration), add `Review floor: full`.
 - **Settle every choice.** No "consider", "either" or "alternatively" in the steps. Name the file, the method, the flag, the test base, the helper; use `write-for-review` (preloaded) to pick the shapes reviewers accept. A choice that cannot be settled before coding goes under Open questions, marked blocking or non-blocking.
 - **Pseudo code only where prose does not show the shape.** Never full method bodies.
 - An empty section gets one line saying so.
@@ -97,18 +98,20 @@ Observable outcomes that mean done, one line each, each with its oracle:
   checker | a query and the rows it must return | the design to compare with | a metric after rollout>
 One criterion per repro path the ticket lists. A control (a guard, a gate, a permission) gets a
 criterion that shows it is in force, not only that it exists. A criterion nothing outside the
-session can show is marked `judgment only`.
+session can show is marked `judgment only`. The oracle observes the outermost surface the ticket
+names (the page, the endpoint, the message); a unit test standing in for a user-visible outcome
+is marked `proxy`.
 
 ## The approach
 The mechanism of the cause, then the solution in prose. The alternatives and why each
 lost. The constraints that forced this shape. Options for the human, if any.
 
 ## Implementation steps
-Numbered: what, where (file:line or new path), why. Independent units, if any, each
-with its file set.
+Numbered: what, where (file:line or new path), why. Each new file names the existing file
+it follows: `copies: <path:line>`. Independent units, if any, each with its file set.
 
 ## Feature flag and rollout
-Which flag gates which path. Behaviour with the flag off. Rollback.
+`Flag: yes, <name, the path it gates> | no, <reason>`. Behaviour with the flag off. Rollback.
 Removal later: every test of the gated code states the flag's value, so that
 removing the flag only deletes the tests of the disabled path.
 
