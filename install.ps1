@@ -195,9 +195,11 @@ Step 'Hooks in settings.json'
 $settingsPath = Join-Path $claudeHome 'settings.json'
 $claudeHomeSlash = $claudeHome -replace '\\', '/'
 $settingsText = if (Test-Path $settingsPath) { Get-Content $settingsPath -Raw } else { '{}' }
-if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? usage')).Count -ge 2) {
+if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? usage')).Count -ge 2 -and $settingsText -match 'jplan(\.exe)? card' -and $settingsText -match 'PONYTAIL_SUBAGENT_MATCHER' -and $settingsText -notmatch 'jmayor(\.exe)? hook') {
     Write-Host 'ok       hooks already registered'
 } elseif ($PSCmdlet.ShouldProcess($settingsPath, 'register hooks')) {
+    # The Mayor's hook used to run from a second binary, jmayor; jplan now does everything.
+    $settingsText = $settingsText -replace 'bin/jmayor(\.exe)? hook', "bin/$($IsWindows ? 'jplan.exe' : 'jplan') hook"
     $settings = $settingsText | ConvertFrom-Json -AsHashtable
     if (-not $settings.hooks) { $settings.hooks = @{} }
     $guard = @{ matcher = 'Bash|PowerShell|mcp__.*([Jj]ira|[Aa]tlassian|[Ss]lack).*'; hooks = @(@{ type = 'command'; command = "pwsh -NoProfile -File $claudeHomeSlash/hooks/user-guard.ps1" }) }
@@ -208,6 +210,9 @@ if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.
     foreach ($event in 'Stop', 'UserPromptSubmit') {
         $settings.hooks[$event] = @(@($settings.hooks[$event]) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jplan(\.exe)? usage' }) + $usage
     }
+    # After a compaction the current stage card comes back into context.
+    $card = @{ matcher = 'compact'; hooks = @(@{ type = 'command'; command = "$claudeHomeSlash/bin/$($IsWindows ? 'jplan.exe' : 'jplan') card" }) }
+    $settings.hooks.SessionStart = @(@($settings.hooks.SessionStart) | Where-Object { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jplan(\.exe)? card' }) + $card
     # Reviewers of a round start at once up to this number; ponytail's rules reach the implementer only among subagents.
     if (-not $settings.env) { $settings.env = @{} }
     if (-not $settings.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS) { $settings.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = '12' }

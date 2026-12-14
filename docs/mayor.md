@@ -1,6 +1,6 @@
 # Using the Mayor
 
-The Mayor watches every task, pull request, T3 thread and Claude session you have, and tells you what needs you. It is a trial on branch `trial/jmayor`, opt-in and off by default. The exact rules of each part are in the [README](../README.md#mayor); this page is how to use it.
+The Mayor watches every task, pull request, T3 thread and Claude session you have, and tells you what needs you. It is opt-in and off by default, and runs from the same `jplan` binary as the ledger. This page is how to use it; the build log is in [how-it-works.md](how-it-works.md).
 
 ## The idea in four lines
 
@@ -19,9 +19,9 @@ flowchart TB
         S1[session without a task]
         PR[pull requests]
     end
-    H[jmayor hook: one record per session] --> ST
+    H[jplan hook: one record per session] --> ST
     work --> H
-    SY[jmayor sync, every 10 minutes, no tokens] --> ST[(ledger, state.json, session records)]
+    SY[jplan sync, every 10 minutes, no tokens] --> ST[(ledger, state.json, session records)]
     PR --> SY
     ST --> BO[BOARD.md]
     ST --> IN[inbox]
@@ -35,14 +35,15 @@ flowchart TB
 
 | Part | Runs | Cost | Does |
 |---|---|---|---|
-| `jmayor hook` | At every session start and stop | Under 100 ms, no tokens | Writes one record per Claude session. `jplan new`, `set` or `event` inside a session links it to that task. A session that never touches `jplan` is an orphan. |
-| `jmayor sync` | Every 10 minutes, from the OS scheduler | No tokens | Polls GitHub and T3, joins them with the ledger, rewrites `BOARD.md`, and raises inbox items on transitions only. |
-| `jmayor health` | Inside every sync | No tokens | Eight pipeline metrics on the board; a tripped one is flagged for the daily run. |
-| Daily run | 09:30 on working days | One fresh Sonnet session, target under 150K weighted tokens | Gives each idle orphan a verdict, files at most two health proposals, writes a digest of at most 120 words, or "Nothing to report." |
+| `jplan hook` | At every session start and stop | Under 100 ms, no tokens | Writes one record per Claude session. `jplan new`, `set` or `event` inside a session links it to that task. A session that never touches `jplan` is an orphan. |
+| `jplan sync` | Every 10 minutes, from the OS scheduler | No tokens | Polls GitHub and T3, joins them with the ledger, rewrites `BOARD.md` (waiting list, merge order, jobs), writes the Slack draft, and raises inbox items on transitions only. |
+| `jplan health` | Inside every sync | No tokens | Eight pipeline metrics on the board; a tripped one is flagged for the daily run. |
+| Daily run | 09:30 on working days | One fresh Sonnet session, target under 150K weighted tokens | Runs `jplan reconcile apply`, gives each idle orphan a verdict, files at most two health proposals, writes a digest of at most 120 words, or "Nothing to report." |
+| Jobs | After the daily run, when enabled | One headless session per due job | Unattended work from approved tasks, up to a draft PR; see "Night jobs" below. |
 
 ## Install
 
-From the repo root on `trial/jmayor`. The entry scripts need Go; they build the binary and pass the arguments on.
+From the repo root, after `install.ps1`. The entry scripts need Go; they build the binary and pass the arguments on.
 
 ```powershell
 .\mayor.ps1 install runner=t3 dry-run   # prints every change, makes none
@@ -50,7 +51,7 @@ From the repo root on `trial/jmayor`. The entry scripts need Go; they build the 
 ./mayor.sh install runner=claude        # Linux, macOS, or Windows without T3
 ```
 
-Install copies `jmayor` and `jplan` into `~/.claude/bin`, adds the SessionStart and Stop hooks to `settings.json` (backed up first, everything else left byte for byte), registers the `jmayor-sync` task, and creates `<planning root>/_mayor/config.json` with `"enabled": false`.
+Install copies `jplan` into `~/.claude/bin` (and removes an old `jmayor` binary), adds the `jplan hook` entries to SessionStart and Stop in `settings.json` (backed up first, everything else left byte for byte), registers the `jmayor-sync` task (the name is kept so older installs update in place), writes the job prompts to `~/.claude/mayor/jobs/`, and creates `<planning root>/_mayor/config.json` with `"enabled": false` and both jobs off.
 
 Then:
 
@@ -152,7 +153,7 @@ Every sync computes eight metrics from the ledger and the Mayor's own logs: patt
 
 ## What the Mayor cannot do
 
-The daily run starts in `<planning root>/_mayor/run`, where a PreToolUse hook denies every tool call except reading its own prompt folder and one `jmayor` command from a fixed list. No `git`, no `gh`, no edits, no MCP, no plugins. Denied calls go to `_mayor/denials.log`, allowed ones to `_mayor/calls.log`. The run refuses to start unless the hook stamped the session in the last two minutes, so a guard that failed to load stops the run instead of leaving it open. Text from pull requests and threads reaches the model only as marked data, and reaches the board only as plain text.
+The daily run starts in `<planning root>/_mayor/run`, where a PreToolUse hook denies every tool call except reading its own prompt folder and one `jplan` command from a fixed list. No `git`, no `gh`, no edits, no MCP, no plugins. Denied calls go to `_mayor/denials.log`, allowed ones to `_mayor/calls.log`. The run refuses to start unless the hook stamped the session in the last two minutes, so a guard that failed to load stops the run instead of leaving it open. Text from pull requests and threads reaches the model only as marked data, and reaches the board only as plain text.
 
 ## Switch it off
 
@@ -163,6 +164,32 @@ The daily run starts in `<planning root>/_mayor/run`, where a PreToolUse hook de
 ```
 
 After `remove` with runner `t3`, delete the `jmayor: daily` schedule in T3 by hand; the command prints the text.
+
+## The morning page
+
+Every sync rewrites three sections of `BOARD.md` for you:
+
+- **Waiting on you.** Tasks in status `waiting`, oldest first, numbered, with their age and their `next`. Answer the whole list in one message: "1 approve B, 2 drop, 3 ready".
+- **Merge order.** Your non-draft PRs that are approved and green. A PR stacked on another comes after it, then the oldest first. Each row shows its base and whether auto-merge is on.
+- **Jobs.** The last result of each night job.
+
+When one of your PRs needs reviewers, the sync also writes `_mayor/drafts/slack-<date>.md`: the PR, its link and the reviewers from the profile's `prReviewers`. It is a draft and is never sent. `prReviewers` and `autoMerge` come from the profiles, per repo; when no profile sets them, the board says so once.
+
+## Night jobs
+
+Two jobs ship in the config, both off:
+
+| Job | Every | What it does | Never |
+|---|---|---|---|
+| `flag-rollout` | day | finds rolled-out flags with removal tickets and runs the self-approving flag-removal tasks through `/jflow` up to a draft PR with green CI | marks ready, merges, writes Jira or Slack, touches shared environments |
+| `audit` | week | runs `/ponytail-audit` read-only on one profile repo (rotating) and writes ticket drafts into a ledger task | changes code |
+
+Switch one on with `"enabled": true` in its entry of `jobs` in `_mayor/config.json`. Watch the first three runs before trusting it.
+
+- **When they run.** A job runs after the daily run, in its own folder `_mayor/jobs/<name>/`, with `--max-turns` from its entry and a 45-minute limit. With runner `t3`, schedule `jplan mayor run jobs` yourself.
+- **Before a job.** Preflight needs at least 10 GB free on the planning-root drive, and per job, a working `az` token or `docker`. A failed preflight skips the job and says why.
+- **What counts as success.** The headless result is `success`, `is_error` is false, there are no permission denials, and the process exited 0. Anything else is a failure, with the reason on the board.
+- **An unsettled question.** The job commits to its branch, sets the task to `waiting` with the question as `next`, and never pushes. The question then shows up on your morning page.
 
 ## Settings
 
@@ -178,6 +205,6 @@ After `remove` with runner `t3`, delete the `jmayor: daily` schedule in T3 by ha
 | `stallDays` | `3` | Days without change before a task counts as stalled |
 | `retentionDays` | `30` | Session records older than this are pruned; logs are capped at 500 lines |
 
-## Not in this trial
+## Not built yet
 
-Weekly friction mining across sessions, automatic launch of `/jpeerreview` for a new review request, nudging a stuck thread, and auto-merge behind a deterministic gate are phase 2 and 3. They wait for the trial result. Linux and macOS are cross-compiled but not run.
+Friction mining is now `jplan mine`, read by Improve each week. Automatic launch of `/jpeerreview` for a new review request, nudging a stuck thread, and auto-merge behind a deterministic gate are phase 2 and 3. They wait for the trial result. Linux and macOS are cross-compiled but not run.
