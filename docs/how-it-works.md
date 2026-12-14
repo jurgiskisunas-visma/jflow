@@ -30,11 +30,11 @@ Own the process, not the code. The agent reads and writes the code; the human de
 
 ## 4. Design rules
 
-1. A gate is a hook or a script. An instruction is not a gate.
+1. A gate is a hook or a script. An instruction is not a gate. But not one hook per rule: a rule the model was seen breaking becomes a receipt `jplan` checks, or a fact `jplan` computes. Judgment (planning, review content, investigation) stays prose.
 2. Every loop has a round limit and ends with a human.
 3. Files carry state; any fresh session can resume from the task folder.
-4. The cheapest model that does the job; a task moves up a tier when it struggles.
-5. A rule change needs evidence from several tasks and gets removed when it does not help.
+4. Model and effort follow the work, never the budget; cost is reviewed after the fact.
+5. A rule change needs evidence from several tasks and gets removed when it does not help. Delete before adding.
 6. Everything runs in plain Claude Code; other shells are optional.
 7. Nothing is hardcoded to one project; each project has a profile.
 
@@ -102,6 +102,46 @@ Thirteen research units and seven addenda: own configuration, the ATO marketplac
 - `settings.json` keeps its key order: it is read as an ordered object, only the `SessionStart` and `Stop` arrays under `hooks` change, and the file goes back through a temp file and rename after a timestamped backup. A file that is not a JSON object stops the command before any change.
 - Windows tasks are created from XML through `schtasks.exe` (no PowerShell). A test behind `JMAYOR_SCHTASKS_TEST=1` registers and deletes one disabled task to prove the XML is accepted; every other test records the calls instead.
 - `purge` resolves `<home>/state/jmayor` and `<root>/_mayor`, refuses when either is not strictly inside `home` or `root`, and removes a link without walking through it.
+
+### 2026-12-14: Level 5, robust and smaller
+
+Evidence: 47 pipeline runs mined from the owner's sessions, the public practice of Anthropic's docs and six process-skill repositories (superpowers, gstack, GSD, BMAD, agent-skills, ECC), and a quiz with the owner (16 decisions, D1-D16, in the plan of the ledger task `personal/jflow-level5`).
+
+What the runs showed, and the answer to each:
+
+| Seen | Answer |
+|---|---|
+| The orchestrator cut the review tier in 4 of 12 runs | `jplan tier` computes it from the diff; only the owner lowers it, with a recorded reason |
+| The orchestrator wrote product code itself in about 10 of 23 runs | The implement card says it does not; fixes go back to the implementer |
+| The ledger line survived compaction in 51% of runs before, 3% after | The skill is a 1,350-word core plus one card per stage; `jplan` re-injects the current card after a compaction |
+| The Jira note and the terms file were used in 0 of 73 tasks | Deleted, with the plan word limits and the name-the-model rule |
+| 33 of 73 tasks parked on the owner; gate waits of 162 and 177 hours | Decided defaults instead of questions, self-approving simple plans, a queue limit in `jplan new`, a numbered morning digest |
+| A context-limit hook stopped 5 sessions | No blocking Stop hooks; every refusal names `force="reason"` |
+| Public repos: suites that ran 0 tests reported green; reviewers approved without reading | Receipts fail closed (exit 0 and more than 0 tests); a review report whose author opened no changed file is rejected |
+
+Built:
+- `jplan verify` (baseline and branch), `tier`, `pr`, `consumers`, `debt`, the receipt check on `status=review`, and the queue limit.
+- The `jflow-review` Workflow.
+- The compaction card.
+- The digest with merge order and a Slack draft.
+- Night jobs, off by default, with a strict success check.
+- `jplan mine` for Improve.
+- The guard asks before `gh pr ready` and before reviewer edits.
+- Ponytail as the opt-in `lean` set: its smallest-complete-change rules reach the implementer only among subagents.
+- The starter profile for any project.
+
+Not done, on purpose:
+- a second-agent plan review
+- agent teams
+- one hook per rule
+- blocking Stop hooks
+- unattended merge
+
+Acceptance over the next 10 runs:
+- The tier is cut 0 times.
+- At most 3 owner messages per run (median).
+- Fewer than 10 tasks wait on the owner, with a median age under 3 days.
+- At least 3 unattended runs end in a usable draft.
 
 ## 6. Improvement paths
 
