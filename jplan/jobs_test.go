@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +211,18 @@ func TestDailyRunStartsTheJobsAfterTheModelRun(t *testing.T) {
 	}
 	if len(calls) != 2 || calls[0].dir != mayorDir(f.root) || calls[1].dir != mayorPath(f.root, "jobs", "d") {
 		t.Fatalf("calls: %+v", calls)
+	}
+}
+
+func TestRepoOfTheWeekRotatesOverPlainProfileRepoNames(t *testing.T) {
+	f := jobFixture(t)
+	writeProfile(t, f.root, "acme", `{"root":"D:/src","repos":["b","a","../evil","x y"]}`)
+	first := repoOfTheWeek(f.root)
+	f.at(7 * 24 * time.Hour)
+	second := repoOfTheWeek(f.root)
+	got := []string{filepath.ToSlash(first), filepath.ToSlash(second)}
+	if got[0] == got[1] || !slices.Contains([]string{"D:/src/a", "D:/src/b"}, got[0]) || !slices.Contains([]string{"D:/src/a", "D:/src/b"}, got[1]) {
+		t.Fatalf("weeks: %v", got)
 	}
 }
 

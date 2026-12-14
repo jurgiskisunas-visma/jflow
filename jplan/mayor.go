@@ -952,6 +952,12 @@ func improveSection(in healthInput, week string) string {
 			}
 		}
 	}
+	if groups, _ := mineTranscripts(7); len(groups) > 0 {
+		b.WriteString("Tool calls that failed and then worked, last 7 days (count, group, failed call, the call that worked):\n")
+		for _, g := range groups[:min(5, len(groups))] {
+			fmt.Fprintf(&b, "- %d %s %s then %s\n", g.count, plainText(g.key, 60), data(g.fail), data(g.success))
+		}
+	}
 	return b.String()
 }
 

@@ -42,9 +42,10 @@ const usage = `jplan - task ledger
   jplan usage                                       hook entry point (Stop, UserPromptSubmit): token use per task, hand-off notice
   jplan card                                        hook entry point (SessionStart compact): ledger line, status, next, stage and its card
                                                     stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|evidence|land|close|investigate|prototype
+  jplan mine [days=7]                               read-only: tool calls in Claude Code transcripts that failed, then worked within 3 calls
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
-  jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily
-                                                    Mayor daily run (opt-in); run starts the headless claude runner
+  jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily|jobs
+                                                    Mayor daily run (opt-in); run starts the headless claude runner, then the due jobs
   jplan setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
   jplan setup guard | status [home=<dir>] [root=<dir>]
   jplan setup remove [purge] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
@@ -156,6 +157,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdUsage(root, out)
 	case "card":
 		return cmdCard(root, hookInput, out)
+	case "mine":
+		return cmdMine(root, kv, out)
 	case "sync":
 		return cmdSync(root, out)
 	case "health":

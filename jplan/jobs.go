@@ -24,6 +24,7 @@ var (
 	jobPrompt  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}\.md$`)
 	jobChecks  = map[string][]string{"az": {"az", "account", "get-access-token"}, "docker": {"docker", "info"}}
 	jobPrompts = []string{"jobs/flag-rollout.md", "jobs/audit.md"}
+	plainRepo  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
 type mayorJob struct {
@@ -174,7 +175,9 @@ func repoOfTheWeek(root string) string {
 			continue
 		}
 		for _, repo := range profile.Repos {
-			repos = append(repos, filepath.Join(profile.Root, repo))
+			if plainRepo.MatchString(repo) && repo != "." && repo != ".." {
+				repos = append(repos, filepath.Join(profile.Root, repo))
+			}
 		}
 	}
 	if len(repos) == 0 {
