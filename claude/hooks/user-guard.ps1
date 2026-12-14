@@ -40,8 +40,10 @@ if ($tool -like 'mcp__*') {
     if ($op -match '(?i)_draft$') { exit 0 }
     $isWrite = $op -match '(?i)^(jira|slack)_(add|update|create|send|schedule|complete)_'
     if (-not $isWrite) {
+        # Atlassian MCP (Jira Cloud) uses camelCase ops; executeWrite/executeDestructive run any discovered write.
+        if ($op -cmatch '^(get|search|list|lookup|fetch|discover|atlassianUserInfo|executeRead$)') { exit 0 }
         if ($op -match '(?i)(^|_)(get|search|list|read|current|preflight|meta|download|draft|lookup|find)(_|$)') { exit 0 }
-        $isWrite = $op -match '(?i)(transition|assign|comment|create|update|delete|link|send|schedule|reaction|add|upload|edit)'
+        $isWrite = $op -match '(?i)(transition|assign|comment|create|update|delete|link|send|schedule|reaction|add|upload|edit|execute)'
     }
     if ($isWrite) { Ask "$op via MCP" }
     exit 0
@@ -94,7 +96,8 @@ if ($cmd -match '(?i)\b(sqlcmd|Invoke-Sqlcmd)\b') {
 # 3a. GitHub posts. Wrong-session and over-broad prompts already posted approvals and comments.
 $short = if ($cmd.Length -gt 200) { $cmd.Substring(0, 200) + '...' } else { $cmd }
 
-if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close)\b') { Ask "gh pr $($Matches[1]) [$short]" }
+if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
+if ($cmd -match '(?is)\bgh(?:\.exe)?\s+pr\s+edit\b.*?--(add|remove)-(reviewer|assignee)') { Ask "gh pr edit reviewers or assignees [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "gh issue $($Matches[1]) [$short]" }
 
 $ghApi = [regex]::Match($cmd, '(?i)\bgh(?:\.exe)?\s+api\b([^|;&\r\n]*)')

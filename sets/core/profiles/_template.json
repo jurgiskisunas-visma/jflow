@@ -1,0 +1,46 @@
+{
+  "_note": "Starter profile. jflow copies this to <project>.json the first time it meets a project, fills what it can read from the repo, and asks for the rest once. Delete the check sets you do not use. Every key is optional except project, root and repos.",
+  "project": "<name used in jplan, e.g. shop>",
+  "root": "<folder that holds the repos, e.g. D:\\Projects\\shop>",
+  "repos": ["."],
+  "jira": { "host": "<your-site>.atlassian.net", "keyPrefix": "<KEY>", "tool": "the Jira MCP tool or CLI to read a ticket" },
+  "checks": {
+    "_note": "Keyed by repo folder name; * is the fallback. jplan verify runs each in the task's worktree. tests is a regex whose first group is the number of tests run: zero tests is a failure. Pick the block for your stack and delete the others.",
+    "*": [
+      { "name": "build", "run": "npm ci && npm run build" },
+      { "name": "lint", "run": "npm run lint" },
+      { "name": "test", "run": "npm test -- --watch=false", "tests": "Tests:\\s+(?:\\d+ \\w+, )*(\\d+) total" }
+    ],
+    "_dotnet": [
+      { "name": "build", "run": "dotnet build -warnaserror" },
+      { "name": "test", "run": "dotnet test --no-build", "tests": "Total tests: (\\d+)", "timeoutMin": 40 }
+    ],
+    "_go": [
+      { "name": "vet", "run": "go vet ./..." },
+      { "name": "test", "run": "go test -v ./... ", "tests": "(?m)^=== RUN" }
+    ],
+    "_python": [
+      { "name": "lint", "run": "ruff check ." },
+      { "name": "test", "run": "pytest -q", "tests": "(\\d+) passed" }
+    ]
+  },
+  "reviewers": {
+    "_note": "Role to agent. Empty means the general ones: code-review, security-review, ponytail:ponytail-review and the j-peer-review lens. Add roles your project has its own agents for (testCoverage, featureFlag, architecture, performance).",
+    "security": "security-review"
+  },
+  "sensitivePaths": ["auth", "secret", "crypto", "token", "password", "migration", "sql", "payment"],
+  "prReviewers": { "_note": "Per repo: GitHub logins or team slugs to request at land, e.g. \".\": [\"alice\", \"org/team\"]" },
+  "autoMerge": { "_note": "Per repo: true lets the flow turn on auto-merge after your ready. Default false." },
+  "validationSlots": [
+    {
+      "name": "local",
+      "_note": "How the browser stage starts the app for a worktree. One slot is enough to start.",
+      "acquire": "Take the slot when nothing answers on http://localhost:3000; jplan set <key> slot=local.",
+      "start": "npm run dev (in the worktree)",
+      "exercise": "Playwriter on http://localhost:3000",
+      "stop": "Stop the dev server you started.",
+      "release": "jplan set <key> slot="
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,13 @@
+# Stage: review and fix loop
+
+**Tier.** `jplan tier <key>` computes it from the diff, the plan class and the profile's sensitive paths, and prints the reviewer roles, the agent for each, the report path for each and the `/code-review` effort. You never lower it; the human may, with `jplan set <key> tier=<x> force="<their reason>"`.
+
+**Run.** Start the saved Workflow `jflow-review` with the task key, the task folder and the worktree. It reads the tier, starts every reviewer of the round at once plus `/code-review <effort>` (no `--comment`, no `--fix`), rejects a report whose reviewer opened none of the changed files, gives each round the list of findings already dismissed, and stops after three rounds. Without the Workflow tool, do the same by hand in that order.
+
+**Briefing reviewers.** Each gets the diff, the task folder and the plan's acceptance criteria; the plan's own claims come last, as claims to test, not facts. Never tell a reviewer what to ignore. A reviewer for every repo listed in `evidence/consumers.md`.
+
+**Coordinating** (as `j-peer-review` step 5): merge duplicates, confirm each finding on the actual lines, keep findings about behaviour, correctness, security, real test gaps and rollout, drop code preference. A finding needs a concrete failing case: this input leads to this wrong result. A `shortcut:` comment that names its limit is a decision, not a finding. The approach check runs too: what was built is judged, not only whether it matches the plan.
+
+**Fix loop.** At most three rounds: the implementer fixes, `jplan verify`, re-review only the changed parts. A finding is raised once. In a batch, a finding fixed in one unit is grepped for in the siblings and fixed there in the same round. Still open after round three: stop and hand the list to the human.
+
+Kept findings are events: `jplan event <key> review-finding "<what> Generator: <step>"`.

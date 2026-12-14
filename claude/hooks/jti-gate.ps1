@@ -84,6 +84,16 @@ looking for another way to make it pass.
 "@
     }
 
+    $hasTestGate = @($Receipt.gates | Where-Object { $_.name -match '(?i)test' }).Count -gt 0
+    if ($hasTestGate -and [int]$Receipt.tests -le 0) {
+        Exit-Block @"
+JTI GATE: the test gate reports exit 0 but no tests ran ($where).
+
+A suite that ran zero tests did not pass. Run the tests for the touched area, read
+the count from the output, and write the receipt again with -Tests <count>.
+"@
+    }
+
     $unjustified = [int]$Receipt.newWarnings - [int]$Receipt.justifiedWarnings
     if ($unjustified -gt 0) {
         Exit-Block @"

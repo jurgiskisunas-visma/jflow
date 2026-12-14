@@ -4,7 +4,7 @@ Project `CLAUDE.md` files override these where they conflict. Keep this file sho
 
 ## Editing
 
-- Modify files with Edit/Write. Never via Bash heredoc, `sed`, `cat >`, or shell redirection — past attempts left stray syntax and needed reverts.
+- Modify repo and config files with Edit/Write. Never via Bash heredoc, `sed`, `cat >`, or shell redirection — past attempts left stray syntax and needed reverts. Scratch files and logs are exempt.
 - Stage explicit paths. **Never `git add -A` / `git add .`** — several ATO repos hold untracked, non-gitignored secret files (`tna/build/docker/.env` with live PATs, `taxation/docs/local-secrets-*.md`); one such commit already forced a token rotation.
 - Comments: write very few. Delete restatement and rationale essays; one short line only where a non-obvious constraint would otherwise be "fixed" into a bug. No `/// <summary>` on test methods — the test name carries the meaning. Full story goes in the commit message / PR description.
 
@@ -33,7 +33,7 @@ Project `CLAUDE.md` files override these where they conflict. Keep this file sho
 
 ## Before calling a change done
 
-1. Every new code path gated behind a feature flag — name which flag covers which path.
+1. A behaviour change users or other services can see sits behind a feature flag — the plan's `Flag:` line says which, and the plan gate decides.
 2. Re-read the diff for state that must be reset on **every** branch (retry counters, totals, latches).
 3. Build + relevant tests run, real output pasted.
 4. Verified end-to-end in browser/CLI, not only by reading code.
@@ -52,9 +52,9 @@ Contract for every fanned-out agent: one line of scope, the exact output shape w
 
 **Calibration (tune this, do not add a second rule below it):**
 
-- Default ceiling: **12 concurrent**, hard cap 15. Beyond that, batch in waves of 12. Agents on the top model tier at high/max effort: **waves of 3, the parent included** (so two children while the parent also works); further units wait for the next wave instead of dropping to a cheaper model. Model and effort follow the work: anything that needs judgment (planning, implementing, reviewing) runs on the session's model, and a cheaper `model` is only for mechanical units with no judgment in them (inventories, greps, formatting) — an 11-agent top-tier wave at max effort hit the session limit in ~11 minutes twice (2026-11-11), and 4 top-tier + 4 opus children plus a working parent hit the rate limit after ~40 minutes (2026-11-12). Children never inherit `max` effort: set `high` on a top-tier child, and after one limit kill in a session delegate no further top-tier children - finish serially (two top-tier children at max effort beside a mostly idle parent were killed again after ~60 minutes, 2026-11-12). Tell every writing agent to commit after each work item, so a kill loses little.
+- Default ceiling: **12 concurrent** (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` in settings holds the same number), hard cap 15. Beyond that, batch in waves of 12. Reviewers and read-only agents start all at once up to that ceiling. Writing agents and long agents (implementers, investigators running past ~20 minutes) on the top model tier at high/max effort: **waves of 3, the parent included** (so two children while the parent also works); further units wait for the next wave instead of dropping to a cheaper model. Model and effort follow the work: anything that needs judgment (planning, implementing, reviewing) runs on the session's model, and a cheaper `model` is only for mechanical units with no judgment in them (inventories, greps, formatting) — an 11-agent top-tier wave at max effort hit the session limit in ~11 minutes twice (2026-11-11), and 4 top-tier + 4 opus children plus a working parent hit the rate limit after ~40 minutes (2026-11-12). Children never inherit `max` effort: set `high` on a top-tier child, and after one limit kill in a session delegate no further top-tier children - finish serially (two top-tier children at max effort beside a mostly idle parent were killed again after ~60 minutes, 2026-11-12). Tell every writing agent to commit after each work item, so a kill loses little.
 - Do not read the usage gauge to choose a model, shrink a review or skip a stage. Token use is evaluated after a task closes (the Improve step of `jflow`), never during the work. Every agent writes its report file before anything else, so a kill leaves the findings on disk.
-- `/code-review` runs at `high`; `max` for diffs touching auth, secrets, crypto, SQL, PII or tenant isolation, and for the full tier of `jflow` and `j-peer-review` (a `max` run cost 18.1M weighted tokens against 1.0M at `high`).
+- `/code-review` runs at `high`; `max` only for a plan of class hard or a diff whose code (not a config value) touches auth, secrets, crypto, SQL, PII or tenant isolation — `jplan tier` says which (a `max` run cost 18.1M weighted tokens against 1.0M at `high`).
 - The harness caps **all live subagents at 20, nested ones included**. A `/ato-pre-pr-review` gate alone spawns up to 9, so run one review gate at a time while other agents are live.
 - Read-only / exploratory units (test sweeps, searches, reviews) go at the ceiling. Reserve small counts for units that write.
 - Don't fan out for fewer than 2 real units, or when one grep answers it.

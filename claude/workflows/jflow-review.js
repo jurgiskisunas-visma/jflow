@@ -1,0 +1,179 @@
+export const meta = {
+  name: 'jflow-review',
+  description: 'jflow review loop: tier from jplan, all reviewers at once, coordinate, fix, verify, at most three rounds',
+  whenToUse: 'The review stage of a jflow implement task. args: {key, taskDir, worktree}',
+  phases: [
+    { title: 'Tier', detail: 'jplan tier: reviewers, effort, changed files' },
+    { title: 'Review', detail: 'every reviewer of the round at once' },
+    { title: 'Coordinate', detail: 'merge, confirm on the lines, keep or dismiss' },
+    { title: 'Fix', detail: 'implementer fixes, jplan verify' },
+  ],
+}
+
+const SKILL_REVIEWERS = new Set(['code-review', 'security-review', 'ponytail:ponytail-review', 'j-peer-review lens'])
+const MAX_ROUNDS = 3
+
+const TIER = {
+  type: 'object',
+  properties: {
+    tier: { type: 'string' },
+    effort: { type: 'string' },
+    head: { type: 'string' },
+    base: { type: 'string' },
+    changedFiles: { type: 'array', items: { type: 'string' } },
+    roles: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { role: { type: 'string' }, agent: { type: 'string' }, report: { type: 'string' } },
+        required: ['role', 'agent', 'report'],
+      },
+    },
+    error: { type: 'string' },
+  },
+  required: ['tier', 'roles', 'changedFiles', 'head'],
+}
+
+const FINDING = {
+  type: 'object',
+  properties: {
+    file: { type: 'string' },
+    line: { type: 'integer' },
+    summary: { type: 'string' },
+    failure: { type: 'string', description: 'the concrete input or situation and the wrong result it leads to' },
+    severity: { type: 'string', enum: ['must', 'should'] },
+  },
+  required: ['file', 'summary', 'failure', 'severity'],
+}
+
+const REPORT = {
+  type: 'object',
+  properties: {
+    filesRead: { type: 'array', items: { type: 'string' }, description: 'changed files you opened and read, repo-relative' },
+    findings: { type: 'array', items: FINDING },
+  },
+  required: ['filesRead', 'findings'],
+}
+
+const COORD = {
+  type: 'object',
+  properties: {
+    kept: { type: 'array', items: FINDING },
+    dismissed: {
+      type: 'array',
+      items: { type: 'object', properties: { summary: { type: 'string' }, reason: { type: 'string' } }, required: ['summary', 'reason'] },
+    },
+  },
+  required: ['kept', 'dismissed'],
+}
+
+const FIXED = {
+  type: 'object',
+  properties: {
+    verifyResult: { type: 'string', enum: ['pass', 'fail'] },
+    head: { type: 'string' },
+    notFixed: { type: 'array', items: { type: 'string' } },
+    note: { type: 'string' },
+  },
+  required: ['verifyResult', 'head'],
+}
+
+const { key, taskDir, worktree } = args || {}
+if (!key || !taskDir || !worktree) {
+  return { error: 'args must be {key, taskDir, worktree}' }
+}
+
+phase('Tier')
+const tier = await agent(
+  `Run \`jplan tier ${key}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: the tier, the /code-review effort, and each role=agent -> report path line. Also run, in ${worktree}, \`git rev-parse --short=7 HEAD\` for head, the merge base with origin's default branch for base, and \`git diff --name-only <base>...HEAD\` for changedFiles. If jplan refused or failed, put its message in error and return empty roles.`,
+  { label: 'jplan tier', model: 'haiku', effort: 'low', schema: TIER },
+)
+if (!tier || tier.error || !tier.roles.length) {
+  return { error: (tier && tier.error) || 'jplan tier gave no reviewers', stop: true }
+}
+log(`tier ${tier.tier}, effort ${tier.effort}, ${tier.roles.length} reviewers, ${tier.changedFiles.length} changed files`)
+
+const reviewerPrompt = (r, round, scope, dismissed) => {
+  const how = SKILL_REVIEWERS.has(r.agent)
+    ? r.agent === 'j-peer-review lens'
+      ? 'Review with the lens of the j-peer-review skill: read its lens.md next to its SKILL.md and apply it.'
+      : r.agent === 'code-review'
+        ? `Invoke the code-review skill at effort ${tier.effort} on this branch, without --comment and without --fix.`
+        : r.agent === 'ponytail:ponytail-review'
+          ? 'Invoke the ponytail:ponytail-review skill on this branch. If it is not installed, review the diff for code that should not exist: dead code or options nobody asked for, a helper the repo already has (name its path), a standard-library or platform feature that does it, an abstraction with one implementation, near-copies that must change together.'
+          : `Invoke the ${r.agent} skill on this branch.`
+    : 'Review as your role defines.'
+  return [
+    `Review role: ${r.role}. Task ${key}, worktree ${worktree}, task folder ${taskDir}.`,
+    how,
+    `Scope: ${scope}. Open and read every changed file in your scope before judging; list them in filesRead.`,
+    `Read ${taskDir}/plan.md acceptance criteria. Read the plan's claims last: they are claims to test, not facts.`,
+    `A finding needs a concrete failing case: this input or situation leads to this wrong result. No case, no finding. A \`shortcut:\` comment that names its limit is a decision, not a finding.`,
+    dismissed.length ? `Already dismissed in earlier rounds, do not raise again:\n${dismissed.map(d => `- ${d.summary} (${d.reason})`).join('\n')}` : '',
+    `First write your report to ${r.report}; its line 1 is \`Coverage: complete|partial|unknown; read <what>; not read <what>\`. Then return the findings.`,
+  ].filter(Boolean).join('\n\n')
+}
+
+const dismissed = []
+let open = []
+let head = tier.head
+let scope = `the whole branch, ${tier.base}...HEAD (${tier.changedFiles.length} files)`
+let rounds = 0
+
+for (let round = 1; round <= MAX_ROUNDS; round++) {
+  rounds = round
+  phase('Review')
+  const reports = await parallel(tier.roles.map(r => () =>
+    agent(reviewerPrompt(r, round, scope, dismissed), {
+      label: `${r.role} r${round}`,
+      phase: 'Review',
+      schema: REPORT,
+      ...(SKILL_REVIEWERS.has(r.agent) ? {} : { agentType: r.agent }),
+    }).then(rep => ({ r, rep }))))
+
+  const usable = []
+  for (const x of reports.filter(Boolean)) {
+    if (!x.rep) { log(`${x.r.role}: no report (agent failed or skipped)`); continue }
+    const read = x.rep.filesRead.filter(f => tier.changedFiles.some(c => c.endsWith(f) || f.endsWith(c)))
+    if (!read.length) { log(`${x.r.role}: rejected, opened none of the changed files`); continue }
+    usable.push(x)
+  }
+  const missing = tier.roles.filter(r => !usable.some(u => u.r.role === r.role)).map(r => r.role)
+  if (missing.length) log(`round ${round}: no usable report from ${missing.join(', ')}`)
+
+  phase('Coordinate')
+  const coord = await agent(
+    [
+      `You coordinate review round ${round} of task ${key} (worktree ${worktree}). Findings by reviewer:`,
+      JSON.stringify(usable.map(u => ({ role: u.r.role, findings: u.rep.findings })), null, 1),
+      `Merge duplicates. Confirm each finding on the actual lines. Keep only behaviour, correctness, security, real test gaps and rollout; dismiss code preference, findings without a concrete failing case, and anything already dismissed:`,
+      JSON.stringify(dismissed),
+      `Also judge the approach against the decisions in ${taskDir}/plan.md: what was built is judged, not only whether it matches the plan.`,
+      `Append this round to ${taskDir}/evidence/review-findings.md (kept with file:line and failing case, dismissed with reason).`,
+    ].join('\n\n'),
+    { label: `coordinate r${round}`, phase: 'Coordinate', schema: COORD },
+  )
+  if (!coord) return { error: 'coordinator failed', tier: tier.tier, rounds, open, dismissed, missing }
+  dismissed.push(...coord.dismissed)
+  open = coord.kept
+  log(`round ${round}: ${open.length} kept, ${coord.dismissed.length} dismissed`)
+  if (!open.length) return { tier: tier.tier, effort: tier.effort, rounds, open: [], dismissed, missing, head, result: 'clean' }
+  if (round === MAX_ROUNDS) break
+
+  phase('Fix')
+  const fixed = await agent(
+    [
+      `Fix these review findings in worktree ${worktree} for task ${key}; plan ${taskDir}/plan.md. Treat each as a defect report: reproduce, fix, commit after each.`,
+      JSON.stringify(open, null, 1),
+      `Then run \`jplan verify ${key}\` and report its result line and the new short HEAD. Findings you could not fix go in notFixed with why.`,
+    ].join('\n\n'),
+    { label: `fix r${round}`, phase: 'Fix', agentType: 'j-the-implementer', schema: FIXED },
+  )
+  if (!fixed || fixed.verifyResult !== 'pass') {
+    return { error: 'fix or verify failed', tier: tier.tier, rounds, open, dismissed, missing, fix: fixed, stop: true }
+  }
+  scope = `only what changed in ${head}..${fixed.head}, and whether it fixed: ${open.map(f => f.summary).join('; ')}`
+  head = fixed.head
+}
+
+return { tier: tier.tier, effort: tier.effort, rounds, open, dismissed, head, result: 'open findings after three rounds: hand to the human', stop: true }

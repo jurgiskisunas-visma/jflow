@@ -39,12 +39,12 @@ func TestPromptWithoutAConfiguredLimitNeverAsksForAHandoff(t *testing.T) {
 	root := t.TempDir()
 	pp(t, root, "new", "p", "T-1")
 	_, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 900000, "Ledger: p/T-1 - x"))
-	if out := fire(t, root, "UserPromptSubmit", path); out != "" {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); out != "" {
 		t.Fatalf("the gate is off unless handoffTokens is set: %s", out)
 	}
 }
 
-func fire(t *testing.T, root, event, transcriptPath string) string {
+func fireUsage(t *testing.T, root, event, transcriptPath string) string {
 	t.Helper()
 	stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"s1","transcript_path":%q,"hook_event_name":%q}`, transcriptPath, event))
 	return pp(t, root, "usage")
@@ -64,7 +64,7 @@ func TestStopWritesTheSessionsTokensToTheTaskItNames(t *testing.T) {
 	os.MkdirAll(sub, 0o755)
 	os.WriteFile(filepath.Join(sub, "agent-a.jsonl"), []byte(assistantLine("a1", 5, 500, 300, 900, "reading")+"\n"), 0o644)
 
-	fire(t, root, "Stop", path)
+	fireUsage(t, root, "Stop", path)
 	show := pp(t, root, "show", "T-1")
 	// m1 counts once with its last usage: 10+120+1000, m2: 1+50+200, agent: 5+500+300.
 	if !strings.Contains(show, `"tokens": 2186`) || !strings.Contains(show, `"cache_read": 12900`) {
@@ -75,7 +75,7 @@ func TestStopWritesTheSessionsTokensToTheTaskItNames(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(filepath.Join(root, "p", "T-1", "task.json"))
-	fire(t, root, "Stop", path)
+	fireUsage(t, root, "Stop", path)
 	after, _ := os.ReadFile(filepath.Join(root, "p", "T-1", "task.json"))
 	if !bytes.Equal(before, after) {
 		t.Fatal("a Stop with no new usage leaves task.json alone")
@@ -84,7 +84,7 @@ func TestStopWritesTheSessionsTokensToTheTaskItNames(t *testing.T) {
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	f.WriteString(assistantLine("m3", 0, 14, 0, 0, "more") + "\n")
 	f.Close()
-	fire(t, root, "Stop", path)
+	fireUsage(t, root, "Stop", path)
 	if show := pp(t, root, "show", "T-1"); !strings.Contains(show, `"tokens": 2200`) {
 		t.Fatalf("a later Stop replaces the session's figure, it does not add to it:\n%s", show)
 	}
@@ -115,32 +115,32 @@ func TestPromptAsksForAHandoffOncePerStepAboveTheLimit(t *testing.T) {
 		f.WriteString(assistantLine(id, 10, 100, 1000, read, "work") + "\n")
 		f.Close()
 	}
-	if out := fire(t, root, "UserPromptSubmit", path); out != "" {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); out != "" {
 		t.Fatalf("below the limit nothing is said: %s", out)
 	}
 	grow("m2", 160000)
-	out := fire(t, root, "UserPromptSubmit", path)
+	out := fireUsage(t, root, "UserPromptSubmit", path)
 	if !strings.Contains(out, `"hookEventName":"UserPromptSubmit"`) || !strings.Contains(out, "p/T-1/handoff.md") || !strings.Contains(out, "about 161K") {
 		t.Fatalf("above the limit the notice names the hand-off file of the task:\n%s", out)
 	}
-	if out := fire(t, root, "UserPromptSubmit", path); out != "" {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); out != "" {
 		t.Fatalf("the notice is not repeated on the next prompt: %s", out)
 	}
 	grow("m3", 215000)
-	if out := fire(t, root, "UserPromptSubmit", path); !strings.Contains(out, "about 216K") {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); !strings.Contains(out, "about 216K") {
 		t.Fatalf("it returns one step later: %s", out)
 	}
 	grow("m4", 40000)
-	fire(t, root, "UserPromptSubmit", path)
+	fireUsage(t, root, "UserPromptSubmit", path)
 	grow("m5", 160000)
-	if out := fire(t, root, "UserPromptSubmit", path); out == "" {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); out == "" {
 		t.Fatal("after a compaction the gate is armed again")
 	}
 
 	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
 	os.WriteFile(filepath.Join(home, ".claude", "jflow.json"), []byte(`{"handoffTokens":0}`), 0o644)
 	grow("m6", 900000)
-	if out := fire(t, root, "UserPromptSubmit", path); out != "" {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); out != "" {
 		t.Fatalf("handoffTokens 0 turns the gate off: %s", out)
 	}
 }
@@ -149,7 +149,7 @@ func TestPromptWithoutALedgerTaskSaysSo(t *testing.T) {
 	root := t.TempDir()
 	home, path := hookSession(t, assistantLine("m1", 10, 100, 1000, 200000, "no task here"))
 	setHandoffTokens(t, home, 150000)
-	if out := fire(t, root, "UserPromptSubmit", path); !strings.Contains(out, "names no ledger task") {
+	if out := fireUsage(t, root, "UserPromptSubmit", path); !strings.Contains(out, "names no ledger task") {
 		t.Fatalf("no task, no path: %s", out)
 	}
 }

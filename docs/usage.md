@@ -1,0 +1,180 @@
+# Using jflow
+
+What you type, what happens, and where you are asked. For installation see the [README](../README.md); for the reasons and the build log, [how-it-works.md](how-it-works.md); for the Mayor, [mayor.md](mayor.md).
+
+## The short version
+
+```text
+/jflow PROJ-123                     implement a ticket, ends in a draft PR
+/jflow PROJ-1 PROJ-2 PROJ-3         a batch: all plans first, one plan gate
+/jflow investigate <question>       answer a question, ends in findings and ticket drafts
+/jflow prototype <idea>             an MVP end to end on this machine, no gates, ends in a report
+/jpeerreview                        review the PRs that request your review, ends in drafted comments
+jplan ls                            what is open, and what each task waits for
+```
+
+You decide twice per task: the plan and the evidence. Between them the flow runs on its own, and `jplan` refuses the steps whose evidence is missing.
+
+## How a task moves
+
+```mermaid
+flowchart LR
+    I[Intake] --> P[Plan]
+    P -->|simple / flag removal| W[Worktree + baseline]
+    P --> G1{{Plan gate: you}}
+    G1 --> W
+    W --> B[Implement]
+    B --> V[jplan verify]
+    V --> R[Review Workflow]
+    R -->|findings, max 3 rounds| B
+    R --> T[Browser]
+    T --> D[Draft PR]
+    D --> G2{{Evidence gate: you}}
+    G2 --> L[Land]
+    L --> C[Close]
+```
+
+| Status | Meaning | Who moves it on |
+|---|---|---|
+| `todo` | Registered, nobody works on it | You, with `/jflow <key>` |
+| `active` | A stage is running; `stage` says which | The flow |
+| `waiting` | A gate or a question; `next` says what is needed | You |
+| `review` | Draft PR open with full evidence | You and your reviewers |
+| `done` | Merged and closed out | `jplan reconcile`, daily |
+| `dropped` | Abandoned | You |
+
+## Implement a ticket
+
+1. **Intake.** The flow finds or creates the task, prints the `Ledger:` line, loads the profile and the project notes, and writes the ticket's what, why and done criteria to `task.md`. An unclear task stops with one question and a recommended answer. `jplan new` refuses when more than 10 tasks already wait on you.
+2. **Plan.** The planner reads the code and writes `plan.md`. It holds:
+   - the class (simple, normal or hard)
+   - a `Flag: yes|no` line with its reason
+   - per acceptance criterion, an oracle that observes what the user or the caller sees
+   - per new file, the existing file it copies
+   - where a real choice exists, a minimal and a robust option
+
+   If the change touches a public type, message or package, `jplan consumers` first lists who else uses it, across every repo of the profile.
+3. **Plan gate.** You get:
+   - the approach in five lines
+   - the options, with a recommendation
+   - the risks and what is not covered
+   - the flag decision
+
+   Answer with approve, an option, or a change. A plan of class simple, and a flag removal, approve themselves and say so.
+4. **Worktree and baseline.** The flow creates a worktree from origin's default branch and runs `jplan verify <key> baseline`. A check that already fails on the base is recorded, so later it is not blamed on the change and cannot be used as an excuse either.
+5. **Implement.** `j-the-implementer` builds exactly the plan, commits after each item, and writes a receipt that the build, lint and tests ran, with the number of tests. A hook stops it from finishing on red, on zero tests, or on a tree changed after the last green run. A question the plan does not settle comes back to the flow, not guessed.
+6. **Verify.** `jplan verify <key>` runs the profile's checks itself and writes `evidence/verify-<sha>.md`. The flow appends what each acceptance criterion's oracle showed.
+7. **Review.** `jplan tier <key>` computes the depth from the diff. Then the `jflow-review` Workflow starts every reviewer of the tier at once. Each finding needs a concrete failing case; preference is dropped. Fixes go back to the implementer, then verify, then a review of only what changed. There are three rounds at most.
+
+   | Tier | When | Reviewers | `/code-review` |
+   |---|---|---|---|
+   | light | under 100 changed lines, no sensitive path, simple plan | code, lens | `medium` |
+   | standard | everything else | code, test coverage, feature flag, lean, lens | `high` |
+   | full | hard plan, sensitive code, over 600 lines, or `Review floor: full` in the plan | every reviewer in the profile, lean, lens | `high`, `max` for hard or sensitive |
+
+8. **Browser.** The flow decides whether a page can show the change.
+   - If it can, it takes a validation slot, clicks through the new behaviour with the flag on and the old with the flag off, and saves screenshots.
+   - If it cannot, one line says why.
+   - A testable change whose test could not run keeps the PR a draft.
+9. **Draft PR.** The flow pushes and opens a draft PR, then runs `jplan set <key> status=review`. That step refuses while the verify file or a reviewer's report is missing.
+10. **Evidence gate.** You get:
+    - what changed and the verify result
+    - the tier and what review found and fixed
+    - the browser proof
+    - each criterion with what its oracle showed
+    - what was not tested
+    - the shortcuts the change takes on (`jplan debt`)
+
+    Answer ready, more work, or drop.
+11. **Land.** The flow watches CI with `jplan pr`. It merges the base in when the branch is behind (never a rebase) and fixes real CI findings. It asks your reviewers and marks the PR ready. The hook asks you before `gh pr ready`, before adding reviewers and before merge.
+12. **Close.** `jplan reconcile apply`, run daily by the Mayor, closes a task once its PRs merged.
+
+## Investigate a question
+
+```text
+/jflow investigate why the pricing cache serves stale rows
+```
+
+No code changes. Read-only agents gather facts into `notes/`, each starting with a `Coverage:` line that says what it read and what it did not. At least three explanations are kept open until the evidence rules out all but one. A decisive fact is checked with a second method.
+
+You get `findings.md`, with the answer first, and options spread over configuration, code, architecture, process and doing nothing. Each option says what share of the measured problem it can remove. For the options you choose, the flow drafts tickets and creates them in Jira after your yes.
+
+## Prototype
+
+```text
+/jflow prototype a CSV import for the price list
+```
+
+The implement track runs with no gates and no questions, and nothing leaves the machine. Branches are named `proto/<key>`. Every decision the flow takes for you goes into `decisions.md`, so you can reverse it later. `report.md` covers:
+- what works and how to try it
+- the decisions made for you, costliest to reverse first
+- the stand-ins it used
+- what is left before production
+
+## Review a colleague's PR
+
+```text
+/jpeerreview                 every open PR that requests your review
+/jpeerreview repo#1234       one PR
+/jpeerreview replies         answers to comments you posted earlier
+```
+
+The flow reads the PR in a detached worktree and runs the reviewers the diff earns, plus `/code-review` and your personal lens. It drops preference remarks, anything already raised by someone else, and anything it could not confirm on the actual lines. `review.md` holds at most seven comments, written as they would be posted. Nothing is posted until you pick them.
+
+## The ledger
+
+```text
+<planning root>/
+  BOARD.md, INDEX.md, IDEAS.md
+  _profiles/<project>.json     repos, checks, reviewers, sensitive paths, slots, PR reviewers
+  _profiles/<project>.md       project notes the flow keeps: traps, what works
+  _profiles/_template.json     the starter profile for a new project
+  <project>/<key>/
+    task.json                  status, stage, next, worktree, branch, PR, tier, events
+    task.md, plan.md, decisions.md, handoff.md
+    notes/                     facts, each with sources and a Coverage line
+    evidence/                  baseline, verify, review reports, browser proof, consumers
+    scratch/                   logs; removed by jplan clean after close
+```
+
+```sh
+jplan ls                                   # open tasks with status and next step
+jplan show PROJ-123                        # one task in full
+jplan new shop PROJ-123 title="..." type=implement
+jplan set PROJ-123 stage=review status=active next="round 2"
+jplan verify PROJ-123                      # run the checks, write the verify file
+jplan tier PROJ-123                        # review depth, reviewers, report paths
+jplan pr PROJ-123                          # CI, merge state, review decision
+jplan consumers PROJ-123                   # who else uses what this change touches
+jplan debt PROJ-123                        # shortcut: comments this change adds
+jplan event PROJ-123 correction "plan missed the flag-off path"
+jplan stats detail                         # repeating problem classes
+jplan mine days=7                          # failed-then-fixed tool calls in your transcripts
+jplan idea "numbered validation slots"
+jplan clean                                # add apply to remove scratch of closed tasks
+```
+
+## Sessions
+
+- One task per session. A new task gets a new session.
+- The main session has no size limit. After a compaction, the current stage's card comes back on its own.
+- When a task pauses for the day, the flow writes `handoff.md`. `/jflow <key>` in a fresh session continues from it.
+
+## What stops and asks
+
+| Situation | What happens |
+|---|---|
+| Plan gate, evidence gate | The flow stops; status `waiting`, `next` names the decision |
+| Ready for review, adding reviewers, merge, PR comments, Jira, Slack | The outbound hook asks you before the call runs |
+| `git add -A`, `git add .` and their variants | Denied; paths are staged one by one |
+| A `jplan` step refuses | The flow supplies what is missing; `force="reason"` only for a reason you would accept, and it is recorded |
+| A check fails twice for the same reason | Stop and report |
+| Three fix rounds with open findings | Stop; the list goes to you |
+
+## A new project
+
+Nothing to set up in advance. On the first `/jflow` in a project, the flow copies `_profiles/_template.json` to `<project>.json` and fills in what the repo tells it. It asks you once for the rest. Reviewers come from the profile, and a project that names none gets the general ones. Another project's reviewers are never used.
+
+## Models
+
+Planning, implementing and reviewing run on your session's model at high effort. Cheaper models only do work with no judgment in it. The usage gauge never decides a model, a tier or a skipped stage: cost is looked at after the fact, in Improve.

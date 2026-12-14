@@ -2,6 +2,7 @@
 param([string]$Script = (Join-Path $PSScriptRoot '../user-guard.ps1'))
 
 $jira = 'mcp__claude_ai_Atlassian_Jira__'
+$cloud = 'mcp__claude_ai_Atlassian_MCP__'
 $slack = 'mcp__claude_ai_Slack__'
 $cases = @(
     @('deny',  'Bash', 'git add -A'),
@@ -41,6 +42,12 @@ $cases = @(
     @('ask',   'Bash', 'gh pr review 123 --approve'),
     @('ask',   'Bash', 'gh pr comment 123 --body "x"'),
     @('ask',   'PowerShell', 'gh pr merge 123 --squash'),
+    @('ask',   'Bash', 'gh pr ready https://github.com/o/r/pull/5'),
+    @('ask',   'Bash', 'gh pr edit 5 --add-reviewer alice'),
+    @('ask',   'Bash', "gh pr edit 5 \`n  --add-reviewer alice"),
+    @('ask',   'PowerShell', "gh pr edit 5 ```n  --remove-assignee bob"),
+    @('allow', 'Bash', 'gh pr edit 5 --body-file body.md'),
+    @('ask',   'Bash', 'gh pr edit 5 --title "a|b" --add-reviewer alice'),
     @('ask',   'Bash', 'gh issue comment 5 --body "x"'),
     @('ask',   'Bash', 'gh api repos/o/r/pulls/1/comments -f body=hi'),
     @('ask',   'Bash', 'gh api -X POST repos/o/r/issues/1/comments'),
@@ -62,6 +69,18 @@ $cases = @(
     @('allow', ($jira + 'jira_search_jql'), ''),
     @('allow', ($jira + 'jira_issue_create_preflight'), ''),
     @('allow', ($jira + 'jira_my_issues'), ''),
+    @('ask',   ($cloud + 'createJiraIssue'), ''),
+    @('ask',   ($cloud + 'editJiraIssue'), ''),
+    @('ask',   ($cloud + 'transitionJiraIssue'), ''),
+    @('ask',   ($cloud + 'addOrEditJiraIssueComment'), ''),
+    @('ask',   ($cloud + 'executeWrite'), ''),
+    @('ask',   ($cloud + 'executeDestructive'), ''),
+    @('allow', ($cloud + 'getJiraIssue'), ''),
+    @('allow', ($cloud + 'searchJiraIssuesUsingJql'), ''),
+    @('allow', ($cloud + 'listJiraIssueComments'), ''),
+    @('allow', ($cloud + 'executeRead'), ''),
+    @('allow', ($cloud + 'discover'), ''),
+    @('allow', ($cloud + 'atlassianUserInfo'), ''),
     @('ask',   ($slack + 'slack_send_message'), ''),
     @('ask',   ($slack + 'slack_add_list_record'), ''),
     @('allow', ($slack + 'slack_send_message_draft'), ''),
