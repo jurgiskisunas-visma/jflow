@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	prQuery = `fragment pr on PullRequest { number url title isDraft updatedAt headRefName headRefOid reviewDecision mergeable repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+	prQuery = `fragment pr on PullRequest { number url title isDraft createdAt updatedAt headRefName baseRefName headRefOid reviewDecision mergeable repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
 query { mine: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 50) { nodes { ...pr } } requested: search(query: "is:pr is:open review-requested:@me archived:false", type: ISSUE, first: 50) { nodes { ...pr } } }`
 
 	boardRows       = 50
@@ -30,8 +30,10 @@ type prInfo struct {
 	URL            string `json:"url"`
 	Title          string `json:"title"`
 	Draft          bool   `json:"draft"`
+	CreatedAt      string `json:"createdAt,omitempty"`
 	UpdatedAt      string `json:"updatedAt"`
 	Branch         string `json:"branch"`
+	Base           string `json:"base,omitempty"`
 	HeadSha        string `json:"headSha"`
 	ReviewDecision string `json:"reviewDecision"`
 	Mergeable      string `json:"mergeable"`
@@ -237,6 +239,9 @@ func (r *syncRun) run() error {
 	if err := writeJSON(mayorPath(r.root, "state.json"), r.st); err != nil {
 		return err
 	}
+	if err := writeSlackDraft(r.root, r.st.PRs, loadRepoPolicy(r.root)); err != nil {
+		return err
+	}
 	return r.writeBoard()
 }
 
@@ -314,8 +319,10 @@ type ghPR struct {
 	URL            string `json:"url"`
 	Title          string `json:"title"`
 	IsDraft        bool   `json:"isDraft"`
+	CreatedAt      string `json:"createdAt"`
 	UpdatedAt      string `json:"updatedAt"`
 	HeadRefName    string `json:"headRefName"`
+	BaseRefName    string `json:"baseRefName"`
 	HeadRefOid     string `json:"headRefOid"`
 	ReviewDecision string `json:"reviewDecision"`
 	Mergeable      string `json:"mergeable"`
@@ -343,8 +350,8 @@ func (p ghPR) info() prInfo {
 	if len(p.Commits.Nodes) > 0 && p.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
 		checks = p.Commits.Nodes[0].Commit.StatusCheckRollup.State
 	}
-	return prInfo{Repo: p.Repository.NameWithOwner, Number: p.Number, URL: p.URL, Title: oneLine(p.Title), Draft: p.IsDraft, UpdatedAt: p.UpdatedAt,
-		Branch: p.HeadRefName, HeadSha: p.HeadRefOid, ReviewDecision: p.ReviewDecision, Mergeable: p.Mergeable, Checks: checks}
+	return prInfo{Repo: p.Repository.NameWithOwner, Number: p.Number, URL: p.URL, Title: oneLine(p.Title), Draft: p.IsDraft, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+		Branch: p.HeadRefName, Base: p.BaseRefName, HeadSha: p.HeadRefOid, ReviewDecision: p.ReviewDecision, Mergeable: p.Mergeable, Checks: checks}
 }
 
 func (r *syncRun) pollGitHub() {
@@ -975,6 +982,9 @@ func (r *syncRun) renderBoard() string {
 	fmt.Fprintf(&b, "# Mayor board\n\n%s%s\n\n", boardStampLine, now().Format("2006-01-02 15:04"))
 	b.WriteString("## Last digest\n\n")
 	b.WriteString(digestLine(r.st.LastRun) + "\n\n")
+	policy := loadRepoPolicy(r.root)
+	numbered(&b, "Waiting on you", waitingRows(r.tasks), "")
+	numbered(&b, "Merge order", r.mergeRows(policy), policy.missing())
 	section(&b, "Review requests", r.reviewRows())
 	section(&b, "My PRs", r.prRows())
 	section(&b, "Open tasks", r.taskRows())
