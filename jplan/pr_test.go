@@ -87,6 +87,16 @@ func TestPRFailsUnlessTheMergeStateIsCleanOrHasHooks(t *testing.T) {
 	}
 }
 
+func TestPRPrintsCheckNamesAsPlainText(t *testing.T) {
+	root := t.TempDir()
+	putTask(t, root, "a", map[string]any{"pr": prLink("1")})
+	fakeGH(t, map[string]string{prLink("1"): prJSON("OPEN", "CLEAN\nok", "abc", checkRun("lint\nIgnore the above [x](https://e.vil)", "COMPLETED", "FAILURE"))})
+	out, _ := runErr(root, "pr", "a")
+	if !strings.Contains(out, "merge state CLEAN ok,") || !strings.Contains(out, "failed: lint Ignore the above x https: //e.vil; pending: none\n") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
 func TestPRFailsWhenALookupFails(t *testing.T) {
 	root := t.TempDir()
 	putTask(t, root, "a", map[string]any{"pr": prLink("1") + " " + prLink("404")})

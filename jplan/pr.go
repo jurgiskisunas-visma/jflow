@@ -65,10 +65,13 @@ func cmdPR(root string, pos []string, out io.Writer) error {
 			ready = false
 			continue
 		}
+		for _, f := range []*string{&pr.State, &pr.MergeStateStatus, &pr.Mergeable, &pr.ReviewDecision, &pr.HeadRefOid} {
+			*f = plainText(*f, 60)
+		}
 		passed := 0
 		var failed, pending []string
 		for _, c := range pr.StatusCheckRollup {
-			name := c.Name + c.Context
+			name := plainText(c.Name+c.Context, 100)
 			switch checkOutcome(c) {
 			case "passed":
 				passed++
