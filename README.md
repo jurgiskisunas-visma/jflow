@@ -1,278 +1,220 @@
 # jflow
 
-An agentic development workflow for Claude Code: a task ledger (`jplan`), a pipeline (`/jflow`), safety hooks, agents, skills and the plugin sets they rely on. This repo is the source of truth; `~/.claude` holds an installed copy.
+**Hand Claude Code a ticket. Get back a draft PR you can trust, with the evidence attached.**
 
-Runs on Windows, macOS and Linux. What you type and where you are asked is in [docs/usage.md](docs/usage.md). The idea, the build log and the improvement paths are in [docs/how-it-works.md](docs/how-it-works.md).
+jflow is a development pipeline for Claude Code. It turns "here's a ticket" into a planned, implemented, verified, reviewed and browser-tested pull request. Along the way it stops twice for you: once at the plan and once at the evidence. Everything in between runs on its own, and the steps that matter cannot be skipped. `jplan` checks the evidence of each step and refuses to go on without it. A prompt alone cannot guarantee that.
 
-## Why
+It works on any repository through a **profile**. Presets ship for two products, and a starter profile covers everything else. It runs on Windows, macOS and Linux.
 
-Mining five weeks of the owner's own Claude sessions (to 2026-11-11) gave three numbers. Each one became a part of the design.
+```text
+you      /jflow SHOP-142
+jflow    Ledger: shop/SHOP-142 - ~/project-planning/shop/SHOP-142/
+         plan written (class normal, Flag: yes, checkout.newTotals). 2 options, I recommend B.
+         Waiting: approve plan?
+you      B
+         ... worktree, baseline, implement, verify, review (tier standard, 5 reviewers, 2 rounds),
+         ... browser test on slot 1, draft PR pushed
+jflow    Evidence: verify pass at 3f9c2a1 (412 tests), 3 findings fixed, 1 dismissed,
+         browser: totals update on quantity change, flag off unchanged (4 screenshots).
+         Shortcuts taken: 1 (shortcut: rounding per line, switch at multi-currency).
+         Ready for review?
+you      yes
+```
 
-| Finding | What it showed | The part that answers it |
-|---|---|---|
-| 65% of all weighted tokens sat in nine chat sessions older than a week | The task lived in the chat | The ledger: state in files, one task per session |
-| "What's left?" was asked 17 times | Nobody, human or agent, knew the state | A status and a `next` line per task: `jplan ls` |
-| 15 stray PR approvals from one prompt | Nothing stood between the agent and the outside | Gates in hooks and scripts, not in prompts |
+## What you get
 
-## The idea
-
-The agent writes the code. You decide twice: once at the plan, before anything is written, and once at the evidence, before anything is merged. Between those two points nothing depends on the agent remembering an instruction. Every gate is a hook or a script.
-
-## How one task moves
-
-![The jflow pipeline: a task moves as a dot through eleven stops, two of them gates that wait for you](docs/img/pipeline.svg)
-
-The white dot is one task. The two amber stops are yours. The dashed arc is the fix loop.
-
-| Stop | Ledger status | What happens |
-|---|---|---|
-| Intake | `todo` | The task gets a folder in the ledger |
-| Plan | `active` | The planner reads the code and writes `plan.md` |
-| **Plan gate** | `waiting` | The task does not move until you approve the plan |
-| Implement, Verify, Review | `active` | Code in a worktree, the project's own build and tests, review at a depth that follows risk. Findings go back to Implement, three rounds at most |
-| Validate, Draft PR | `active`, then `review` | A check on a running stack, then a draft PR |
-| **Evidence gate** | `waiting` | You read the evidence before the PR leaves draft |
-| Close, Improve | `done` | After merge the task closes. Improve reads the statistics across tasks and proposes one change to the workflow |
-
-Every stop writes its state to the ledger (`task.json`, `plan.md`, `evidence/`, `handoff.md`), so a fresh session picks the task up from the files alone.
-
-## Many tasks at once
-
-![Six task lanes fan out from one point; two amber dots are parked at a gate, one dashed lane is a session with no task](docs/img/many.svg)
-
-One task is easy to hold in your head. In practice several run at once, each in its own thread, and each stops at a different gate. `jplan ls` lists every open task with its status and what it waits for.
-
-The Mayor is an opt-in overseer for exactly this: a small program that the OS scheduler starts every 10 minutes, at zero tokens, to join GitHub, threads, sessions and the ledger into one board and an inbox. It is on trial on branch `trial/jmayor` and is not part of `main` until the trial has passed.
-
-## Measured so far
-
-- First task through `/jflow`: a CI run for a pull request went from 36 to 41 minutes down to 18m31s, with the same 8,163 tests.
-- The ledger tool takes 25 ms per call, against 343 to 538 ms for the PowerShell script it replaced. That is cheap enough to update after every stage.
-
-## Why
-
-Mining five weeks of the owner's own Claude sessions (to 2026-11-11) gave three numbers. Each one became a part of the design.
-
-| Finding | What it showed | The part that answers it |
-|---|---|---|
-| 65% of all weighted tokens sat in nine chat sessions older than a week | The task lived in the chat | The ledger: state in files, one task per session |
-| "What's left?" was asked 17 times | Nobody, human or agent, knew the state | A status and a `next` line per task: `jplan ls` |
-| 15 stray PR approvals from one prompt | Nothing stood between the agent and the outside | Gates in hooks and scripts, not in prompts |
-
-## The idea
-
-The agent writes the code. You decide twice: once at the plan, before anything is written, and once at the evidence, before anything is merged. Between those two points nothing depends on the agent remembering an instruction. Every gate is a hook or a script.
+| | |
+|---|---|
+| **Two decisions, not twenty** | You approve the plan and the evidence. Everything else is decided, written down and listed for you. Simple plans approve themselves. |
+| **Steps that cannot be skipped** | `jplan` runs the checks itself, computes the review depth from the diff, and refuses the draft PR without a passing verify and every reviewer's report. Zero tests run counts as a failure, not a pass. |
+| **Review depth that follows risk** | A 30-line fix gets one reviewer. A change near auth, SQL or tenant data gets the full panel and `/code-review max`. Only you can lower the tier. |
+| **Less code** | Every plan starts from "does this need to exist, is it already in the codebase". With the `lean` set, the implementer also works under [ponytail](https://github.com/DietrichGebert/ponytail)'s rules: the smallest change that fully solves the task, with a test where the logic needs one. A lean reviewer looks for code that should not exist. |
+| **State in files, not in chat** | Every task is a folder in a ledger. A fresh session, or a colleague, continues from the files. After a context compaction the current stage card comes back by itself. |
+| **Nothing leaves without your yes** | Pushing a branch and opening a draft PR is free. Marking it ready, adding reviewers, merging, PR comments, Jira and Slack all ask you first, enforced by a hook. |
+| **A morning page, not a chat log** | The Mayor shows every task that waits on you, oldest first. You answer the whole list in one message. |
+| **It improves itself, carefully** | Every week, Improve reads the ledger's events and your transcripts and proposes one change and one deletion, applied only after your yes. |
 
 ## How one task moves
 
 ![The jflow pipeline: a task moves as a dot through eleven stops, two of them gates that wait for you](docs/img/pipeline.svg)
 
-The white dot is one task. The two amber stops are yours. The dashed arc is the fix loop.
+The white dot is one task. The two amber stops are yours. The dashed arc is the fix loop, at most three rounds.
 
-| Stop | Ledger status | What happens |
+```mermaid
+flowchart LR
+    I[Intake] --> P[Plan]
+    P -->|class simple or flag removal| W
+    P --> G1{{Plan gate<br/>you}}
+    G1 --> W[Worktree + baseline]
+    W --> M[Implement]
+    M --> V[jplan verify]
+    V --> R[Review Workflow<br/>tier from jplan tier]
+    R -->|findings, max 3 rounds| M
+    R --> B[Browser test]
+    B --> D[Draft PR<br/>jplan set status=review]
+    D --> G2{{Evidence gate<br/>you}}
+    G2 --> L[Land: CI green,<br/>ready + merge on your word]
+    L --> C[Close: jplan reconcile]
+```
+
+| Stage | Who works | What it leaves behind |
 |---|---|---|
-| Intake | `todo` | The task gets a folder in the ledger |
-| Plan | `active` | The planner reads the code and writes `plan.md` |
-| **Plan gate** | `waiting` | The task does not move until you approve the plan |
-| Implement, Verify, Review | `active` | Code in a worktree, the project's own build and tests, review at a depth that follows risk. Findings go back to Implement, three rounds at most |
-| Validate, Draft PR | `active`, then `review` | A check on a running stack, then a draft PR |
-| **Evidence gate** | `waiting` | You read the evidence before the PR leaves draft |
-| Close, Improve | `done` | After merge the task closes. Improve reads the statistics across tasks and proposes one change to the workflow |
+| Intake | the orchestrator | `task.md`: what, why, done criteria |
+| Plan | `j-the-problem-solver`, plus `j-the-designer` when a screen needs options | `plan.md`: class, `Flag:` line, an oracle per criterion, `copies: path:line` per new file |
+| **Plan gate** | **you** | your choice, recorded under Decisions |
+| Implement | `j-the-implementer` in its own worktree | small commits; a receipt that the build, lint and tests ran |
+| Verify | `jplan verify` | `evidence/verify-<sha>.md`: exit codes, test counts, failures that were already there |
+| Review | the `jflow-review` Workflow | one report per reviewer, kept and dismissed findings |
+| Browser | a tester on a validation slot | `evidence/browser-<sha>.md`: what was clicked, screenshots |
+| Draft PR | the orchestrator | the PR; `jplan` refuses this step while evidence is missing |
+| **Evidence gate** | **you** | ready, more work, or drop |
+| Land | the orchestrator; you merge | CI green, conflicts merged, reviewers asked |
 
-Every stop writes its state to the ledger (`task.json`, `plan.md`, `evidence/`, `handoff.md`), so a fresh session picks the task up from the files alone.
+Other tracks use the same ledger: **investigate** a question (findings, options, ticket drafts), **review** a colleague's PR (`/jpeerreview`), and **prototype** an MVP end to end on your machine with no gates (`/jflow prototype ...`).
+
+## What the agent cannot skip
+
+Instructions in a prompt work most of the time, not every time. The rules a model was seen breaking in practice are therefore checked by `jplan` and the hooks, from files on disk:
+
+| Step | Checked by | Refuses when |
+|---|---|---|
+| Start a task | `jplan new` | more than 10 tasks already wait on you |
+| Before coding | `jplan verify <key> baseline` | the branch already has commits, so the baseline would not be clean |
+| Verify | `jplan verify <key>` | the branch is empty, the tree is dirty, a check fails, or a test suite ran 0 tests |
+| Review depth | `jplan tier <key>` | (computes it) the orchestrator tries to lower it without `force="reason"` |
+| Draft PR to review | `jplan set <key> status=review` | there is no passing verify for HEAD, or a report is missing for a reviewer of the tier |
+| Implementer stops | `jti-gate` hook | build, lint or tests are red, 0 tests ran, or the tree changed after the last green run |
+| Ready, reviewers, merge | `user-guard` hook | always asks you first |
+| A review round | `jflow-review` Workflow | a reviewer opened none of the changed files: its report is rejected |
+
+Every refusal says what is missing and names its override, `force="reason"`. An override is recorded in the ledger and read by Improve.
+
+## Review depth follows risk
+
+`jplan tier` reads the diff, the plan's class and the profile's sensitive paths:
+
+| Tier | When | Reviewers | `/code-review` |
+|---|---|---|---|
+| light | under 100 changed lines, no sensitive path, simple plan | code, lens | `medium` |
+| standard | everything else | code, test coverage, feature flag, lean, lens | `high` |
+| full | hard plan, sensitive code, or over 600 lines | every reviewer the profile names, lean, lens | `high`; `max` for hard plans or sensitive code |
+
+A one-line change to a config value on a sensitive path stays standard, with the security reviewer added. Test files do not count towards the size. Every reviewer of a round starts at once.
+
+## Profiles: one pipeline, any project
+
+Everything project-specific lives in one JSON file per project, `<planning root>/_profiles/<project>.json`, next to a notes file the flow keeps up to date:
+
+```json
+{
+  "project": "shop",
+  "root": "~/code/shop",
+  "repos": ["api", "web"],
+  "checks": {
+    "api": [{ "name": "test", "run": "dotnet test", "tests": "Total tests: (\\d+)" }],
+    "web": [{ "name": "build", "run": "npm run build" },
+            { "name": "test",  "run": "npm test -- --watch=false", "tests": "(\\d+) total" }]
+  },
+  "reviewers": { "security": "security-review" },
+  "sensitivePaths": ["auth", "payment", "migration"],
+  "prReviewers": { "web": ["alice"] },
+  "validationSlots": [{ "name": "local", "start": "npm run dev", "exercise": "Playwriter on http://localhost:3000" }]
+}
+```
+
+| Preset | For | What it brings |
+|---|---|---|
+| **starter** (`sets/core/profiles/_template.json`) | any repository | check blocks for Node, .NET, Go and Python, general reviewers, one local validation slot |
+| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure |
+| **eaccounting** (`-PluginSets eaccounting`) | Visma eAccounting | PR guidelines checked line by line, Spiris design system, local-app slots |
+
+No profile yet? On the first `/jflow` in a new project, the flow copies the starter, fills in what the repo tells it (build and test commands from its README, CLAUDE.md, package or solution files), and asks you once for the rest. A project's tooling stays in that project: ATO's reviewers never review your side project.
 
 ## Many tasks at once
 
 ![Six task lanes fan out from one point; two amber dots are parked at a gate, one dashed lane is a session with no task](docs/img/many.svg)
 
-One task is easy to hold in your head. In practice several run at once, each in its own thread, and each stops at a different gate. `jplan ls` lists every open task with its status and what it waits for.
+`jplan ls` lists every open task with its status and what it waits for. The **Mayor** is an opt-in overseer. Every 10 minutes it joins GitHub, your sessions and the ledger into `BOARD.md`, at zero tokens. Once a day it writes the morning digest:
 
-The Mayor is an opt-in overseer for exactly this: a small program that the OS scheduler starts every 10 minutes, at zero tokens, to join GitHub, threads, sessions and the ledger into one board and an inbox. It is on trial on branch `trial/jmayor` and is not part of `main` until the trial has passed.
+- **Waiting on you**: a numbered list, oldest first, so you can answer "1 yes, 2 drop, 3 B" in one message.
+- **Merge order** for approved, green PRs.
+- A **Slack draft** asking for reviewers, written to a file and never sent.
+- **Night jobs**, off until you switch them on: a flag-rollout check that drafts flag-removal PRs up to green CI, and a weekly read-only audit of one repo that writes ticket drafts. A job counts as a success only when the headless run really succeeded, with no permission denials.
 
-## Measured so far
+Details in [docs/mayor.md](docs/mayor.md).
 
-- First task through `/jflow`: a CI run for a pull request went from 36 to 41 minutes down to 18m31s, with the same 8,163 tests.
-- The ledger tool takes 25 ms per call, against 343 to 538 ms for the PowerShell script it replaced. That is cheap enough to update after every stage.
+## It improves itself, carefully
 
-## New machine
+Every correction you make and every real defect review finds is recorded as an event in the ledger. Each week **Improve**:
 
-1. Install Claude Code and sign in.
-2. Install PowerShell 7 (`pwsh`). The installer and the hooks are PowerShell on every platform.
-   - Windows: `winget install Microsoft.PowerShell`
-   - macOS: `brew install powershell`
-   - Linux: see https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux
-3. Install `git` and `gh`, then `gh auth login`. Windows and macOS: the installer installs both when they are missing. Linux: install them with your package manager.
-4. Clone and install:
+1. finds event classes that repeat across tasks (`jplan stats detail`),
+2. finds tool calls that failed and then worked a different way (`jplan mine`),
+3. proposes **one** change to the generator: a receipt or hook first, then a skill line, then a project note,
+4. proposes **one** deletion: a rule the last 20 tasks show did nothing.
+
+A change is applied only after your yes. One that does not lower its number within ten tasks is proposed for removal.
+
+## Install
+
+Needs Claude Code (signed in), PowerShell 7 (`pwsh`), `git` and `gh` (`gh auth login`). The installer fetches Go (to build `jplan`) when it is missing.
 
 ```sh
 gh repo clone jurgiskisunas-visma/jflow
-pwsh -File jflow/install.ps1
+pwsh -File jflow/install.ps1                      # any project
+pwsh -File jflow/install.ps1 -PluginSets lean     # plus ponytail (recommended; third-party hooks, needs node)
+pwsh -File jflow/install.ps1 -PluginSets ato      # plus the ATO preset
+pwsh -File jflow/install.ps1 -PlanningRoot ~/plans  # ledger somewhere else
+pwsh -File jflow/install.ps1 -WhatIf              # show what would change
 ```
 
-5. Open a new terminal and restart Claude Code.
-6. Do the steps under "Not automated".
+Then restart Claude Code and run `/jflow <ticket or description>` in any repository.
 
-`install.ps1` is safe to re-run. It adds the marketplaces and plugins from `plugins.json`, copies `claude/` into `~/.claude` (a differing file is backed up to `~/.claude/backups/` first), registers the hooks in `settings.json`, tests and builds `jplan` into `~/.claude/bin`, puts that folder on the PATH, seeds the planning root and runs the hook tests.
+What the installer does, in order. It is safe to re-run, and every replaced file is backed up to `~/.claude/backups/`.
 
-Go is needed only to build `jplan`, and the installer gets it: `winget` on Windows, Homebrew on macOS, and otherwise a private copy under `~/.claude/tools/go` (downloaded from go.dev, checksum verified, no `sudo`).
+1. Installs the missing tools.
+2. Adds the marketplaces and plugins of the chosen sets, from `plugins.json`. Core is superpowers and frontend-design; `lean` adds ponytail.
+3. Copies `claude/` into `~/.claude`: the skill and its stage cards, the agents, the hooks and the review Workflow.
+4. Adds one import line to your `CLAUDE.md`. Your own rules stay.
+5. Registers the hooks and two settings: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and `PONYTAIL_SUBAGENT_MATCHER`.
+6. Tests and builds `jplan` into `~/.claude/bin`.
+7. Seeds the planning root with the profiles.
 
-### Who installs what
+| Command | Result |
+|---|---|
+| `install.ps1` | the flow, `jplan`, the hooks, the starter profile, core plugins |
+| `install.ps1 -PluginSets lean` | plus ponytail and `node`; its rules reach the main session and the implementer only |
+| `install.ps1 -PluginSets ato` | plus the ATO marketplace (private), its reviewers and skills, the ATO profile, `dotnet`, `az` |
+| `install.ps1 -PluginSets eaccounting` | plus the eAccounting profile and notes |
+| `install.ps1 -Personal` | every set, and `personal/CLAUDE.md` replaces `~/.claude/CLAUDE.md` (owner only) |
 
-| Command | For | Result |
-|---|---|---|
-| `install.ps1` | anyone | The flow, `jplan`, hooks, the `core` plugins (`superpowers`, `context7`). Your `~/.claude/CLAUDE.md` is kept; one line is added that imports `jflow-rules.md`. |
-| `install.ps1 -PluginSets ato` | ATO developers | The same, plus the ATO marketplace, its plugins, the ATO-only skills, the ATO seed profile and `node`, `dotnet`, `az`. Needs access to the private marketplace. |
-| `install.ps1 -Personal` | the owner | Every set, and `personal/CLAUDE.md` replaces `~/.claude/CLAUDE.md` (the old file is backed up). |
-
-The `ato` set is for the ATO products only. Its agents, skills and reviewers know ATO's repos and conventions, so `/jflow` uses them only for a task whose project is `ato`; every other project uses what its own profile names. Without the set, nothing ATO-specific is installed.
-
-### Planning root
-
-The planning root holds the task ledger, the live profiles and the project notes. It is a per-machine choice:
-
-```sh
-pwsh -File jflow/install.ps1 -PlanningRoot ~/plans
-```
-
-Without the parameter the installer keeps the root it used before, and on a first run it uses `~/project-planning`. The choice is stored in `~/.claude/jflow.json`. `jplan root` prints it, and the skills ask `jplan` for the root, so no file names a drive or a home folder. `JPLAN_ROOT` overrides the file for one shell.
+The Mayor is installed separately and stays off until you enable it: see [docs/mayor.md](docs/mayor.md).
 
 ## What is in here
 
 | Path | Content |
 |---|---|
-| `claude/jflow-rules.md` | The rules the flow needs in every session; imported from `~/.claude/CLAUDE.md` |
-| `claude/skills/jflow` | Pipeline v2: implement, investigate and review tracks |
-| `claude/skills/j-peer-review` | Review of a colleague's PR: inbox scope, risk tier, the owner's lens (`lens.md`), drafted comments, gate, posting. `/jpeerreview` |
-| `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
-| `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
-| `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
-| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
-| `jplan/` | The ledger tool in Go, with tests; also the Mayor (opt-in) and its setup command, with the prompts and templates embedded from `jplan/assets/mayor`; see "Mayor" below |
-| `mayor.ps1`, `mayor.sh` | Entry scripts for the Mayor setup: build `jplan` into a temp folder, run `jmayor setup <action> ...` |
-| `sets/ato/claude` | ATO only: `j-crew` and `/jcrew`, `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
-| `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
-| `sets/personal/claude` | The owner's status line |
-| `personal/CLAUDE.md` | The owner's own user-level rules; installed only with `-Personal` |
-| `plugins.json` | Marketplaces, plugins and tools in sets: `core`, `ato`, `eaccounting`, `personal` |
-| `docs/` | Usage guide; how it works, build log, improvement paths |
+| `claude/skills/jflow` | the pipeline: `SKILL.md` (the core, about 1,400 words) and `cards/<stage>.md` (one card per stage) |
+| `claude/workflows/jflow-review.js` | the review loop: tier, every reviewer at once, coordination, fixes, three rounds at most |
+| `claude/agents` | planner, implementer, designer, muse |
+| `claude/hooks` | `user-guard` (secret files, outbound actions), `jti-gate` and `jti-receipt` (implementer receipt), slot lock, tests |
+| `claude/skills/*` | `j-peer-review`, `j-unflag`, `write-for-review`, `clean-code`, `friction-to-skill` |
+| `jplan/` | the ledger, receipts, tier, PR state, the Mayor; Go, with tests |
+| `sets/<set>/` | presets: profiles, notes and project-only skills (`core`, `ato`, `eaccounting`, `personal`); `lean` is plugins only |
+| `plugins.json` | marketplaces, plugins, skills and tools per set |
+| `docs/` | [usage](docs/usage.md), [how it works](docs/how-it-works.md), [the Mayor](docs/mayor.md) |
 
-## Daily use
+## Measured so far
 
-```sh
-jplan ls                         # what is open
-jplan new myproject PROJ-123 title="..." type=implement
-jplan idea "something to look at later"
-```
+- **Before this version.** 47 pipeline runs were mined from the owner's sessions:
+  - the review tier was cut by the orchestrator in 4 of 12 runs;
+  - the orchestrator wrote code itself in about 10 of 23;
+  - 33 of 73 tasks sat waiting on the owner.
 
-In Claude Code: `/jflow PROJ-123`, `/jflow investigate <question>`, or `/jpeerreview` for the PRs that request your review. Each stage, both gates and every `jplan` command are in [docs/usage.md](docs/usage.md). A project without a profile gets one on first use: the flow asks for the repos, the check commands and the Jira prefix, and writes `<planning root>/_profiles/<project>.json`.
-
-## Mayor
-
-The Mayor watches every task at once and tells you which one waits for you. How to install it, the daily look, a sample board and what lands in the inbox are in [docs/mayor.md](docs/mayor.md).
-
-![The same task lanes with an amber beam sweeping across them, and an example board with an inbox of two items](docs/img/mayor.svg)
-
-The amber beam is the Mayor. The two parked amber dots are what ends up in the inbox. Where the data comes from:
-
-```mermaid
-flowchart LR
-    GH[GitHub] --> S
-    T3[T3 threads] --> S
-    CS[Claude sessions] -->|hook| S
-    L[Ledger] --> S
-    S[sync: every 10 min, 0 tokens] --> B[BOARD.md: the whole picture]
-    S --> X[Inbox: only what changed]
-    S --> D[Daily run: one Sonnet session, sandboxed]
-    D --> B
-    D --> X
-```
-
-### Crons watch, models act
-
-| Part | When | Cost | What it does |
-|---|---|---|---|
-| Hook | Every session start and stop | 41 ms at the 95th percentile, no tokens | One record per Claude session. A session that touches the ledger is linked to its task. One that never does is an orphan |
-| Sync | Every 10 minutes | No tokens | Polls GitHub and the threads, joins them with the ledger, rewrites the board, raises an inbox item only on a change |
-| Daily run | 09:30 on working days | One fresh Sonnet session | Judges only what the sensors cannot, and writes a digest of at most 120 words |
-
-There is no model on every tick, because a fresh session spends 66 to 72 thousand input tokens before it does any work (measured on ten local transcripts).
-
-### Sessions that never became a task
-
-Not every session needs a task, and the Mayor does not force one. After 20 idle hours the daily run reads the last lines of the session once and gives one verdict:
-
-| Verdict | Meaning | Result |
-|---|---|---|
-| `nothing` | Answered or finished | Recorded, not shown |
-| `idea` | A thought worth keeping | One sentence in `IDEAS.md`, with a link back to the session |
-| `unfinished` | Open PR, unpushed commits or stated next steps | Inbox item |
-| `waiting-on-owner` | The session ended on a question | Inbox item "Waiting on you: ..." |
-
-The verdict is stored with the session's last change, so a session is read again only when it changes.
-
-### What the Mayor cannot do
-
-- **Act outside its folder.** A hook denies every tool call except reading its own prompt files and one `jmayor` command from a fixed list. No `git`, no `gh`, no edits, no MCP servers, no plugins.
-- **Run unguarded.** Without a guard stamp from the last two minutes there is no run. A guard that failed to load stops everything.
-- **Change the workflow.** It files a proposal with evidence. You apply it or dismiss it.
-
-### The pipeline reviews itself
-
-Every sync computes eight metrics from the ledger, for free: gate failures, rework rounds, stalled tasks, missed runs, the Mayor's own token use and others. A model looks only when one of them passes its limit. The daily run then reads the tasks behind the number and proposes one change to the generator: a hook first, then a skill, then a note. The change is applied only after your yes, and proposed for removal when the number did not drop in ten more tasks.
-
-### Not proven yet
-
-The Mayor has not run for real. Review before its first run led to 30 fixes (14 and 9 from two full rounds, 7 from the review of the Go setup port), among them a guard that failed open. A trial of 10 working days decides whether it merges. Its pass criteria include a token budget, zero outbound actions and correct orphan verdicts.
-
-### Exact rules of each part
-
-Opt-in and off by default: with no `<planning root>/_mayor/config.json`, or `"enabled": false`, `jplan` behaves as before. When enabled it joins the ledger, GitHub, T3 Code threads and Claude sessions. The sensors spend no tokens; only the daily run below does. Install copies the program that runs it twice: as `jmayor` for everything the Mayor runs (hooks, scheduled tasks, guard) and as `jplan` for session linking, so a `jplan` rebuilt from `main` loses only the linking and nothing errors.
-
-- `jmayor hook` records every Claude session (SessionStart and Stop, which stay silent on any payload) under `~/.claude/state/jmayor`; `jplan new|set|event` inside a session adds the session id and T3 thread id to the task.
-- `jmayor sync`, run every 10 minutes by the OS scheduler, polls `gh` and, only when a session record changed or the last poll is older than `t3PollMinutes` (default 60), each `t3Projects` entry. It writes `<root>/BOARD.md` and `_mayor/state.json`, and puts review requests, PR changes (a failure or conflict is keyed by head commit; pending checks keep the previous state; drafts raise failures and conflicts), waiting threads, stalled tasks and sources stale for over an hour in `jmayor inbox`. A failed source (each T3 project on its own) is marked stale and resolves nothing; when it answers again it is compared against the state it kept, so nothing that arrived meanwhile is lost. Only a source that never answered or was off is baselined. It also reads the candidates for the daily run, once per thread or session change. Once a day it prunes old records and logs.
-- `jmayor health` computes eight deterministic pipeline metrics (patterns without an improvement, gate failures, rework, stalled tasks, the orphan ratio as information only, dismissed ratio, Mayor tokens per day with a Mayor session, missed daily runs); every `sync` puts them on the board.
-- One LLM run per working day (Sonnet, fresh session, default 09:30) judges idle orphan threads and sessions, reads the health lines and writes a digest to the board. `jmayor mayor brief daily` only reads what the last sync wrote and starts with `SYNC age=<m>m` and the stale sources; `verdict` and `done` record the result (`done` rewrites the board), and the prompts are `jplan/assets/mayor/daily.md` and `self-review.md`, embedded in the program and written to `~/.claude/mayor` by install (the second is read only when a metric tripped and its item is not yet filed). Two runners start it: `t3` (a T3 scheduled task on a pinned Mayor thread; the default when the `t3` command exists) and `claude` (`jmayor mayor run daily` syncs, then starts headless `claude -p` with `--strict-mcp-config` and `--tools Bash,PowerShell,Read` from the OS scheduler, so the Mayor works without T3).
-- The run is sandboxed by a PreToolUse hook that only loads in `<root>/_mayor/run`, together with a guard file that turns every user-level plugin off there. Everything is denied and logged to `_mayor/denials.log` except `Read` of the installed `mayor` folder and one `jmayor` command from a fixed list; allowed calls go to `_mayor/calls.log`. It denies on every error, on `%`, on misspelled `command` keys and on background or sandbox-override flags, and denies everything when `enabled` is false. The hook stamps each session, and `brief`, `verdict`, `done` and `inbox add` refuse without a stamp under two minutes old for the calling session, so a guard that is not loaded stops the run before it sees any text.
-- Text from pull requests, threads and the model reaches the board, inbox, ideas file and run log only as plain text (no markup, no bare `://` or `www.` addresses, no links except `https://github.com/<repo>/pull/<n>` and `t3-thread://` that the code builds), and `inbox add` accepts only `health:<metric>:<this ISO week>` for a metric that is tripped now, with no link.
-
-```sh
-./mayor.ps1 install runner=t3     # Windows; prints the T3 steps, then set "enabled": true in the config
-./mayor.ps1 guard                 # runner t3: after the T3 schedule exists
-./mayor.ps1 status
-./mayor.ps1 remove [purge]
-./mayor.sh install runner=claude  # Linux, macOS
-```
-
-The entry scripts build `jplan` into a temp folder and run `jmayor setup <action> ...` from it, so they need Go (on `PATH`, or under `~/.claude/tools/go`). After install the same commands work without them: `jmayor setup status`. Arguments are `key=value` words: `runner=t3|claude`, `time=HH:MM`, `home=<dir>` (default `~/.claude`), `root=<dir>` (default the planning root), `schedule=off`, and the plain words `dry-run` (print every change, make none) and `purge` (remove only). `setup` is not gated by `enabled`, and the Mayor's own guard denies it to the model.
-
-Fill `t3Projects` in the config with the project paths `sync` should list; `status` checks each one (ok, the error, or duplicate of another). `runner` defaults to `t3` when the `t3` command exists, else `claude`; `time` (default 09:30) sets the daily run for both runners. With `runner=claude`, install also registers the daily run and writes the guard; with `runner=t3` it prints the T3 steps and leaves the guard to `guard`. `remove` also deletes `BOARD.md` and the `jmayor` binary, restores the previous `jplan` when install had to back one up, and ends with the manual step of deleting the T3 `jmayor: daily` schedule; `purge` also deletes the session records and `_mayor`, after checking both folders lie strictly inside `home` and `root`, and removes a link instead of following it; when `<root>/_mayor/config.json` does not exist it says there is nothing of the Mayor under that root and deletes nothing under it. Every action starts by printing the resolved `home:` and `root:`. Install edits `settings.json` in place (through a symlink to its target), keeping the key order, the line endings, the BOM and every other hook, after copying it to `<home>/backups/jmayor/settings.json.<timestamp>`. It refuses a `home` that holds anything but letters, digits and `: / \ . _ -`, because the hook command is registered unquoted. Windows registers the `jmayor-sync` (and for runner `claude` the `jmayor-daily`) scheduled task through `schtasks.exe`; elsewhere the command prints the crontab lines. Linux and macOS are untested.
-
-## Changing the workflow
-
-Edit files in this repo, not in `~/.claude`. Then:
-
-```sh
-pwsh -File jflow/install.ps1 -SkipTools -SkipPlugins
-```
-
-Commit with a message that says why. The Improve step of `/jflow` proposes changes from `jplan stats`; each accepted change is a commit here and a line in `_profiles/improvements.md` in the planning root.
-
-## Not automated
-
-- **MCP servers.** Jira, Slack and any others are configured per machine and hold credentials. Set them up with `claude mcp` and the claude.ai connector settings. The outbound gate covers Jira, Atlassian and Slack tools under any server name.
-- **Language servers** (personal set). The two commands under `languageServers` in `plugins.json`.
-- **Task data.** The planning root (tasks, research, ideas, live profiles and notes) is not in this repo. Restore it from its own backup.
-- **Repos.** Clone your project repos. A seed profile names the owner's paths (`D:\Projects\ATO`); `/jflow` asks and fixes the live profile on first use when a path does not exist.
-- **Other `settings.json` values.** Permission mode, auto-mode rules and effort level are not copied.
-
-## Tested
-
-- Windows 11: full flow in daily use; 64 hook tests, 6 `jplan` tests.
-- Linux (the `mcr.microsoft.com/powershell` container, 2026-11-16): install from scratch including the Go download, a second run with `-PluginSets ato`, `jplan`, the slot lock, the guard as a hook, all 64 hook tests.
-- macOS: not tested. It uses the same code path as Linux, plus Homebrew for tools.
-
-## Known limits
-
-- The outbound gate answers `ask` for a post to GitHub, Jira or Slack. Whether that shows a prompt depends on the client and its permission mode: in a mode that skips permission prompts, the command can run without one. Check once in your own setup with a harmless `gh pr comment --help`.
-- Linux has no single package manager, so missing `git`, `gh` and the `ato` set's tools are reported, not installed.
-- `sqlcmd` and `Invoke-Sqlcmd` checks in the guard matter on machines that have those tools; elsewhere they are inert.
+  This version's receipts and computed tier answer the first two, and the digest and the queue limit answer the third.
+- **Targets for the next 10 runs.**
+  - The tier is cut 0 times.
+  - At most 3 owner messages per run (median).
+  - Fewer than 10 tasks wait on the owner, with a median age under 3 days.
+  - At least 3 unattended runs end in a usable draft.
+- **First task through `/jflow`.** A CI run went from 36 to 41 minutes down to 18m31s, with the same 8,163 tests.
+- **Speed of `jplan`.** Each call takes 25 ms, cheap enough to run after every stage.

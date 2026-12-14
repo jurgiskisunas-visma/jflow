@@ -1,7 +1,7 @@
 {
   "_note": "Every entry belongs to a set. install.ps1 installs 'core' by default; add sets with -PluginSets ato,personal or take all with -Personal. A project set (ato, eaccounting) is for that project's repos only: its plugins, the skills in sets\\<set>\\claude and the seed profile in sets\\<set>\\profiles are installed only with the set, and the flow uses them only for tasks of that project.",
   "marketplaces": [
-    { "name": "ponytail", "source": "DietrichGebert/ponytail", "set": "core", "note": "MIT. Smallest-complete-change rules for the main session and the implementer; its review, audit and debt skills are used by the flow." },
+    { "name": "ponytail", "source": "DietrichGebert/ponytail", "set": "lean", "note": "MIT, third party, opt-in: its hooks run on node in every session. Smallest-complete-change rules for the main session and the implementer; review, audit and debt skills. Without it the flow uses its own lean review." },
     { "name": "ato-claude-marketplace", "source": "Visma-AO-Solutions-AdvisoryTools/ato-claude-marketplace", "set": "ato", "note": "private; needs gh auth" },
     { "name": "caveman", "source": "JuliusBrussee/caveman", "set": "personal" },
     { "name": "ai-workshop", "source": "https://github.com/Visma-Tech-LT/ai-workshop-marketplace", "set": "personal" }
@@ -9,7 +9,9 @@
   "plugins": {
     "core": [
       "superpowers@claude-plugins-official",
-      "frontend-design@claude-plugins-official",
+      "frontend-design@claude-plugins-official"
+    ],
+    "lean": [
       "ponytail@ponytail"
     ],
     "ato": [
@@ -41,7 +43,8 @@
     { "command": "git", "winget": "Git.Git", "brew": "git", "set": "core" },
     { "command": "gh", "winget": "GitHub.cli", "brew": "gh", "set": "core" },
     { "command": "go", "winget": "GoLang.Go", "brew": "go", "set": "core" },
-    { "command": "node", "winget": "OpenJS.NodeJS.LTS", "brew": "node", "set": "core", "note": "ponytail's hooks run on node" },
+    { "command": "node", "winget": "OpenJS.NodeJS.LTS", "brew": "node", "set": "lean", "note": "ponytail's hooks run on node" },
+    { "command": "node", "winget": "OpenJS.NodeJS.LTS", "brew": "node", "set": "ato" },
     { "command": "dotnet", "winget": "Microsoft.DotNet.SDK.9", "brew": "dotnet", "set": "ato" },
     { "command": "az", "winget": "Microsoft.AzureCLI", "brew": "azure-cli", "set": "ato" }
   ],

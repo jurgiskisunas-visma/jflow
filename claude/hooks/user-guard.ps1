@@ -97,7 +97,7 @@ if ($cmd -match '(?i)\b(sqlcmd|Invoke-Sqlcmd)\b') {
 $short = if ($cmd.Length -gt 200) { $cmd.Substring(0, 200) + '...' } else { $cmd }
 
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
-if ($cmd -match '(?is)\bgh(?:\.exe)?\s+pr\s+edit\b[^|;&]*--(add|remove)-(reviewer|assignee)') { Ask "gh pr edit reviewers or assignees [$short]" }
+if ($cmd -match '(?is)\bgh(?:\.exe)?\s+pr\s+edit\b.*?--(add|remove)-(reviewer|assignee)') { Ask "gh pr edit reviewers or assignees [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "gh issue $($Matches[1]) [$short]" }
 
 $ghApi = [regex]::Match($cmd, '(?i)\bgh(?:\.exe)?\s+api\b([^|;&\r\n]*)')

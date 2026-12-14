@@ -111,7 +111,7 @@ if (-not $SkipPlugins) {
         }
     }
     # jplan already keeps the task board; ponytail's own board would duplicate it.
-    if ($installed -match 'ponytail@ponytail' -or $sets -contains 'core') {
+    if ($sets -contains 'lean') {
         if ($PSCmdlet.ShouldProcess('ponytail', 'turn off its task board')) {
             '{"ledger": "false", "sendNames": "false"}' | claude plugin configure ponytail@ponytail --values-stdin 2>&1 | Select-Object -Last 1 | Write-Host
         }

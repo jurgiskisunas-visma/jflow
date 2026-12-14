@@ -99,7 +99,9 @@ const reviewerPrompt = (r, round, scope, dismissed) => {
       ? 'Review with the lens of the j-peer-review skill: read its lens.md next to its SKILL.md and apply it.'
       : r.agent === 'code-review'
         ? `Invoke the code-review skill at effort ${tier.effort} on this branch, without --comment and without --fix.`
-        : `Invoke the ${r.agent} skill on this branch.`
+        : r.agent === 'ponytail:ponytail-review'
+          ? 'Invoke the ponytail:ponytail-review skill on this branch. If it is not installed, review the diff for code that should not exist: dead code or options nobody asked for, a helper the repo already has (name its path), a standard-library or platform feature that does it, an abstraction with one implementation, near-copies that must change together.'
+          : `Invoke the ${r.agent} skill on this branch.`
     : 'Review as your role defines.'
   return [
     `Review role: ${r.role}. Task ${key}, worktree ${worktree}, task folder ${taskDir}.`,
