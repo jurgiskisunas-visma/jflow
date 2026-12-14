@@ -2,7 +2,52 @@
 
 An agentic development workflow for Claude Code: a task ledger (`jplan`), a pipeline (`/jflow`), safety hooks, agents, skills and the plugin sets they rely on. This repo is the source of truth; `~/.claude` holds an installed copy.
 
-Runs on Windows, macOS and Linux. The idea, the build log and the improvement paths are in [docs/how-it-works.md](docs/how-it-works.md).
+Runs on Windows, macOS and Linux. What you type and where you are asked is in [docs/usage.md](docs/usage.md). The idea, the build log and the improvement paths are in [docs/how-it-works.md](docs/how-it-works.md).
+
+## Why
+
+Mining five weeks of the owner's own Claude sessions (to 2026-11-11) gave three numbers. Each one became a part of the design.
+
+| Finding | What it showed | The part that answers it |
+|---|---|---|
+| 65% of all weighted tokens sat in nine chat sessions older than a week | The task lived in the chat | The ledger: state in files, one task per session |
+| "What's left?" was asked 17 times | Nobody, human or agent, knew the state | A status and a `next` line per task: `jplan ls` |
+| 15 stray PR approvals from one prompt | Nothing stood between the agent and the outside | Gates in hooks and scripts, not in prompts |
+
+## The idea
+
+The agent writes the code. You decide twice: once at the plan, before anything is written, and once at the evidence, before anything is merged. Between those two points nothing depends on the agent remembering an instruction. Every gate is a hook or a script.
+
+## How one task moves
+
+![The jflow pipeline: a task moves as a dot through eleven stops, two of them gates that wait for you](docs/img/pipeline.svg)
+
+The white dot is one task. The two amber stops are yours. The dashed arc is the fix loop.
+
+| Stop | Ledger status | What happens |
+|---|---|---|
+| Intake | `todo` | The task gets a folder in the ledger |
+| Plan | `active` | The planner reads the code and writes `plan.md` |
+| **Plan gate** | `waiting` | The task does not move until you approve the plan |
+| Implement, Verify, Review | `active` | Code in a worktree, the project's own build and tests, review at a depth that follows risk. Findings go back to Implement, three rounds at most |
+| Validate, Draft PR | `active`, then `review` | A check on a running stack, then a draft PR |
+| **Evidence gate** | `waiting` | You read the evidence before the PR leaves draft |
+| Close, Improve | `done` | After merge the task closes. Improve reads the statistics across tasks and proposes one change to the workflow |
+
+Every stop writes its state to the ledger (`task.json`, `plan.md`, `evidence/`, `handoff.md`), so a fresh session picks the task up from the files alone.
+
+## Many tasks at once
+
+![Six task lanes fan out from one point; two amber dots are parked at a gate, one dashed lane is a session with no task](docs/img/many.svg)
+
+One task is easy to hold in your head. In practice several run at once, each in its own thread, and each stops at a different gate. `jplan ls` lists every open task with its status and what it waits for.
+
+The Mayor is an opt-in overseer for exactly this: a small program that the OS scheduler starts every 10 minutes, at zero tokens, to join GitHub, threads, sessions and the ledger into one board and an inbox. It is on trial on branch `trial/jmayor` and is not part of `main` until the trial has passed.
+
+## Measured so far
+
+- First task through `/jflow`: a CI run for a pull request went from 36 to 41 minutes down to 18m31s, with the same 8,163 tests.
+- The ledger tool takes 25 ms per call, against 343 to 538 ms for the PowerShell script it replaced. That is cheap enough to update after every stage.
 
 ## New machine
 
@@ -30,7 +75,7 @@ Go is needed only to build `jplan`, and the installer gets it: `winget` on Windo
 
 | Command | For | Result |
 |---|---|---|
-| `install.ps1` | anyone | The flow, `jplan`, hooks, the `core` plugins (`superpowers`, `context7`, `frontend-design`). Your `~/.claude/CLAUDE.md` is kept; one line is added that imports `jflow-rules.md`. |
+| `install.ps1` | anyone | The flow, `jplan`, hooks, the `core` plugins (`superpowers`, `context7`). Your `~/.claude/CLAUDE.md` is kept; one line is added that imports `jflow-rules.md`. |
 | `install.ps1 -PluginSets ato` | ATO developers | The same, plus the ATO marketplace, its plugins, the ATO-only skills, the ATO seed profile and `node`, `dotnet`, `az`. Needs access to the private marketplace. |
 | `install.ps1 -Personal` | the owner | Every set, and `personal/CLAUDE.md` replaces `~/.claude/CLAUDE.md` (the old file is backed up). |
 
@@ -54,16 +99,16 @@ Without the parameter the installer keeps the root it used before, and on a firs
 | `claude/skills/jflow` | Pipeline v2: implement, investigate and review tracks |
 | `claude/skills/j-peer-review` | Review of a colleague's PR: inbox scope, risk tier, the owner's lens (`lens.md`), drafted comments, gate, posting. `/jpeerreview` |
 | `claude/skills/*` | General skills: `write-for-review`, `clean-code`, `friction-to-skill` |
-| `claude/agents` | JTPS (planner, `j-the-problem-solver`), JTI (implementer, `j-the-implementer`) and JTD (designer, `j-the-designer`: UI options as an HTML prototype and screenshots, in the project's design system, the same system used more bravely, or a modern look where there is no system) and JTM (muse, `j-the-muse`: one problem through 14 distant lenses, the three simplest surprising ideas against the obvious baseline; the planner calls it when the approach is open, `/jmuse` in conversation) |
-| `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti`, `/jdesign`, `/jmuse` |
-| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests. Two more hooks are `jplan usage`: token use per task at Stop, the hand-off notice, off unless `handoffTokens` is set in `~/.claude/jflow.json`. |
+| `claude/agents` | JTPS (planner, `j-the-problem-solver`) and JTI (implementer, `j-the-implementer`) |
+| `claude/commands` | `/jflow`, `/jpeerreview`, `/jtps`, `/jti` |
+| `claude/hooks` | `user-guard.ps1` (secret-file guard and outbound approval gate), `jcrew-ui-lock.ps1` (validation slot lock), implementer gate, tests |
 | `jplan/` | The ledger tool in Go, with tests |
-| `sets/ato/claude` | ATO only: `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
-| `sets/<set>/profiles` | That project's profile (`<project>.json`), notes (`<project>.md`) and design system notes (`<project>.design.md`, named by the profile's `design` entry); seeds for the planning root |
+| `sets/ato/claude` | ATO only: `j-crew` and `/jcrew`, `harden-pr`, `write-for-review-ato`, `ato-company-id-lookup`, `handling-bug-bounty-reports`, `servicebus-lock-storm` |
+| `sets/<set>/profiles` | That project's profile (`<project>.json`) and notes (`<project>.md`); seeds for the planning root |
 | `sets/personal/claude` | The owner's status line |
 | `personal/CLAUDE.md` | The owner's own user-level rules; installed only with `-Personal` |
-| `plugins.json` | Marketplaces, plugins, skills from outside a marketplace (installed with `npx skills`) and tools, in sets: `core`, `ato`, `eaccounting`, `personal` |
-| `docs/` | How it works, build log, improvement paths |
+| `plugins.json` | Marketplaces, plugins and tools in sets: `core`, `ato`, `eaccounting`, `personal` |
+| `docs/` | Usage guide; how it works, build log, improvement paths |
 
 ## Daily use
 
@@ -73,7 +118,7 @@ jplan new myproject PROJ-123 title="..." type=implement
 jplan idea "something to look at later"
 ```
 
-In Claude Code: `/jflow PROJ-123`, or `/jflow investigate <question>`. A project without a profile gets one on first use: the flow asks for the repos, the check commands and the Jira prefix, and writes `<planning root>/_profiles/<project>.json`.
+In Claude Code: `/jflow PROJ-123`, `/jflow investigate <question>`, or `/jpeerreview` for the PRs that request your review. Each stage, both gates and every `jplan` command are in [docs/usage.md](docs/usage.md). A project without a profile gets one on first use: the flow asks for the repos, the check commands and the Jira prefix, and writes `<planning root>/_profiles/<project>.json`.
 
 ## Changing the workflow
 
@@ -95,7 +140,7 @@ Commit with a message that says why. The Improve step of `/jflow` proposes chang
 
 ## Tested
 
-- Windows 11: full flow in daily use; 64 hook tests, 12 `jplan` tests.
+- Windows 11: full flow in daily use; 64 hook tests, 6 `jplan` tests.
 - Linux (the `mcr.microsoft.com/powershell` container, 2026-11-16): install from scratch including the Go download, a second run with `-PluginSets ato`, `jplan`, the slot lock, the guard as a hook, all 64 hook tests.
 - macOS: not tested. It uses the same code path as Linux, plus Homebrew for tools.
 
