@@ -216,7 +216,7 @@ func TestDailyRunStartsTheJobsAfterTheModelRun(t *testing.T) {
 
 func TestRepoOfTheWeekRotatesOverPlainProfileRepoNames(t *testing.T) {
 	f := jobFixture(t)
-	writeProfile(t, f.root, "acme", `{"root":"D:/src","repos":["b","a","../evil","x y"]}`)
+	writeProfileText(t, f.root, "acme", `{"root":"D:/src","repos":["b","a","../evil","x y"]}`)
 	first := repoOfTheWeek(f.root)
 	f.at(7 * 24 * time.Hour)
 	second := repoOfTheWeek(f.root)

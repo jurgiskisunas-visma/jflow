@@ -92,7 +92,7 @@ func baseRef(wt string) (string, error) {
 }
 
 // The repository folder, not the worktree folder: a worktree is often named after its branch.
-func repoName(wt string) string {
+func worktreeRepo(wt string) string {
 	out, err := gitOut(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return filepath.Base(wt)
@@ -141,7 +141,7 @@ func cmdVerify(root string, pos []string, kv map[string]string, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	repo := repoName(wt)
+	repo := worktreeRepo(wt)
 	checks := profileChecks(p, repo)
 	if len(checks) == 0 {
 		return fmt.Errorf(`no checks for %s in %s; add a list under "checks", keyed by repo folder name or "*", for example: "checks": {"%s": [{"name": "build", "run": "dotnet build"}, {"name": "test", "run": "dotnet test", "tests": "Passed:\\s+(\\d+)", "timeoutMin": 30}]}`, repo, p.path, repo)

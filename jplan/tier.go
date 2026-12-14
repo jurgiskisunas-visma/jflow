@@ -33,9 +33,14 @@ func tierRank(tier string) int {
 	return -1
 }
 
+var (
+	testDirOrSuffix = regexp.MustCompile(`(?i)(^|/)(tests?|specs?|__tests__|[^/]*\.tests?)/|[._-](tests?|spec)\.[a-z]+$`)
+	testClassName   = regexp.MustCompile(`[a-z0-9]Tests?\.[a-z]+$`)
+)
+
 func isTestPath(path string) bool {
-	path = strings.ToLower(path)
-	return strings.Contains(path, "test") || strings.Contains(path, "spec")
+	path = filepath.ToSlash(path)
+	return testDirOrSuffix.MatchString(path) || testClassName.MatchString(path)
 }
 
 func isConfigPath(path string) bool {

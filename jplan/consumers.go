@@ -150,7 +150,7 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	own := repoName(wt)
+	own := worktreeRepo(wt)
 	changed := map[string]bool{}
 	for _, l := range lines {
 		changed[l.file] = true

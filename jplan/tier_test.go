@@ -58,6 +58,18 @@ func TestTierIsLightForASmallChangeWithoutAPlanClassAndTestsDoNotCount(t *testin
 	}
 }
 
+func TestTestPathsAreTestFoldersAndTestFileNamesOnly(t *testing.T) {
+	for path, want := range map[string]bool{
+		"src/__tests__/big.ts": true, "tests/a.py": true, "Core.Tests/Foo.cs": true, "pkg/x_test.go": true,
+		"web/cart.spec.ts": true, "web/cart.test.tsx": true, "Core/FooTests.cs": true, "Core/FooTest.cs": true,
+		"src/latest.cs": false, "src/contest/rules.go": false, "src/inspector.ts": false, "docs/attestation.md": false,
+	} {
+		if got := isTestPath(path); got != want {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestTierIsStandardForAHundredLinesOrANormalPlan(t *testing.T) {
 	root, wt := repoFixture(t, nil)
 	tierProfile(t, root)

@@ -77,12 +77,30 @@ func TestPRFailsOnAFailedOrPendingCheckAndNamesIt(t *testing.T) {
 }
 
 func TestPRFailsUnlessTheMergeStateIsCleanOrHasHooks(t *testing.T) {
-	for _, c := range []struct{ state, merge string }{{"OPEN", "BLOCKED"}, {"OPEN", "BEHIND"}, {"OPEN", "DRAFT"}, {"OPEN", "UNKNOWN"}, {"CLOSED", "CLEAN"}} {
+	for _, c := range []struct{ state, merge string }{{"OPEN", "BLOCKED"}, {"OPEN", "BEHIND"}, {"OPEN", "UNKNOWN"}, {"CLOSED", "CLEAN"}} {
 		root, wt := repoFixture(t, map[string]any{"pr": prLink("1")})
 		head := commitFile(t, wt, "main.go", lines(1))
 		fakeGH(t, map[string]string{prLink("1"): prJSON(c.state, c.merge, head, checkRun("build", "COMPLETED", "SUCCESS"))})
 		if _, err := runErr(root, "pr", "a"); exitCode(t, err) != 1 {
 			t.Fatalf("%s %s: %v", c.state, c.merge, err)
+		}
+	}
+}
+
+func TestPRJudgesADraftOnConflictsAlone(t *testing.T) {
+	for mergeable, want := range map[string]int{"MERGEABLE": 0, "CONFLICTING": 1, "UNKNOWN": 1} {
+		root, wt := repoFixture(t, map[string]any{"pr": prLink("1")})
+		head := commitFile(t, wt, "main.go", lines(1))
+		draft := strings.Replace(prJSON("OPEN", "DRAFT", head, checkRun("build", "COMPLETED", "SUCCESS")), `"mergeable":"MERGEABLE"`, `"mergeable":"`+mergeable+`"`, 1)
+		fakeGH(t, map[string]string{prLink("1"): draft})
+		_, err := runErr(root, "pr", "a")
+		if got := 0; err != nil {
+			got = exitCode(t, err)
+			if got != want {
+				t.Fatalf("draft, %s: exit %d, want %d", mergeable, got, want)
+			}
+		} else if want != 0 {
+			t.Fatalf("draft, %s: passed, want exit %d", mergeable, want)
 		}
 	}
 }

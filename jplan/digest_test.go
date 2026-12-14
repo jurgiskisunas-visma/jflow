@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func writeProfile(t *testing.T, root, name, body string) {
+func writeProfileText(t *testing.T, root, name, body string) {
 	t.Helper()
 	path := filepath.Join(root, "_profiles", name+".json")
 	os.MkdirAll(filepath.Dir(path), 0o755)
@@ -46,7 +46,7 @@ func TestWaitingOnYouIsNumberedOldestFirstWithAgeAndNext(t *testing.T) {
 
 func TestMergeOrderPutsStackedBasesFirstThenOldest(t *testing.T) {
 	f := newFixture(t, nil)
-	writeProfile(t, f.root, "acme", `{"prReviewers":{"core":["ann"]},"autoMerge":{"core":true}}`)
+	writeProfileText(t, f.root, "acme", `{"prReviewers":{"core":["ann"]},"autoMerge":{"core":true}}`)
 	green := func(n int, created, head, baseRef string) map[string]any {
 		return prNode("acme/core", n, map[string]any{"reviewDecision": "APPROVED", "createdAt": created, "headRefName": head, "baseRefName": baseRef})
 	}
@@ -76,7 +76,7 @@ func TestMergeOrderPutsStackedBasesFirstThenOldest(t *testing.T) {
 
 func TestMissingProfileKeysAreNamedOnceOnTheBoard(t *testing.T) {
 	f := newFixture(t, nil)
-	writeProfile(t, f.root, "acme", `{"prReviewers":{"core":["ann"]}}`)
+	writeProfileText(t, f.root, "acme", `{"prReviewers":{"core":["ann"]}}`)
 	f.setPRs([]map[string]any{prNode("acme/core", 1, map[string]any{"reviewDecision": "APPROVED"}), prNode("acme/infra", 2, map[string]any{"reviewDecision": "APPROVED"})}, nil)
 	f.sync()
 	board := f.board()
@@ -87,7 +87,7 @@ func TestMissingProfileKeysAreNamedOnceOnTheBoard(t *testing.T) {
 
 func TestSlackDraftListsMyPRsThatNeedReviewersWithTheProfileReviewers(t *testing.T) {
 	f := newFixture(t, nil)
-	writeProfile(t, f.root, "acme", `{"prReviewers":{"Core":["ann","bob"]},"autoMerge":{}}`)
+	writeProfileText(t, f.root, "acme", `{"prReviewers":{"Core":["ann","bob"]},"autoMerge":{}}`)
 	f.setPRs([]map[string]any{
 		prNode("acme/core", 1, nil),
 		prNode("acme/infra", 2, nil),

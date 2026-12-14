@@ -92,7 +92,9 @@ func cmdPR(root string, pos []string, out io.Writer) error {
 			fmt.Fprintf(out, "  head %s != worktree HEAD %s\n", short(pr.HeadRefOid), short(head))
 		}
 		merged := pr.State == "MERGED"
-		mergeable := merged || pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "HAS_HOOKS"
+		// GitHub reports merge state DRAFT for every draft, so a draft is judged on conflicts alone.
+		mergeable := merged || pr.MergeStateStatus == "CLEAN" || pr.MergeStateStatus == "HAS_HOOKS" ||
+			(pr.IsDraft && pr.MergeStateStatus == "DRAFT" && pr.Mergeable == "MERGEABLE")
 		if (pr.State != "OPEN" && !merged) || len(failed) > 0 || len(pending) > 0 || !mergeable {
 			ready = false
 		}
