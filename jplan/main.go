@@ -41,6 +41,8 @@ const usage = `jplan - task ledger
                                                     stored in task.json; set tier= below it needs force="reason"
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
+  jplan consumers <key>                             public names on removed or changed lines, git grep -w on origin/HEAD of
+                                                    every profile repo; writes evidence/consumers.md
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
@@ -157,6 +159,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdTier(root, pos, out)
 	case "pr":
 		return cmdPR(root, pos, out)
+	case "consumers":
+		return cmdConsumers(root, pos, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil

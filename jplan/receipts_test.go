@@ -20,29 +20,44 @@ func gitT(t *testing.T, dir string, args ...string) string {
 
 func commitFile(t *testing.T, wt, name, body string) string {
 	t.Helper()
-	path := filepath.Join(wt, filepath.FromSlash(name))
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
+	return commitFiles(t, wt, map[string]string{name: body})
+}
+
+func commitFiles(t *testing.T, wt string, files map[string]string) string {
+	t.Helper()
+	names := []string{"add", "--"}
+	for name, body := range files {
+		path := filepath.Join(wt, filepath.FromSlash(name))
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
 	}
-	gitT(t, wt, "add", "--", name)
-	gitT(t, wt, "commit", "-q", "-m", "change "+name)
+	gitT(t, wt, names...)
+	gitT(t, wt, "commit", "-q", "-m", "change "+names[2])
 	return gitT(t, wt, "rev-parse", "HEAD")
 }
 
-// repoFixture makes a bare origin, a clone named app on branch feat with origin/HEAD set, and task p/a whose worktree is the clone.
-func repoFixture(t *testing.T, fields map[string]any) (root, wt string) {
+// originClone makes a bare origin holding files on main and clones it to dir, so origin/HEAD is set.
+func originClone(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	tmp := t.TempDir()
 	origin, seed := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "seed")
-	wt = filepath.Join(tmp, "repos", "app")
 	runCommand("", time.Minute, "git", "init", "-q", "--bare", "-b", "main", origin)
 	runCommand("", time.Minute, "git", "init", "-q", "-b", "main", seed)
-	commitFile(t, seed, "README.md", "seed\n")
+	commitFiles(t, seed, files)
 	gitT(t, seed, "push", "-q", origin, "main")
-	if out, err := runCommand("", time.Minute, "git", "clone", "-q", origin, wt); err != nil {
+	if out, err := runCommand("", time.Minute, "git", "clone", "-q", origin, dir); err != nil {
 		t.Fatalf("clone: %v %s", err, out)
 	}
+}
+
+// repoFixture makes a clone named app on branch feat with origin/HEAD set, and task p/a whose worktree is the clone.
+func repoFixture(t *testing.T, fields map[string]any) (root, wt string) {
+	t.Helper()
+	wt = filepath.Join(t.TempDir(), "repos", "app")
+	originClone(t, wt, map[string]string{"README.md": "seed\n"})
 	gitT(t, wt, "checkout", "-q", "-b", "feat")
 	root = t.TempDir()
 	m := map[string]any{"worktree": wt}
