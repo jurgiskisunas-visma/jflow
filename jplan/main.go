@@ -18,30 +18,55 @@ import (
 	"time"
 )
 
+const (
+	statsWindow  = 20
+	patternTasks = 3
+)
+
 const usage = `jplan - task ledger
 
   jplan new <project> <key-or-slug> [title=...] [type=implement|investigate|review] [field=value ...]
   jplan ls [all] [project=<name>]
   jplan show <key>                                  <key> is the task id, <project>/<id>, or its jira field
   jplan set <key> field=value [field=value ...]     fields: status, next, title, type, jira, branch, worktree, pr, tokens, any other
-  jplan event <key> <class> <note>                  record a retrospective event (correction, review-finding, rework, gate-failure, budget)
+  jplan event <key> <class> <note>                 record a retrospective event (correction, review-finding, rework, gate-failure, budget)
   jplan stats [detail] [last=20]                    event classes across the most recent tasks; detail lists each pattern's tasks, dates and notes
-  jplan reconcile [apply]                           close tasks whose pull requests all merged (dry run without apply)
-  jplan usage                                       hook entry point (Stop, UserPromptSubmit; event JSON on stdin): token use per task, hand-off notice
   jplan idea <text>                                 park an idea in IDEAS.md
   jplan index                                       regenerate INDEX.md
   jplan clean [apply] [days=14]                     sizes; removes scratch\ of done and dropped tasks (dry run without apply)
+  jplan reconcile [apply]                           closes open tasks whose pull requests all merged (dry run without apply)
   jplan root                                        print the planning root
+  jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
+  jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
+  jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
+  jplan usage                                       hook entry point (Stop, UserPromptSubmit): token use per task, hand-off notice
+  jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
+  jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily
+                                                    Mayor daily run (opt-in); run starts the headless claude runner
+  jplan setup install [runner=t3|claude] [time=HH:MM] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
+  jplan setup guard | status [home=<dir>] [root=<dir>]
+  jplan setup remove [purge] [home=<dir>] [root=<dir>] [schedule=off] [dry-run]
+                                                    install or inspect the Mayor on this machine; not gated by "enabled"
 
 Root: %JPLAN_ROOT%, else "planningRoot" in ~/.claude/jflow.json, else ~/project-planning.
 Statuses: todo, active, waiting, review, done, dropped.
 `
 
 var (
-	statuses = []string{"active", "review", "waiting", "todo", "done", "dropped"}
-	types    = []string{"implement", "investigate", "review"}
-	now      = func() time.Time { return time.Now() }
+	statuses  = []string{"active", "review", "waiting", "todo", "done", "dropped"}
+	types     = []string{"implement", "investigate", "review"}
+	now       = func() time.Time { return time.Now() }
+	execCmd   = runCommand
+	stateDir  = defaultStateDir
+	claudeDir = defaultClaudeDir
 )
+
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
 
 type task struct {
 	dir string
@@ -64,6 +89,11 @@ func main() {
 	home, _ := os.UserHomeDir()
 	root := resolveRoot(os.Getenv("JPLAN_ROOT"), home)
 	if err := run(os.Args[1:], root, os.Stdout); err != nil {
+		var exit exitError
+		if errors.As(err, &exit) {
+			fmt.Fprintln(os.Stderr, exit.msg)
+			os.Exit(exit.code)
+		}
 		fmt.Fprintln(os.Stderr, "jplan:", err)
 		os.Exit(1)
 	}
@@ -105,19 +135,31 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdEvent(root, pos, out)
 	case "stats":
 		return cmdStats(root, pos, kv, out)
-	case "reconcile":
-		return cmdReconcile(root, pos, out)
-	case "usage":
-		return cmdUsage(root, out)
 	case "idea":
 		return cmdIdea(root, pos, out)
 	case "index":
 		return writeIndex(root, out)
 	case "clean":
 		return cmdClean(root, pos, kv, out)
+	case "reconcile":
+		return cmdReconcile(root, pos, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
+	case "inbox":
+		return cmdInbox(root, pos, kv, out)
+	case "hook":
+		return cmdHook(root, hookInput, out)
+	case "usage":
+		return cmdUsage(root, out)
+	case "sync":
+		return cmdSync(root, out)
+	case "health":
+		return cmdHealth(root, out)
+	case "mayor":
+		return cmdMayor(root, pos, kv, out)
+	case "setup":
+		return cmdSetup(root, pos, kv, out)
 	case "help", "-h", "--help":
 		fmt.Fprint(out, usage)
 		return nil
@@ -244,7 +286,7 @@ func apply(t task, kv map[string]string) error {
 			return fmt.Errorf("status %q; use one of %s", v, strings.Join(statuses, ", "))
 		case k == "type" && !contains(types, v):
 			return fmt.Errorf("type %q; use one of %s", v, strings.Join(types, ", "))
-		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events":
+		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads":
 			return fmt.Errorf("field %q is not settable", k)
 		case v == "":
 			delete(t.m, k)
@@ -282,6 +324,7 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err := apply(t, kv); err != nil {
 		return err
 	}
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
@@ -373,6 +416,7 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err := apply(t, kv); err != nil {
 		return err
 	}
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
@@ -381,8 +425,8 @@ func cmdSet(root string, pos []string, kv map[string]string, out io.Writer) erro
 }
 
 func cmdEvent(root string, pos []string, out io.Writer) error {
-	if len(pos) < 3 || strings.TrimSpace(strings.Join(pos[2:], "")) == "" {
-		return errors.New("usage: jplan event <key> <class> <note>; an event without a note cannot be learned from")
+	if len(pos) < 3 || strings.TrimSpace(strings.Join(pos[2:], " ")) == "" {
+		return errors.New("usage: jplan event <key> <class> <note>; the note is what Improve reads")
 	}
 	t, err := find(root, pos[0])
 	if err != nil {
@@ -390,6 +434,7 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	}
 	events, _ := t.m["events"].([]any)
 	t.m["events"] = append(events, map[string]any{"class": pos[1], "note": strings.Join(pos[2:], " "), "at": stamp()})
+	linkSession(root, t)
 	if err := save(t); err != nil {
 		return err
 	}
@@ -397,15 +442,111 @@ func cmdEvent(root string, pos []string, out io.Writer) error {
 	return nil
 }
 
-// cmdStats counts in how many of the most recent tasks each event class occurs.
-// A class seen in several different tasks is a pattern; many events in one task are not.
+type taskEvent struct{ class, at, note string }
+
+func taskEvents(t task) []taskEvent {
+	var list []taskEvent
+	items, _ := t.m["events"].([]any)
+	for _, e := range items {
+		em, _ := e.(map[string]any)
+		class, _ := em["class"].(string)
+		at, _ := em["at"].(string)
+		note, _ := em["note"].(string)
+		list = append(list, taskEvent{class: class, at: at, note: note})
+	}
+	return list
+}
+
+type classCount struct {
+	class         string
+	tasks, events int
+}
+
+func recentTasks(tasks []task, last int) []task {
+	recent := append([]task(nil), tasks...)
+	sort.SliceStable(recent, func(i, j int) bool { return recent[i].s("updated") > recent[j].s("updated") })
+	if len(recent) > last {
+		recent = recent[:last]
+	}
+	return recent
+}
+
+type taskEvidence struct {
+	key    string
+	events []taskEvent
+}
+
+type classEvidence struct {
+	class string
+	tasks []taskEvidence
+}
+
+func (c classEvidence) keys() string {
+	var keys []string
+	for _, t := range c.tasks {
+		keys = append(keys, t.key)
+	}
+	return strings.Join(keys, ", ")
+}
+
+func patternEvidence(tasks []task, last int) []classEvidence {
+	counts, _ := classCounts(tasks, last)
+	recent := recentTasks(tasks, last)
+	var patterns []classEvidence
+	for _, c := range counts {
+		if c.tasks < patternTasks {
+			continue
+		}
+		p := classEvidence{class: c.class}
+		for _, t := range recent {
+			var events []taskEvent
+			for _, e := range taskEvents(t) {
+				if e.class == c.class {
+					events = append(events, e)
+				}
+			}
+			if len(events) > 0 {
+				p.tasks = append(p.tasks, taskEvidence{key: taskKey(t), events: events})
+			}
+		}
+		patterns = append(patterns, p)
+	}
+	return patterns
+}
+
+func classCounts(tasks []task, last int) (counts []classCount, considered int) {
+	recent := recentTasks(tasks, last)
+	inTasks, total := map[string]int{}, map[string]int{}
+	for _, t := range recent {
+		seen := map[string]bool{}
+		for _, e := range taskEvents(t) {
+			total[e.class]++
+			if !seen[e.class] {
+				seen[e.class] = true
+				inTasks[e.class]++
+			}
+		}
+	}
+	for class, n := range inTasks {
+		counts = append(counts, classCount{class: class, tasks: n, events: total[class]})
+	}
+	sort.Slice(counts, func(i, j int) bool {
+		if counts[i].tasks != counts[j].tasks {
+			return counts[i].tasks > counts[j].tasks
+		}
+		return counts[i].class < counts[j].class
+	})
+	return counts, len(recent)
+}
+
+// cmdStats shows the class counts. A class seen in several different tasks is a pattern; many events in one task are not.
 func cmdStats(root string, pos []string, kv map[string]string, out io.Writer) error {
 	for _, p := range pos {
 		if p != "detail" {
 			return fmt.Errorf("stats does not know %q; usage: jplan stats [detail] [last=20]", p)
 		}
 	}
-	last := 20
+	last := statsWindow
 	if v := kv["last"]; v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
@@ -417,69 +558,30 @@ func cmdStats(root string, pos []string, kv map[string]string, out io.Writer) er
 	if err != nil {
 		return err
 	}
-	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].s("updated") > tasks[j].s("updated") })
-	if len(tasks) > last {
-		tasks = tasks[:last]
-	}
-	inTasks, total := map[string]int{}, map[string]int{}
-	for _, t := range tasks {
-		seen := map[string]bool{}
-		for _, e := range taskEvents(t) {
-			total[e.class]++
-			if !seen[e.class] {
-				seen[e.class] = true
-				inTasks[e.class]++
-			}
-		}
-	}
-	classes := make([]string, 0, len(inTasks))
-	for c := range inTasks {
-		classes = append(classes, c)
-	}
-	sort.Slice(classes, func(i, j int) bool { return inTasks[classes[i]] > inTasks[classes[j]] })
+	counts, considered := classCounts(tasks, last)
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "CLASS\tTASKS\tEVENTS\tPATTERN")
-	for _, c := range classes {
+	for _, c := range counts {
 		pattern := ""
-		if inTasks[c] >= 3 {
+		if c.tasks >= patternTasks {
 			pattern = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%s\n", c, inTasks[c], total[c], pattern)
+		fmt.Fprintf(w, "%s\t%d\t%d\t%s\n", c.class, c.tasks, c.events, pattern)
 	}
 	w.Flush()
-	fmt.Fprintf(out, "over the %d most recent tasks; pattern = seen in 3 or more tasks\n", len(tasks))
+	fmt.Fprintf(out, "over the %d most recent tasks; pattern = seen in %d or more tasks\n", considered, patternTasks)
 	if !contains(pos, "detail") {
 		return nil
 	}
-	for _, c := range classes {
-		if inTasks[c] < 3 {
-			continue
-		}
-		fmt.Fprintf(out, "\n%s (%d tasks)\n", c, inTasks[c])
-		for _, t := range tasks {
-			for _, e := range taskEvents(t) {
-				if e.class == c {
-					fmt.Fprintf(out, "  %s  %s  %s\n", taskKey(t), day(e.at), oneLine(e.note))
-				}
+	for _, p := range patternEvidence(tasks, last) {
+		fmt.Fprintf(out, "\n%s (%d tasks)\n", p.class, len(p.tasks))
+		for _, t := range p.tasks {
+			for _, e := range t.events {
+				fmt.Fprintln(out, strings.TrimRight(fmt.Sprintf("  %s  %s  %s", t.key, day(e.at), oneLine(e.note)), " "))
 			}
 		}
 	}
 	return nil
-}
-
-type taskEvent struct{ class, at, note string }
-
-func taskEvents(t task) []taskEvent {
-	var list []taskEvent
-	events, _ := t.m["events"].([]any)
-	for _, e := range events {
-		em, _ := e.(map[string]any)
-		class, _ := em["class"].(string)
-		at, _ := em["at"].(string)
-		note, _ := em["note"].(string)
-		list = append(list, taskEvent{class: class, at: at, note: note})
-	}
-	return list
 }
 
 func cmdIdea(root string, pos []string, out io.Writer) error {

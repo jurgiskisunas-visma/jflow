@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,107 @@ func TestCleanRemovesOnlyOldClosedScratch(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "p", "closed-old", "task.md")); err != nil {
 		t.Fatal("durable files must stay")
+	}
+}
+
+func sessionEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "11111111-aaaa")
+	t.Setenv("T3CODE_THREAD_ID", "thread-1")
+}
+
+func linked(t *testing.T, root, key, field string) []any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "p", key, "task.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := m[field].([]any)
+	return list
+}
+
+func TestSessionAndThreadAreLinkedOnceByNewSetAndEvent(t *testing.T) {
+	root := t.TempDir()
+	enable(t, root)
+	sessionEnv(t)
+	pp(t, root, "new", "p", "A")
+	pp(t, root, "set", "A", "status=active")
+	pp(t, root, "event", "A", "rework", "redone")
+	pp(t, root, "set", "A", "next=again")
+	if s := linked(t, root, "A", "sessions"); len(s) != 1 || s[0] != "11111111-aaaa" {
+		t.Fatalf("sessions: %v", s)
+	}
+	if th := linked(t, root, "A", "threads"); len(th) != 1 || th[0] != "thread-1" {
+		t.Fatalf("threads: %v", th)
+	}
+}
+
+func TestSessionLinkWorksWithoutT3Thread(t *testing.T) {
+	root := t.TempDir()
+	enable(t, root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "22222222-bbbb")
+	t.Setenv("T3CODE_THREAD_ID", "")
+	pp(t, root, "new", "p", "A")
+	if len(linked(t, root, "A", "sessions")) != 1 || len(linked(t, root, "A", "threads")) != 0 {
+		t.Fatal("session linked, no thread")
+	}
+}
+
+func TestNoLinkWhenDisabledOrLinkOffOrOutsideSession(t *testing.T) {
+	sessionEnv(t)
+	for name, cfg := range map[string]map[string]any{
+		"absent":   nil,
+		"disabled": {"enabled": false, "link": true},
+		"link off": {"enabled": true, "link": false},
+	} {
+		root := t.TempDir()
+		if cfg != nil {
+			writeConfig(t, root, cfg)
+		}
+		pp(t, root, "new", "p", "A")
+		pp(t, root, "set", "A", "status=active")
+		if len(linked(t, root, "A", "sessions")) != 0 || len(linked(t, root, "A", "threads")) != 0 {
+			t.Fatalf("%s: ids were linked", name)
+		}
+	}
+	root := t.TempDir()
+	enable(t, root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	pp(t, root, "new", "p", "A")
+	if len(linked(t, root, "A", "sessions")) != 0 {
+		t.Fatal("no session env, nothing to link")
+	}
+}
+
+func TestMayorFolderSessionsAreNotLinked(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	enable(t, root)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	pp(t, root, "new", "p", "A")
+	sessionEnv(t)
+	os.MkdirAll(mayorDir(root), 0o755)
+	before, _ := os.Getwd()
+	if err := os.Chdir(mayorDir(root)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(before) })
+	pp(t, root, "set", "A", "status=active")
+	if len(linked(t, root, "A", "sessions")) != 0 {
+		t.Fatal("the Mayor's own session must not be added to a task")
+	}
+}
+
+func TestSessionsAndThreadsAreNotSettable(t *testing.T) {
+	root := t.TempDir()
+	pp(t, root, "new", "p", "A")
+	for _, field := range []string{"threads=x", "sessions=x"} {
+		if err := run([]string{"set", "A", field}, root, &bytes.Buffer{}); err == nil {
+			t.Fatalf("set %s must fail", field)
+		}
 	}
 }
 

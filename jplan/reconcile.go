@@ -1,19 +1,15 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -25,26 +21,7 @@ const (
 	reconcileMark     = "closed by reconcile"
 )
 
-var (
-	prURL   = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/(\d+)`)
-	execCmd = runCommand
-)
-
-func runCommand(dir string, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	if timeout == 0 {
-		timeout = time.Minute
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-		err = errors.New(strings.TrimSpace(string(exit.Stderr)))
-	}
-	return out, err
-}
+var prURL = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/pull/(\d+)`)
 
 type reconcileRow struct{ group, key, text string }
 
@@ -90,18 +67,13 @@ func reconcile(root string, doIt bool) ([]reconcileRow, error) {
 		}
 		row := reconcileRow{key: taskKey(t)}
 		row.group, row.text = prVerdict(urls)
-		if row.group == reconcileClose {
-			if doIt {
-				if err := closeTask(t, row.text); err != nil {
-					return rows, fmt.Errorf("%s: %w", row.key, err)
-				}
-				closed = true
+		if row.group == reconcileClose && doIt {
+			worktree, err := closeTask(t, row.text)
+			if err != nil {
+				return rows, fmt.Errorf("%s: %w", row.key, err)
 			}
-			if w := t.s("worktree"); w != "" {
-				if _, err := os.Stat(w); err == nil {
-					row.text += "; worktree left: " + w
-				}
-			}
+			row.text += worktree
+			closed = true
 		}
 		rows = append(rows, row)
 	}
@@ -110,8 +82,6 @@ func reconcile(root string, doIt bool) ([]reconcileRow, error) {
 	}
 	return rows, nil
 }
-
-func taskKey(t task) string { return t.s("project") + "/" + t.s("id") }
 
 func prURLs(field string) []string {
 	var urls []string
@@ -137,7 +107,7 @@ func prVerdict(urls []string) (group, text string) {
 			err = errors.New("gh output is not JSON")
 		}
 		if err != nil {
-			return reconcileSkipped, ref + " lookup failed: " + clip(oneLine(err.Error()), 200)
+			return reconcileSkipped, ref + " lookup failed: " + plainText(err.Error(), 200)
 		}
 		switch pr.State {
 		case "MERGED":
@@ -162,15 +132,18 @@ func prVerdict(urls []string) (group, text string) {
 	return reconcileOpen, text
 }
 
-func closeTask(t task, prs string) error {
-	date := now().Format("2006-01-02")
+func closeTask(t task, prs string) (worktree string, err error) {
+	date := now().Format(dayLayout)
 	if err := appendLearning(t.dir, fmt.Sprintf("- %s: %s; %s; events: %s\n", date, reconcileMark, prs, eventSummary(t))); err != nil {
-		return err
+		return "", err
 	}
 	if err := apply(t, map[string]string{"status": "done", "closed": date, "next": ""}); err != nil {
-		return err
+		return "", err
 	}
-	return save(t)
+	if err := save(t); err != nil {
+		return "", err
+	}
+	return removeWorktree(t.s("worktree")), nil
 }
 
 func appendLearning(dir, line string) error {
@@ -199,14 +172,9 @@ func eventSummary(t task) string {
 	for _, e := range taskEvents(t) {
 		counts[e.class]++
 	}
-	classes := make([]string, 0, len(counts))
-	for c := range counts {
-		classes = append(classes, c)
-	}
-	sort.Strings(classes)
 	var parts []string
-	for _, c := range classes {
-		parts = append(parts, fmt.Sprintf("%s %d", c, counts[c]))
+	for _, class := range sortedKeys(counts) {
+		parts = append(parts, fmt.Sprintf("%s %d", class, counts[class]))
 	}
 	if len(parts) == 0 {
 		return "none"
@@ -214,4 +182,49 @@ func eventSummary(t task) string {
 	return strings.Join(parts, ", ")
 }
 
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+// The removal runs against the repository's common git folder: on Windows git cannot delete the worktree it was started in.
+func removeWorktree(path string) string {
+	if path == "" {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "; worktree missing: " + path
+	}
+	status, err := execCmd("", 0, "git", "-C", path, "status", "--porcelain")
+	if err != nil {
+		return "; worktree kept, status failed: " + plainText(err.Error(), 200)
+	}
+	if strings.TrimSpace(string(status)) != "" {
+		return "; worktree dirty, kept: " + path
+	}
+	common, err := execCmd("", 0, "git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err == nil {
+		_, err = execCmd("", 0, "git", "--git-dir", strings.TrimSpace(string(common)), "worktree", "remove", path)
+	}
+	if err != nil {
+		return "; worktree kept, remove failed: " + plainText(err.Error(), 200)
+	}
+	return "; worktree removed: " + path
+}
+
+// The closed tasks wait in state.json until a done line acknowledges the brief that showed them.
+func reconcileDaily(root string) error {
+	rows, err := reconcile(root, true)
+	var closed []string
+	for _, r := range rows {
+		if r.group == reconcileClose {
+			closed = append(closed, plainText(r.key+" "+r.text, 300))
+		}
+	}
+	if len(closed) == 0 {
+		return err
+	}
+	return errors.Join(err, withLock(root, func() error {
+		var st mayorState
+		if err := readJSON(mayorPath(root, "state.json"), &st); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		st.Reconciled = append(st.Reconciled, closed...)
+		return writeJSON(mayorPath(root, "state.json"), st)
+	}))
+}
