@@ -69,7 +69,7 @@ func TestBriefAddsTheImproveSectionOncePerWeekUntilADoneLineAcknowledgesIt(t *te
 		"WORK\nSYNC age=0m\nIMPROVE week=2026-W47\nImprove is owed",
 		"Name the common cause of each pattern class in one line.",
 		"propose exactly one change to the generator - a hook or script, a skill, a project profile, a project-notes line, in that order of preference",
-		"jmayor inbox add health key=health:pattern-without-improvement:2026-W47 ",
+		"jplan inbox add health key=health:pattern-without-improvement:2026-W47 ",
 		"When no common cause exists, say so in the digest and propose nothing. Never apply a change.",
 		"A lesson from one task or one repository's quirk goes to project notes, not to a skill.\n- correction (3 tasks): p/a, p/b, p/c\n",
 		"  - p/a 2026-11-15 <<<scope too wide>>>\n  - p/a 2026-11-14 <<<asked twice for the same file>>>\n  - p/b 2026-11-15 <<<wrong branch>>>\n  - p/c 2026-11-13 <<<>>>\n",

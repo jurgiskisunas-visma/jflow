@@ -180,7 +180,7 @@ func taskMissing(out []byte, err error) bool {
 }
 
 func (s *setup) taskArguments(subcommand string) string {
-	return fmt.Sprintf(`--headless "%s" %s`, s.jmayor, subcommand)
+	return fmt.Sprintf(`--headless "%s" %s`, s.jplan, subcommand)
 }
 
 func (s *setup) syncTaskDefinition() taskDefinition {
@@ -224,10 +224,10 @@ func hourMinute(hhmm string) (hour, minute int) {
 }
 
 func cronLines(runner, dailyTime string) []string {
-	lines := []string{"*/10 * * * * $HOME/.claude/bin/jmayor sync"}
+	lines := []string{"*/10 * * * * $HOME/.claude/bin/jplan sync"}
 	if runner == "claude" {
 		hour, minute := hourMinute(dailyTime)
-		lines = append(lines, fmt.Sprintf("%d %d * * 1-5 $HOME/.claude/bin/jmayor mayor run daily", minute, hour))
+		lines = append(lines, fmt.Sprintf("%d %d * * 1-5 $HOME/.claude/bin/jplan mayor run daily", minute, hour))
 	}
 	return lines
 }

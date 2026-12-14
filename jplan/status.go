@@ -16,7 +16,7 @@ import (
 
 const (
 	hookProbeRuns    = 20
-	hookProbePayload = `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"jmayor ls"},"cwd":"."}`
+	hookProbePayload = `{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"jplan ls"},"cwd":"."}`
 )
 
 func (s *setup) status() error {
@@ -187,23 +187,21 @@ func firstLine(out []byte, err error) string {
 }
 
 func (s *setup) reportBinaries() {
-	if pathExists(s.jmayor) {
-		s.say("jmayor present: yes")
-		if p95, err := hookLatencyP95(s.jmayor); err != nil {
-			s.say("jmayor hook p95 of %d calls: unavailable (%v)", hookProbeRuns, err)
-		} else {
-			s.say("jmayor hook p95 of %d calls: %d ms", hookProbeRuns, p95)
-		}
-	} else {
-		s.say("jmayor present: no (%s is missing; rerun install)", s.jmayor)
-	}
 	switch {
 	case !pathExists(s.jplan):
-		s.say("jplan knows hook: no (%s is missing)", s.jplan)
+		s.say("jplan knows hook: no (%s is missing; rerun install)", s.jplan)
 	case knowsHook(s.jplan):
 		s.say("jplan knows hook: yes (session linking active)")
+		if p95, err := hookLatencyP95(s.jplan); err != nil {
+			s.say("jplan hook p95 of %d calls: unavailable (%v)", hookProbeRuns, err)
+		} else {
+			s.say("jplan hook p95 of %d calls: %d ms", hookProbeRuns, p95)
+		}
 	default:
 		s.say("jplan knows hook: no (session linking inactive; rerun install)")
+	}
+	if pathExists(s.jmayor) {
+		s.say("jmayor present: yes (%s is no longer used; rerun install to delete it)", s.jmayor)
 	}
 }
 

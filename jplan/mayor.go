@@ -615,7 +615,7 @@ func cmdMayor(root string, pos []string, kv map[string]string, out io.Writer) er
 func requireGuard(root string) error {
 	path := filepath.Join(mayorDir(root), ".claude", "settings.json")
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return fmt.Errorf("guard file %s is missing; run jmayor setup guard", path)
+		return fmt.Errorf("guard file %s is missing; run jplan setup guard", path)
 	}
 	return nil
 }
@@ -936,7 +936,7 @@ func renderBrief(in healthInput) (text string, printedThrough int) {
 const improveInstruction = "Improve is owed for the pattern classes below; this section replaces the self-review for " + patternMetric + ". " +
 	"Name the common cause of each pattern class in one line. " +
 	"When a common cause exists, propose exactly one change to the generator - a hook or script, a skill, a project profile, a project-notes line, in that order of preference - " +
-	"as one inbox item with the evidence (task keys, notes): jmayor inbox add health key=health:" + patternMetric + ":%s title=\"<the common cause>\" detail=\"<task keys, notes, the one change>\". " +
+	"as one inbox item with the evidence (task keys, notes): jplan inbox add health key=health:" + patternMetric + ":%s title=\"<the common cause>\" detail=\"<task keys, notes, the one change>\". " +
 	"When no common cause exists, say so in the digest and propose nothing. Never apply a change. " +
 	"A lesson from one task or one repository's quirk goes to project notes, not to a skill.\n"
 
