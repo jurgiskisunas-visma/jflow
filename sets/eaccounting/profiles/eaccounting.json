@@ -1,6 +1,6 @@
 {
   "project": "eaccounting",
-  "jira": { "host": "jira.visma.com", "keyPrefix": "VEA" },
+  "jira": { "host": "spiris.atlassian.net", "keyPrefix": "VEA", "tool": "claude.ai Atlassian MCP (mcp__claude_ai_Atlassian_MCP__*), cloudId spiris.atlassian.net" },
   "root": "D:\\Projects\\eaccounting",
   "repos": ["."],
   "checks": {

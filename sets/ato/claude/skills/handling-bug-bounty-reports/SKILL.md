@@ -7,7 +7,7 @@ description: Use when a Visma bug bounty (BUB) report is assigned or linked - va
 
 Visma runs its bug bounty on Intigriti. Reports arrive as `BUB-NNNN` Jira cases assigned to the security engineer. This skill covers the whole path from a new report to a resolved one.
 
-**Two Jira sites.** BUB cases stay on jira.visma.com (spiris-jira MCP). The team's own case is created in project `TAC` on spiris.atlassian.net (Atlassian MCP, cloudId `spiris.atlassian.net`). Old team cases are `ATO-NNNNN` on jira.visma.com; search both when looking for existing fixes. Cross-site links are not possible: put the BUB URL in the TAC description and the TAC URL in a BUB comment.
+**Two Jira sites.** BUB cases stay on jira.visma.com (spiris-jira MCP). The team's own case is created in project `TAC` on spiris.atlassian.net (Atlassian MCP, cloudId `spiris.atlassian.net`). Old team cases are `ATO-NNNNN` in project `ATO` on the same Cloud site (a backup of the old Jira; same MCP); search `project in (TAC, ATO)` when looking for existing fixes. Cross-site links are not possible: put the BUB URL in the TAC description and the TAC URL in a BUB comment.
 
 **Core principle: never accept or reject a claim without reading the code.** Researchers are often right about the pattern and wrong about the impact. Both halves matter.
 
@@ -21,7 +21,7 @@ Work out which stage the case is in before doing anything. Check the BUB case st
 | Open, validated | no | 2. Decide and create the TAC case |
 | Open | yes | 3. Move to In Progress + comment |
 | In Progress | yes, Done (or Resolved for an old ATO case), fix on Stage | 4. Resolve + comment |
-| Open | no, but validation finds an existing team case whose fix is already on Stage | Reference that case (an old ATO case: `Connect` link on jira.visma.com; a TAC case: its URL in a BUB comment), then go straight to 4. The comment proposes duplicate and gives a severity; no new TAC case. |
+| Open | no, but validation finds an existing team case whose fix is already on Stage | Reference that case (TAC or old ATO: its spiris.atlassian.net URL in a BUB comment), then go straight to 4. The comment proposes duplicate and gives a severity; no new TAC case. |
 
 If it is unclear, ask which stage rather than guessing.
 
@@ -168,7 +168,7 @@ If the report asks for one of these, say in the comment that we looked at it and
 When asked to post the pickup message, post without another draft round (format agreed 2026-10-16).
 
 - **Channel:** `#spi-tax_annualaccounts-coding` (`C0A9491730S`).
-- **Which tasks:** bounty-derived TAC cases that are in Backlog and unassigned: `project = TAC AND parent = TAC-26 AND status = Backlog AND assignee is EMPTY AND (text ~ "BUB*" OR text ~ "\"bug bounty\"")` on spiris.atlassian.net. The text filter matters - TAC-26 also holds non-bounty tasks. Older cases still on jira.visma.com: `project = ATO AND "Epic Link" = ATO-8 AND status = Open AND assignee is EMPTY` with the same text filter. Plain `text ~ "BUB"` returns nothing. Internal findings are included because their description names the BUB they came from. Nothing ready → say so, post nothing.
+- **Which tasks:** bounty-derived TAC cases that are in Backlog and unassigned: `project = TAC AND parent = TAC-26 AND status = Backlog AND assignee is EMPTY AND (text ~ "BUB*" OR text ~ "\"bug bounty\"")` on spiris.atlassian.net. The text filter matters - TAC-26 also holds non-bounty tasks. Older cases in the Cloud `ATO` backup project (same site): `project = ATO AND "Epic Link" = ATO-8 AND status = Open AND assignee is EMPTY` with the same text filter. Plain `text ~ "BUB"` returns nothing. Internal findings are included because their description names the BUB they came from. Nothing ready → say so, post nothing.
 - **Main message**, then **one thread reply per task** so people claim by reacting:
 
 Slack MCP takes standard markdown (`**bold**`, `[text](url)`), not Slack mrkdwn. Post the main message, then each task with `thread_ts` = its ts.

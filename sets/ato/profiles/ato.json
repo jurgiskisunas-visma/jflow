@@ -9,10 +9,10 @@
     "issueTypes": "Technical Task (default, replaces 'Standalone technical task'), Task, Story, Bug, Sub-task, Epic, Idea. No 'Problem Case' type.",
     "transitions": "Backlog (id 11), Selected for Development (21), In Progress (31), Close (2, to Done). Statuses: Backlog, Selected for Development, In Progress, Done.",
     "epic": "Set the parent field to the epic key (no Epic Link field on Cloud). Security TAC-26, Infrastructure TAC-17, Removal of feature flags TAC-23, Automation feedback TAC-24.",
-    "featureFlagField": "Field 'Feature Flag' exists (JQL accepts it); customfield id not yet recorded. Old customfield_21760 is jira.visma.com only.",
-    "links": "Link type Connect exists (inward 'is connected to', outward 'connected').",
-    "legacy": { "host": "jira.visma.com", "keyPrefix": "ATO", "tool": "spiris-jira MCP (jira.visma.com only; 404 for TAC keys). Read-only for old ATO-* tickets. BUB (bug bounty) stays here." },
-    "_note": "2026-12-10: all new tickets go to TAC. ATO tickets are being copied to TAC; the copy's description holds 'Original: [ATO-NNNNN](...)', so find it with JQL project = TAC AND text ~ \"ATO-NNNNN\" (TAC-119 = ATO-14549). Title checkers in core, Recon, taxation, tna, common.common accept ^(ATO|TAC)- (verified on origin/master 2026-12-09)."
+    "featureFlagField": "Feature Flag = customfield_10363 (site field, same id in TAC and ATO).",
+    "links": "Link type Connect exists (inward 'is connected to', outward 'connected'); works between TAC and ATO keys.",
+    "legacy": { "host": "spiris.atlassian.net", "keyPrefix": "ATO", "board": "https://spiris.atlassian.net/jira/software/projects/ATO", "tool": "Same Atlassian MCP as TAC. Backup of the old jira.visma.com ATO project, same keys; only to close older issues, never create new ones. Old Problem Cases live here." },
+    "_note": "jira.visma.com is no longer used (only Visma's BUB bug-bounty project stays there). All new tickets go to TAC. Some ATO tickets were copied to TAC; the copy's description holds 'Original: [ATO-NNNNN](...)', so find it with JQL project = TAC AND text ~ \"ATO-NNNNN\". Title checkers in core, Recon, taxation, tna, common.common accept ^(ATO|TAC)- (verified on origin/master 2026-12-09)."
   },
   "root": "D:\\Projects\\ATO",
   "repos": ["core", "Recon", "taxation", "tna", "common.common", "common.infra", "common.dbfixes"],
