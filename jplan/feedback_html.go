@@ -12,33 +12,37 @@ var feedbackTemplate = template.Must(template.New("feedback").Funcs(template.Fun
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PR feedback</title>
 <style>
-:root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --card: #f6f8fa;
-  --ok: #1a7f37; --ok-bg: #dafbe1; --bad: #cf222e; --bad-bg: #ffebe9; --warn: #9a6700; --warn-bg: #fff8c5; --info: #0969da; --info-bg: #ddf4ff; }
+/* T3's theme variables win when the page is rendered in a thread; the hex values are the standalone fallback. */
+:root { color-scheme: light dark; --pf-fg: var(--foreground, #1f2328); --pf-muted: var(--muted-foreground, #59636e); --pf-line: var(--border, #d1d9e0); --pf-card: var(--card, #f6f8fa);
+  --pf-ok: var(--success, #1a7f37); --pf-ok-bg: var(--success-surface, #dafbe1); --pf-bad: var(--destructive, #cf222e); --pf-bad-bg: var(--destructive-surface, #ffebe9);
+  --pf-warn: var(--warning, #9a6700); --pf-warn-bg: var(--warning-surface, #fff8c5); --pf-info: var(--info, #0969da); --pf-info-bg: var(--accent-surface, #ddf4ff); }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --line: #30363d; --card: #151b23;
-    --ok: #3fb950; --ok-bg: #12261e; --bad: #f85149; --bad-bg: #2d1214; --warn: #d29922; --warn-bg: #272115; --info: #4493f8; --info-bg: #121d2f; }
+  :root { --pf-fg: var(--foreground, #e6edf3); --pf-muted: var(--muted-foreground, #9198a1); --pf-line: var(--border, #30363d); --pf-card: var(--card, #151b23);
+    --pf-ok: var(--success, #3fb950); --pf-ok-bg: var(--success-surface, #12261e); --pf-bad: var(--destructive, #f85149); --pf-bad-bg: var(--destructive-surface, #2d1214);
+    --pf-warn: var(--warning, #d29922); --pf-warn-bg: var(--warning-surface, #272115); --pf-info: var(--info, #4493f8); --pf-info-bg: var(--accent-surface, #121d2f); }
 }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 24px; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-a { color: var(--info); }
+body { margin: 0; color: var(--pf-fg); font: 14px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+td:nth-child(3) { white-space: nowrap; }
+a { color: var(--pf-info); }
 .banner { padding: 12px 16px; border-radius: 8px; font-weight: 600; font-size: 16px; margin-bottom: 20px; }
-.banner.clear { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
-.banner.blocked { background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad); }
-section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+.banner.clear { background: var(--pf-ok-bg); color: var(--pf-ok); border: 1px solid var(--pf-ok); }
+.banner.blocked { background: var(--pf-bad-bg); color: var(--pf-bad); border: 1px solid var(--pf-bad); }
+section { background: var(--pf-card); border: 1px solid var(--pf-line); border-radius: 8px; padding: 16px; margin-bottom: 20px; }
 h2 { margin: 0 0 8px; font-size: 15px; word-break: break-all; }
-.meta { color: var(--muted); margin-bottom: 10px; }
+.meta { color: var(--pf-muted); margin-bottom: 10px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
-.ok { color: var(--ok); background: var(--ok-bg); }
-.bad { color: var(--bad); background: var(--bad-bg); }
-.warn { color: var(--warn); background: var(--warn-bg); }
-.info { color: var(--info); background: var(--info-bg); }
-.muted { color: var(--muted); }
+.ok { color: var(--pf-ok); background: var(--pf-ok-bg); }
+.bad { color: var(--pf-bad); background: var(--pf-bad-bg); }
+.warn { color: var(--pf-warn); background: var(--pf-warn-bg); }
+.info { color: var(--pf-info); background: var(--pf-info-bg); }
+.muted { color: var(--pf-muted); }
 table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); }
-th { color: var(--muted); font-weight: 600; font-size: 12px; }
+th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--pf-line); }
+th { color: var(--pf-muted); font-weight: 600; font-size: 12px; }
 td.status span { display: inline-block; padding: 0 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
-.note { color: var(--bad); font-size: 12px; }
+.note { color: var(--pf-bad); font-size: 12px; }
 </style>
 </head>
 <body>
