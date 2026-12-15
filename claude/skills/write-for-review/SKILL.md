@@ -86,7 +86,14 @@ Clean Code basics (naming, small functions, no comments, SOLID) are in the `clea
 ### Tests
 
 58. **NEVER** merge a new public method, handler, component, service, pipe or directive without a test; modifying untested code means at minimum testing the new behaviour.
-59. Three paths per changed behaviour: happy path, the error path you introduced, and each boundary you crossed (DB, cache, real-time channel, HTTP, storage, frontend↔backend endpoint pair).
+59. Test the cases that probably break, not every input. Per changed behaviour: the happy path, the error path you introduced, and each boundary you crossed (DB, cache, real-time channel, HTTP, storage, frontend↔backend endpoint pair). Then, only where the change has one:
+    - **A collaborator that throws.** Your code calls a sink, exporter, cache, handler or callback and must survive its failure: a test with a fake that throws, asserting what is released, logged or retried.
+    - **Every branch of a filter, sanitiser, redactor or parser**, plus the input shapes it exists for: empty, missing separator, everything matched. Redaction and allow/deny lists most of all; an untested branch there leaks data.
+    - **Each variant of a sibling pair**: sync and async, success and failure, both hosts or both DI containers. A test for one quadrant does not cover the others.
+    - **State that outlives one call**: a once-only latch or warning, a retry after a failed start, a rule or option registered after setup, the order of two steps in a pipeline when the order decides the result.
+    - **Misconfiguration a consumer can make**: the setup call missing or done in the wrong order gives a named error, not `Sequence contains no elements`.
+
+    Not needed: a getter, pass-through wiring, a state the types or the caller already prevent, a second test for a path already covered.
 60. Assert behaviour, not invocation — the saved entity's fields and the emitted payload, not `Verify(x => x.Save(It.IsAny<T>()))`; the test name matches what the code actually returns; frozen mock expectations are updated after a refactor.
 
 ### Feature flags & PR hygiene
