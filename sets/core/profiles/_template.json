@@ -31,6 +31,7 @@
   "sensitivePaths": ["auth", "secret", "crypto", "token", "password", "migration", "sql", "payment"],
   "prReviewers": { "_note": "Per repo: GitHub logins or team slugs to request at land, e.g. \".\": [\"alice\", \"org/team\"]" },
   "autoMerge": { "_note": "Per repo: true lets the flow turn on auto-merge after your ready. Default false." },
+  "resolveThreads": "agent",
   "validationSlots": [
     {
       "name": "local",

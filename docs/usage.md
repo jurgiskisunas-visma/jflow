@@ -86,8 +86,16 @@ flowchart LR
     - the shortcuts the change takes on (`jplan debt`)
 
     Answer ready, more work, or drop.
-11. **Land.** The flow watches CI with `jplan pr`. It merges the base in when the branch is behind (never a rebase) and fixes real CI findings. It asks your reviewers and marks the PR ready. The hook asks you before `gh pr ready`, before adding reviewers and before merge.
-12. **Close.** `jplan reconcile apply`, run daily by the Mayor, closes a task once its PRs merged.
+11. **Follow-up.** From the draft PR on, the flow watches the PR until it is merged. On every check result, review, comment, or message from you, it runs the `followup` card and the `jflow-followup` Workflow:
+    1. `jplan feedback <key>` lists every unresolved thread, every review with text and every comment not yet dealt with.
+    2. Each item is judged against the code and `decisions.md`, and gets one of six outcomes: fix, answer, decline (citing a decision), defer (with a ticket draft), noise, or a question for you.
+    3. Fixes go through the implementer, verify and a light review of the fix.
+    4. The flow pushes, then drafts one reply per item. You say yes once to post them all.
+    5. Each item gets a line in `feedback.md`.
+
+    In T3 a page shows the checks and every item with its status, from `jplan feedback <key> html=<path>`.
+12. **Land.** The flow merges the base in when the branch is behind (never a rebase). It asks your reviewers and marks the PR ready. The hook asks you before `gh pr ready` and before adding reviewers. It blocks `gh pr merge` while `jplan feedback` lists open items. Only `JFLOW_FORCE_MERGE="<reason>"`, after your yes, gets past it, and you still see the items being ignored.
+13. **Close.** `jplan reconcile apply`, run daily by the Mayor, closes a task once its PRs merged.
 
 ## Investigate a question
 
