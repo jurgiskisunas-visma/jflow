@@ -383,9 +383,10 @@ func linkSession(root string, t task) {
 	if cwd, err := os.Getwd(); err == nil && underDir(cwd, mayorDir(root)) {
 		return
 	}
-	addUnique(t.m, "sessions", session)
+	// Last entry = current owner; the follow-up gate acts only for the owner.
+	promote(t.m, "sessions", session)
 	if thread := os.Getenv("T3CODE_THREAD_ID"); thread != "" {
-		addUnique(t.m, "threads", thread)
+		promote(t.m, "threads", thread)
 	}
 }
 

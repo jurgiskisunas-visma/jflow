@@ -44,6 +44,8 @@ const usage = `jplan - task ledger
   jplan feedback <key|pr-url> [json=1] [html=<path>]
                                                     open review threads, reviews and comments not closed in feedback.md;
                                                     exit 0 only when none are open (the merge gate)
+  jplan followup-gate                               hook (Stop, PreToolUse/PostToolUse on the PR watch tools): the owner thread
+                                                    watches an open task PR until merged and acts on new open feedback
   jplan consumers <key>                             public names on removed or changed lines, git grep -w on origin/HEAD of
                                                     every profile repo; writes evidence/consumers.md
   jplan debt <key>                                  shortcut:, ponytail: and PROTOTYPE: comments the branch adds;
@@ -180,6 +182,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdInbox(root, pos, kv, out)
 	case "hook":
 		return cmdHook(root, hookInput, out)
+	case "followup-gate":
+		return cmdFollowupGate(root, hookInput, out)
 	case "usage":
 		return cmdUsage(root, out)
 	case "card":

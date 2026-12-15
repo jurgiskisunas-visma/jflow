@@ -6,7 +6,11 @@ With `prGuidelines` in the profile: go through every point that applies to this 
 
 **Evidence gate.** As in SKILL.md. Wait for the human.
 
-**Watch from the draft on.** As soon as the draft PR exists, start the session's PR watch until the PR is merged (T3: `watch_pull_request` with `until:"merged"`). Never stop it because checks went green or the PR was approved. It stops only when the PR is merged or closed, or when the human says stop. Every wake, and every message from the owner while the PR is open, runs `cards/followup.md`. Feedback on a draft is handled the same way as feedback on a ready PR.
+**Watch from the draft on.** As soon as the draft PR exists, start the session's PR watch until the PR is merged (T3: `watch_pull_request` with `until:"merged"`). Never stop it because checks went green or the PR was approved. It stops only when the PR is merged or closed, or when the human says stop. Every wake, and every message from the owner while the PR is open, runs `cards/followup.md`. Feedback on a draft is handled the same way as feedback on a ready PR. The `jplan followup-gate` hook enforces this:
+- The turn cannot end while the task's open PR has no watch with `until:"merged"`.
+- It cannot end once while there is open feedback the session has not seen yet.
+- A watch that would end before the merge is denied.
+- An unwatch asks the owner.
 
 **Land**, after the human's ready. You own the PR until it is merged:
 
