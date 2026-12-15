@@ -102,7 +102,7 @@
   - `@('deny','Bash','gh pr merge 202 --merge','1|OPEN review R1 by mihai')`
   - `@('ask','Bash','JFLOW_FORCE_MERGE="owner accepts" gh pr merge 202','1|OPEN review R1')`, where the ask reason contains `FORCE MERGE`
   - `@('ask','Bash','gh pr merge 202 --squash','0|feedback clear')`
-  - `@('ask','Bash','gh pr merge 202 --auto','err|jplan not found')`
+  - `@('ask','Bash','gh pr merge 202 --auto','err|binary missing')`
   - The existing `gh pr merge 123 --squash` case gets the stub `0|feedback clear`.
 - [ ] **Step 2:** Run `pwsh -NoProfile -File claude/hooks/tests/user-guard.tests.ps1`. Expect the new deny and force cases to FAIL.
 - [ ] **Step 3: Implement.**

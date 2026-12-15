@@ -54,7 +54,7 @@ const usage = `jplan - task ledger
   jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
   jplan usage                                       hook entry point (Stop, UserPromptSubmit): token use per task, hand-off notice
   jplan card                                        hook entry point (SessionStart compact): ledger line, status, next, stage and its card
-                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|evidence|land|close|investigate|prototype
+                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|followup|evidence|land|close|investigate|prototype
   jplan mine [days=7]                               read-only: tool calls in Claude Code transcripts that failed, then worked within 3 calls
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
   jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily|jobs

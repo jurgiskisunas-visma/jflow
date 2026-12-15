@@ -47,7 +47,7 @@ $cases = @(
     @('ask',   'Bash', 'JFLOW_FORCE_MERGE="owner accepts" gh pr merge 202', '1|  OPEN review R1'),
     @('ask',   'PowerShell', '$env:JFLOW_FORCE_MERGE="owner accepts"; gh pr merge 202', '1|  OPEN review R1'),
     @('ask',   'Bash', 'gh pr merge 202 --squash', '0|feedback clear'),
-    @('ask',   'Bash', 'gh pr merge 202 --auto', 'err|jplan not found'),
+    @('ask',   'Bash', 'gh pr merge 202 --auto', 'err|binary missing'),
     @('ask',   'Bash', 'gh pr ready https://github.com/o/r/pull/5'),
     @('ask',   'Bash', 'gh pr edit 5 --add-reviewer alice'),
     @('ask',   'Bash', "gh pr edit 5 \`n  --add-reviewer alice"),
