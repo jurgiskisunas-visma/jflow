@@ -148,8 +148,9 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       JSON.stringify(usable.map(u => ({ role: u.r.role, findings: u.rep.findings })), null, 1),
       `Merge duplicates. Confirm each finding on the actual lines. Keep only behaviour, correctness, security, real test gaps and rollout; dismiss code preference, findings without a concrete failing case, and anything already dismissed:`,
       JSON.stringify(dismissed),
-      `Also judge the approach against the decisions in ${taskDir}/plan.md: what was built is judged, not only whether it matches the plan.`,
+      `Also judge the approach against ${taskDir}/plan.md and ${taskDir}/decisions.md: what was built is judged, not only whether it matches the plan.`,
       `Append this round to ${taskDir}/evidence/review-findings.md (kept with file:line and failing case, dismissed with reason).`,
+      `A dismissal that a PR reviewer could raise again (a trade-off, not a false alarm) also goes to ${taskDir}/decisions.md as "## D<n> <title>" with Decision, Why, Rejected, By: review, Date, so a later PR reply can cite it.`,
     ].join('\n\n'),
     { label: `coordinate r${round}`, phase: 'Coordinate', schema: COORD },
   )
