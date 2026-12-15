@@ -30,9 +30,10 @@ Change this file only from `correction` events recorded at the review gate, and 
 13. **Would the test fail if the code were wrong?** `It.IsAny` on the id that matters, `Times.AtLeastOnce` already satisfied by an earlier call, an assert on `IsFailure` only, so any earlier guard also passes it. Name the one-line mutation that the test would not catch.
 14. **Tests outside the CI filter.** An integration or end-to-end project that calls the changed endpoint with data the new rule rejects, and is not in the solution filter CI builds.
 15. **Rendered, not only computed.** A frontend spec that checks a signal or a method and never the DOM, for a change whose point is what the user sees.
+16. **The probable case with no test.** A collaborator that throws, an untested branch of a filter or redactor, the async half of a sync/async pair, a latch or a late registration, a misconfiguration with a cryptic error (`write-for-review` rule 59). Name the input and what breaks unseen; skip cases the types or caller already prevent.
 
 ## UI
 
-16. **The other states.** Loading, empty, failed, zero rows, narrow viewport or 150% zoom. An `@else` that belongs to a different `@if` than it looks.
-17. **Older issue on touched lines.** A defect that was already on the base branch, on lines the PR changes or right next to them, that the user will still see after this PR. Report it as `Older issue:`; it is the author's call.
-18. **A visible change that the description does not mention.** Padding, position, wording, an option that appears. Ask whether it is intended.
+17. **The other states.** Loading, empty, failed, zero rows, narrow viewport or 150% zoom. An `@else` that belongs to a different `@if` than it looks.
+18. **Older issue on touched lines.** A defect that was already on the base branch, on lines the PR changes or right next to them, that the user will still see after this PR. Report it as `Older issue:`; it is the author's call.
+19. **A visible change that the description does not mention.** Padding, position, wording, an option that appears. Ask whether it is intended.

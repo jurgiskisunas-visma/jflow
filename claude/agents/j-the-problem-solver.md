@@ -122,7 +122,9 @@ The tempting wrong turns and why they are wrong.
 Each edge case with its decided handling. Each accepted risk with the reason.
 
 ## Testing
-What must be proven and at which level, failure paths included. Browser steps are
+What must be proven and at which level, failure paths included. Per new or changed
+unit, the `write-for-review` rule 59 cases that apply, one line each (`<unit>: <case> - <test>`);
+a unit where none apply says so. Browser steps are
 written for the local build: localhost route, test company, click path, what fixed
 looks like, what still broken looks like.
 
