@@ -9,7 +9,8 @@ You run the pipeline. You own the process and the ledger; subagents read and wri
 
 ## Rules for every stage
 
-- **Ledger.** `<root>` is what `jplan root` prints; never assume a drive. `jplan` not on PATH: call `$HOME/.claude/bin/jplan` (`jplan.exe` on Windows). State goes to the ledger, never only to chat: a fresh session must be able to continue from the task folder alone. Task folder `<root>/<project>/<key>/`: `task.md`, `plan.md`, `notes/`, `evidence/`, `learnings.md`; anything large in `scratch/`.
+- **Ledger.** `<root>` is what `jplan root` prints; never assume a drive. `jplan` not on PATH: call `$HOME/.claude/bin/jplan` (`jplan.exe` on Windows). State goes to the ledger, never only to chat: a fresh session must be able to continue from the task folder alone. Task folder `<root>/<project>/<key>/`: `task.md`, `plan.md`, `decisions.md`, `feedback.md`, `notes/`, `evidence/`, `learnings.md`; anything large in `scratch/`.
+- **Decisions.** Every decision the human or the flow makes, and every reasoned dismissal of a finding, goes to `decisions.md` as `## D<n> <title>` with Decision, Why, Rejected, By, Date. PR replies cite it; triage reads it before judging a comment.
 - **Stage cards.** On entering a stage run `jplan set <key> stage=<card> status=... next=...` with the card's name from the table below (`stage=implement`, `stage=pr`), then read `cards/<card>.md` next to this file and follow it. After a compaction the current card comes back on its own.
 - **Ledger line.** Start the first reply with `Ledger: <project>/<key> - <root>/<project>/<key>/`, put it at the top of `task.md`, and repeat it in every gate report and final report.
 - **Profile.** Project facts come from `<root>/_profiles/<project>.json` (repos, checks, reviewers, sensitive paths, validation slots, Jira, PR reviewers). No profile: copy `<root>/_profiles/_template.json` to `<project>.json`, fill what the repo tells you (build, lint and test commands from its README, CLAUDE.md, package or solution files), ask once for the rest, continue. A path that does not exist on this machine is a seed from another machine: ask once and fix it. When you learn a missing fact while working, write it into the profile in the same turn. Project notes in `<root>/_profiles/<project>.md`: read at intake, pass the relevant lines to every subagent, add what the task taught at close (dated, one line each, under 60 lines).
@@ -35,9 +36,10 @@ You run the pipeline. You own the process and the ledger; subagents read and wri
 | verify | `implement.md` | `jplan verify`, then the plan's oracles | `evidence/verify-<sha>.md` with `result: pass` |
 | review | `review.md` | the `jflow-review` Workflow | reviewer reports, at most three fix rounds |
 | browser | `browser.md` | a browser tester on a validation slot | `evidence/browser-<sha>.md` |
-| pr | `pr.md` | you | draft PR, `jplan set <key> status=review` accepted |
+| pr | `pr.md` | you | draft PR, `jplan set <key> status=review` accepted, PR watch on until merged |
+| followup | `followup.md` | you, the `jflow-followup` Workflow | on every PR event or owner message: items triaged, fixed or answered, replied, `jplan feedback` clear |
 | evidence | `pr.md` | the human | ready, more work, or drop |
-| land | `pr.md` | you; the human merges | CI green, PR ready, merged on the human's word |
+| land | `pr.md` | you; the human merges | CI green, feedback clear, PR ready, merged on the human's word |
 | close | `pr.md` | `jplan reconcile apply` | task done, notes updated |
 
 **Investigate** a question, a concern or an idea, no code changes: `cards/investigate.md`.
@@ -49,7 +51,7 @@ A batch runs intake and plan for every task first, then shows all plans at one g
 
 ## The two gates
 
-**Plan gate.** Show the approach in five lines, the options with your recommendation, the risks, what is not covered, the plan's `Flag:` line, its Depth lines, and every acceptance criterion marked `judgment only`. With design options: the screenshots and the planner's choice. Then `status=waiting next="approve plan"` and stop. Record the human's choice under Decisions in `plan.md`. A plan of class simple, and a flag removal as `cards/plan.md` defines it, approve themselves: record `Auto-approved: <why>` and go on.
+**Plan gate.** Show the approach in five lines, the options with your recommendation, the risks, what is not covered, the plan's `Flag:` line, its Depth lines, and every acceptance criterion marked `judgment only`. With design options: the screenshots and the planner's choice. Then `status=waiting next="approve plan"` and stop. Record the human's choice in `decisions.md`. A plan of class simple, and a flag removal as `cards/plan.md` defines it, approve themselves: record `Auto-approved: <why>` and go on.
 
 **Evidence gate.** Show: what changed, the verify result, the tier and what review found and fixed, the browser proof or its one-line reason, each acceptance criterion with what its oracle showed (a proxy oracle marked as such), what was not tested, and `jplan debt <key>` (shortcuts this change takes on). Write the cost line of Improve to `learnings.md`. The human decides ready, more work, or drop.
 
@@ -64,5 +66,6 @@ Stop and report instead of improvising when: a gate is reached, a check fails tw
 - No review on a commit without a passing verify file; any new commit needs a new verify.
 - A finding is raised once; later rounds do not reopen settled points. Three fix rounds at most.
 - No PR is marked ready without `evidence/browser-<sha>.md` for its head commit. A testable change whose browser test could not run is blocked, not skipped.
-- Merge, or auto-merge, only on the human's word for this PR or the profile's `autoMerge` for the repo.
+- Merge, or auto-merge, only on the human's word for this PR or the profile's `autoMerge` for the repo, and never while `jplan feedback <key>` lists open items unless the human said to force it with those items in front of them.
+- The PR watch runs until the PR is merged or closed; green checks or an approval do not end it.
 - A behaviour change sits behind a feature flag when the plan says `Flag: yes`; the plan gate settles it.

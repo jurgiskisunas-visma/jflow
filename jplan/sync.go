@@ -222,7 +222,7 @@ func (r *syncRun) run() error {
 	for _, e := range r.t3Entries() {
 		r.applyConditions(e.name, r.t3Conditions(e))
 	}
-	r.applyConditions("ledger", r.stalledConditions())
+	r.applyConditions("ledger", append(r.stalledConditions(), feedbackConditions(r.tasks)...))
 	r.applyConditions("sources", r.sourceConditions())
 	r.prune()
 

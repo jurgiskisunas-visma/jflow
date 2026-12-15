@@ -96,7 +96,46 @@ if ($cmd -match '(?i)\b(sqlcmd|Invoke-Sqlcmd)\b') {
 # 3a. GitHub posts. Wrong-session and over-broad prompts already posted approvals and comments.
 $short = if ($cmd.Length -gt 200) { $cmd.Substring(0, 200) + '...' } else { $cmd }
 
-if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|merge|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
+# 3c. Merge gate. TAC-119 #202 merged while notes in the approving review were unread: a merge needs the feedback ledger clear.
+#     Returns @(exitCode, text); exitCode 'err' when the check could not run.
+function Get-MergeFeedback([string]$command, [string]$cwd) {
+    if ($env:JFLOW_FEEDBACK_STUB) { $parts = $env:JFLOW_FEEDBACK_STUB -split '\|', 2; return , @($parts[0], $parts[1]) }
+    try {
+        $url = [regex]::Match($command, 'https://github\.com/[^/\s"'']+/[^/\s"'']+/pull/\d+').Value
+        if (-not $url) {
+            $m = [regex]::Match($command, '(?i)\bpr\s+merge\s+(\d+)')
+            if (-not $m.Success) { return , @('err', 'no PR number or URL in the merge command') }
+            $repo = [regex]::Match($command, '(?:--repo|-R)[\s=]+["'']?([^\s"'']+)').Groups[1].Value
+            $ghArgs = @('pr', 'view', $m.Groups[1].Value, '--json', 'url', '-q', '.url') + $(if ($repo) { @('--repo', $repo) } else { @() })
+            $url = if ($cwd -and (Test-Path $cwd)) { Push-Location $cwd; try { (& gh @ghArgs 2>$null) } finally { Pop-Location } } else { (& gh @ghArgs 2>$null) }
+            if ($LASTEXITCODE -ne 0 -or -not $url) { return , @('err', 'gh could not resolve the PR URL') }
+        }
+        $jplan = (Get-Command jplan -ErrorAction SilentlyContinue).Source
+        if (-not $jplan) { $jplan = Join-Path $HOME ".claude/bin/$($IsWindows ? 'jplan.exe' : 'jplan')" }
+        if (-not (Test-Path $jplan)) { return , @('err', 'jplan not found') }
+        $text = (& $jplan feedback "$url".Trim() 2>&1 | Out-String)
+        $code = if ($LASTEXITCODE -in 0, 1) { "$LASTEXITCODE" } else { 'err' }
+        return , @($code, $text)
+    }
+    catch { return , @('err', $_.Exception.Message) }
+}
+
+if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+merge\b') {
+    $result = Get-MergeFeedback $cmd ([string]$payload.cwd)
+    $code, $text = [string]$result[0], [string]$result[1]
+    $lines = (@("$text" -split "\r?\n" | Where-Object { $_.Trim() }) | Select-Object -First 15) -join "`n"
+    $forced = $cmd -match 'JFLOW_FORCE_MERGE\s*='
+    switch ($code) {
+        '0' { Ask "gh pr merge, feedback clear [$short]" }
+        '1' {
+            if ($forced) { Ask "FORCE MERGE ignoring open feedback:`n$lines`n[$short]" }
+            Deny "BLOCKED: open PR feedback (merge gate).`n$lines`nAddress it (jflow follow-up card), or get the owner's explicit yes to ignore these items and prefix the command with JFLOW_FORCE_MERGE=`"<reason>`"."
+        }
+        default { Ask "gh pr merge, feedback check failed: $lines [$short]" }
+    }
+}
+
+if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
 if ($cmd -match '(?is)\bgh(?:\.exe)?\s+pr\s+edit\b.*?--(add|remove)-(reviewer|assignee)') { Ask "gh pr edit reviewers or assignees [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "gh issue $($Matches[1]) [$short]" }
 

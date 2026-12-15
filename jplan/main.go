@@ -41,6 +41,11 @@ const usage = `jplan - task ledger
                                                     stored in task.json; set tier= below it needs force="reason"
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
+  jplan feedback <key|pr-url> [json=1] [html=<path>]
+                                                    open review threads, reviews and comments not closed in feedback.md;
+                                                    exit 0 only when none are open (the merge gate)
+  jplan followup-gate                               hook (Stop, PreToolUse/PostToolUse on the PR watch tools): the owner thread
+                                                    watches an open task PR until merged and acts on new open feedback
   jplan consumers <key>                             public names on removed or changed lines, git grep -w on origin/HEAD of
                                                     every profile repo; writes evidence/consumers.md
   jplan debt <key>                                  shortcut:, ponytail: and PROTOTYPE: comments the branch adds;
@@ -51,7 +56,7 @@ const usage = `jplan - task ledger
   jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
   jplan usage                                       hook entry point (Stop, UserPromptSubmit): token use per task, hand-off notice
   jplan card                                        hook entry point (SessionStart compact): ledger line, status, next, stage and its card
-                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|evidence|land|close|investigate|prototype
+                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|followup|evidence|land|close|investigate|prototype
   jplan mine [days=7]                               read-only: tool calls in Claude Code transcripts that failed, then worked within 3 calls
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
   jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily|jobs
@@ -164,6 +169,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdTier(root, pos, out)
 	case "pr":
 		return cmdPR(root, pos, out)
+	case "feedback":
+		return cmdFeedback(root, pos, kv, out)
 	case "consumers":
 		return cmdConsumers(root, pos, out)
 	case "debt":
@@ -175,6 +182,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdInbox(root, pos, kv, out)
 	case "hook":
 		return cmdHook(root, hookInput, out)
+	case "followup-gate":
+		return cmdFollowupGate(root, hookInput, out)
 	case "usage":
 		return cmdUsage(root, out)
 	case "card":
@@ -362,8 +371,10 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 		return err
 	}
 	seed := map[string]string{
-		"task.md": fmt.Sprintf("# %s\n\n## What\n\n## Why\n\n## Source\n\n## Done when\n", t.s("title")),
-		"plan.md": "# Plan\n\n## Progress\n\n## Decisions\n\n## Surprises\n\n## Outcome\n",
+		"task.md":      fmt.Sprintf("# %s\n\n## What\n\n## Why\n\n## Source\n\n## Done when\n", t.s("title")),
+		"plan.md":      "# Plan\n\n## Progress\n\n## Decisions\n\n## Surprises\n\n## Outcome\n",
+		"decisions.md": "# Decisions\n\nOne entry per decision: ## D<n> <title>, then Decision, Why, Rejected, By (human|planner|review|triage), Date.\n",
+		"feedback.md":  "# Feedback\n\nOne line per PR feedback item: - <nodeId> <fixed|answered|declined|deferred|noise> <evidence>. Every disposition but noise carries the reply URL.\n",
 	}
 	for name, body := range seed {
 		path := filepath.Join(dir, name)

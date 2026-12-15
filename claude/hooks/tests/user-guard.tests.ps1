@@ -41,7 +41,13 @@ $cases = @(
     @('allow', 'Bash', 'sqlcmd -S localhost -Q "select 1"'),
     @('ask',   'Bash', 'gh pr review 123 --approve'),
     @('ask',   'Bash', 'gh pr comment 123 --body "x"'),
-    @('ask',   'PowerShell', 'gh pr merge 123 --squash'),
+    @('ask',   'PowerShell', 'gh pr merge 123 --squash', '0|feedback clear'),
+    @('deny',  'Bash', 'gh pr merge 202 --merge', '1|  OPEN review R1 by mihai'),
+    @('deny',  'Bash', 'gh pr merge https://github.com/o/r/pull/202 --auto --squash', '1|  OPEN thread T1 by raul'),
+    @('ask',   'Bash', 'JFLOW_FORCE_MERGE="owner accepts" gh pr merge 202', '1|  OPEN review R1'),
+    @('ask',   'PowerShell', '$env:JFLOW_FORCE_MERGE="owner accepts"; gh pr merge 202', '1|  OPEN review R1'),
+    @('ask',   'Bash', 'gh pr merge 202 --squash', '0|feedback clear'),
+    @('ask',   'Bash', 'gh pr merge 202 --auto', 'err|binary missing'),
     @('ask',   'Bash', 'gh pr ready https://github.com/o/r/pull/5'),
     @('ask',   'Bash', 'gh pr edit 5 --add-reviewer alice'),
     @('ask',   'Bash', "gh pr edit 5 \`n  --add-reviewer alice"),
@@ -91,10 +97,19 @@ $cases = @(
 
 $failed = 0
 foreach ($c in $cases) {
-    $expected, $tool, $command = $c
+    $expected, $tool, $command, $stub = $c
     $payload = @{ tool_name = $tool; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
-    $out = $payload | pwsh -NoProfile -File $Script 2>$null
+    $env:JFLOW_FEEDBACK_STUB = $stub
+    $errFile = New-TemporaryFile
+    $out = $payload | pwsh -NoProfile -File $Script 2>$errFile
     $code = $LASTEXITCODE
+    $err = Get-Content $errFile -Raw
+    Remove-Item $errFile
+    $env:JFLOW_FEEDBACK_STUB = $null
+    # A merge gate verdict must show the open items, or the human says yes blind.
+    $items = if ($stub -match '^1\|') { [regex]::Escape(($stub -split '\|', 2)[1].Trim()) }
+    if ($items -and $code -eq 2 -and "$err" -notmatch $items) { $code = 99 }
+    if ($items -and $command -match 'FORCE_MERGE' -and "$out" -notmatch "FORCE MERGE.*$items") { $out = '' }
     $actual = if ($code -eq 2) { 'deny' } elseif ("$out" -match '"permissionDecision":"ask"') { 'ask' } elseif ($code -eq 0) { 'allow' } else { "exit $code" }
     $label = if ($command) { "$tool :: $command" } else { $tool }
     if ($actual -eq $expected) { "ok    $expected  $label" } else { $failed++; "FAIL  expected $expected got $actual  $label" }
