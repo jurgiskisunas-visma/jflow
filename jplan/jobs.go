@@ -23,7 +23,7 @@ var (
 	jobName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 	jobPrompt  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}\.md$`)
 	jobChecks  = map[string][]string{"az": {"az", "account", "get-access-token"}, "docker": {"docker", "info"}}
-	jobPrompts = []string{"jobs/flag-rollout.md", "jobs/audit.md"}
+	jobPrompts = []string{"jobs/flag-rollout.md", "jobs/audit.md", "jobs/ai-radar.md"}
 	plainRepo  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 

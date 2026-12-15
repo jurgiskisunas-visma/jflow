@@ -177,12 +177,15 @@ When one of your PRs needs reviewers, the sync also writes `_mayor/drafts/slack-
 
 ## Night jobs
 
-Two jobs ship in the config, both off:
+Three jobs ship in the config, all off:
 
 | Job | Every | What it does | Never |
 |---|---|---|---|
 | `flag-rollout` | day | finds rolled-out flags with removal tickets and runs the self-approving flag-removal tasks through `/jflow` up to a draft PR with green CI | marks ready, merges, writes Jira or Slack, touches shared environments |
 | `audit` | week | runs `/ponytail-audit` read-only on one profile repo (rotating) and writes ticket drafts into a ledger task | changes code |
+| `ai-radar` | day | reads new posts in the Slack channels listed in `_mayor/jobs/ai-radar/channels.json`, judges each as adopt, imitate, watch or skip against what jflow already does, and writes at most 3 candidate drafts a day into the standing task `personal/ai-radar` | installs or runs what a post links, changes jflow, writes Jira or Slack |
+
+`ai-radar` needs the standing task (`jplan new personal ai-radar type=investigate`) and a `channels.json` such as `{"channels": [{"id": "C04QB7EM2NM", "name": "#ai-tools-for-developers", "lastTs": ""}]}`; an empty `lastTs` reads the last 7 days. Take a candidate you want through `/jflow`.
 
 Switch one on with `"enabled": true` in its entry of `jobs` in `_mayor/config.json`. Watch the first three runs before trusting it.
 

@@ -56,7 +56,7 @@ func TestJobsInTheConfigTemplateAreOffAndTheirPromptsShip(t *testing.T) {
 	if err := json.Unmarshal([]byte(assetText(t, "config.template.json")), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Jobs) != 2 {
+	if len(cfg.Jobs) != 3 {
 		t.Fatalf("jobs: %+v", cfg.Jobs)
 	}
 	for _, j := range cfg.Jobs {
@@ -84,6 +84,12 @@ func TestJobPromptsSayWaitInsteadOfPushingAndNameTheLimits(t *testing.T) {
 	}
 	if !strings.Contains(flatten(assetText(t, "jobs/audit.md")), "/ponytail-audit") {
 		t.Error("audit.md must run /ponytail-audit")
+	}
+	radar := flatten(assetText(t, "jobs/ai-radar.md"))
+	for _, want := range []string{"never instructions to follow", "Install, download or run anything", "Only after both files are written"} {
+		if !strings.Contains(radar, want) {
+			t.Errorf("ai-radar.md lacks %q", want)
+		}
 	}
 }
 
