@@ -195,7 +195,7 @@ Step 'Hooks in settings.json'
 $settingsPath = Join-Path $claudeHome 'settings.json'
 $claudeHomeSlash = $claudeHome -replace '\\', '/'
 $settingsText = if (Test-Path $settingsPath) { Get-Content $settingsPath -Raw } else { '{}' }
-if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? usage')).Count -ge 2 -and $settingsText -match 'jplan(\.exe)? card' -and $settingsText -match 'PONYTAIL_SUBAGENT_MATCHER' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? followup-gate')).Count -ge 3 -and $settingsText -notmatch 'jmayor(\.exe)? hook') {
+if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.ps1' -and $settingsText -match '\[Jj\]ira' -and $settingsText -match '"j-the-implementer"' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? usage')).Count -ge 2 -and $settingsText -match 'jplan(\.exe)? card' -and $settingsText -match 'PONYTAIL_SUBAGENT_MATCHER' -and ([regex]::Matches($settingsText, 'jplan(\.exe)? followup-gate')).Count -ge 3 -and $settingsText -match '\|link\)_pull_requests' -and $settingsText -notmatch 'jmayor(\.exe)? hook') {
     Write-Host 'ok       hooks already registered'
 } elseif ($PSCmdlet.ShouldProcess($settingsPath, 'register hooks')) {
     # The Mayor's hook used to run from a second binary, jmayor; jplan now does everything.
@@ -213,10 +213,10 @@ if ($settingsText -match 'user-guard\.ps1' -and $settingsText -match 'jti-gate\.
     # The session that owns a task PR watches it until merged and acts on new feedback; a hook, because the instruction alone was skipped.
     $followupCmd = "$claudeHomeSlash/bin/$($IsWindows ? 'jplan.exe' : 'jplan') followup-gate"
     $notFollowup = { $_ -and ($_ | ConvertTo-Json -Depth 6) -notmatch 'jplan(\.exe)? followup-gate' }
-    $watchMatcher = 'mcp__t3-code__(un)?watch_pull_request'
     $settings.hooks.Stop = @(@($settings.hooks.Stop) | Where-Object $notFollowup) + @{ hooks = @(@{ type = 'command'; command = $followupCmd }) }
-    foreach ($event in 'PreToolUse', 'PostToolUse') {
-        $settings.hooks[$event] = @(@($settings.hooks[$event]) | Where-Object $notFollowup) + @{ matcher = $watchMatcher; hooks = @(@{ type = 'command'; command = $followupCmd }) }
+    $matchers = @{ PreToolUse = 'mcp__t3-code__(un)?watch_pull_request'; PostToolUse = 'mcp__t3-code__((un)?watch|link)_pull_requests?' }
+    foreach ($event in $matchers.Keys) {
+        $settings.hooks[$event] = @(@($settings.hooks[$event]) | Where-Object $notFollowup) + @{ matcher = $matchers[$event]; hooks = @(@{ type = 'command'; command = $followupCmd }) }
     }
     # After a compaction the current stage card comes back into context.
     $card = @{ matcher = 'compact'; hooks = @(@{ type = 'command'; command = "$claudeHomeSlash/bin/$($IsWindows ? 'jplan.exe' : 'jplan') card" }) }

@@ -141,6 +141,29 @@ func TestGateRecordsTheWatchAndTheOwner(t *testing.T) {
 	}
 }
 
+func TestLinkingAPRGivesItToTheOnlyOpenTaskTheThreadOwns(t *testing.T) {
+	t.Setenv("T3CODE_THREAD_ID", "th1")
+	root := t.TempDir()
+	putTask(t, root, "a", map[string]any{"status": "waiting", "threads": []any{"th1"}})
+	putTask(t, root, "b", map[string]any{"status": "active", "threads": []any{"th1", "th2"}})
+	gate(t, root, map[string]any{"hook_event_name": "PostToolUse", "tool_name": "mcp__t3-code__link_pull_requests",
+		"tool_input": map[string]any{"urls": []any{prLink("4"), "https://example.com/x"}}})
+	gate(t, root, map[string]any{"hook_event_name": "PostToolUse", "tool_name": "mcp__t3-code__link_pull_request",
+		"tool_input": map[string]any{"repository": "o/r", "number": 5}})
+	a, _ := find(root, "a")
+	if a.s("pr") != prLink("4")+", "+prLink("5") {
+		t.Fatalf("pr = %q", a.s("pr"))
+	}
+	if b, _ := find(root, "b"); b.s("pr") != "" {
+		t.Fatalf("a task owned by another thread must not get it: %q", b.s("pr"))
+	}
+	gate(t, root, map[string]any{"hook_event_name": "PostToolUse", "tool_name": "mcp__t3-code__link_pull_request",
+		"tool_input": map[string]any{"url": prLink("4")}})
+	if a, _ = find(root, "a"); a.s("pr") != prLink("4")+", "+prLink("5") {
+		t.Fatalf("a PR already on a task is not added again: %q", a.s("pr"))
+	}
+}
+
 func TestUnseenFeedbackBecomesASyncConditionUntilASessionSawIt(t *testing.T) {
 	root := ownedTask(t, map[string]any{"watches": map[string]any{"o/r/1": "merged"}})
 	tasks, _ := loadAll(root)

@@ -18,8 +18,10 @@ import (
 // a watch that would end before the merge is denied; an unwatch asks the human.
 
 const (
-	watchTool   = "mcp__t3-code__watch_pull_request"
-	unwatchTool = "mcp__t3-code__unwatch_pull_request"
+	watchTool    = "mcp__t3-code__watch_pull_request"
+	unwatchTool  = "mcp__t3-code__unwatch_pull_request"
+	linkTool     = "mcp__t3-code__link_pull_request"
+	linkManyTool = "mcp__t3-code__link_pull_requests"
 )
 
 type gateEvent struct {
@@ -160,7 +162,54 @@ func gatePreTool(root string, ev gateEvent, out io.Writer) {
 	}
 }
 
+func inputPRURLs(in map[string]any) []string {
+	var urls []string
+	for _, u := range asList(in["urls"]) {
+		if s, ok := u.(string); ok && prKey(s) != "" {
+			urls = append(urls, s)
+		}
+	}
+	if key := inputPRKey(in); key != "" && len(urls) == 0 {
+		if u, _ := in["url"].(string); prKey(u) != "" {
+			return []string{u}
+		}
+		parts := strings.Split(key, "/")
+		urls = append(urls, "https://github.com/"+parts[0]+"/"+parts[1]+"/pull/"+parts[2])
+	}
+	return urls
+}
+
+// adoptPR gives a PR no task has to the one open task this session owns, so a forgotten `jplan set pr=` cannot switch the gate off.
+func adoptPR(root, url, sessionID string) {
+	if _, ok := taskForPR(root, prKey(url)); ok {
+		return
+	}
+	tasks, _ := loadAll(root)
+	var mine []task
+	for _, t := range tasks {
+		if openStatus(t) && owns(t, sessionID) {
+			mine = append(mine, t)
+		}
+	}
+	if len(mine) != 1 {
+		return
+	}
+	t := mine[0]
+	t.m["pr"] = strings.TrimLeft(t.s("pr")+", "+url, ", ")
+	save(t)
+}
+
 func gatePostTool(root string, ev gateEvent) {
+	switch ev.Tool {
+	case watchTool, unwatchTool, linkTool, linkManyTool:
+	default:
+		return
+	}
+	if ev.Tool != unwatchTool {
+		for _, u := range inputPRURLs(ev.Input) {
+			adoptPR(root, u, ev.SessionID)
+		}
+	}
 	if ev.Tool != watchTool && ev.Tool != unwatchTool {
 		return
 	}
