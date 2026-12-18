@@ -1,9 +1,9 @@
 export const meta = {
   name: 'jflow-review',
-  description: 'jflow review loop: tier from jplan, all reviewers at once, coordinate, fix, verify, at most three rounds',
+  description: 'jflow review loop: tier from jplan, all reviewers at once (code last at effort max), coordinate, fix, verify, at most three rounds',
   whenToUse: 'The review stage of a jflow implement task. args: {key, taskDir, worktree}',
   phases: [
-    { title: 'Tier', detail: 'jplan tier: reviewers, effort, changed files' },
+    { title: 'Tier', detail: 'jplan tier: reviewers, effort, changed files; jplan consumers' },
     { title: 'Review', detail: 'every reviewer of the round at once' },
     { title: 'Coordinate', detail: 'merge, confirm on the lines, keep or dismiss' },
     { title: 'Fix', detail: 'implementer fixes, jplan verify' },
@@ -29,6 +29,7 @@ const TIER = {
         required: ['role', 'agent', 'report'],
       },
     },
+    consumers: { type: 'string', description: 'the last line jplan consumers printed, or its refusal' },
     error: { type: 'string' },
   },
   required: ['tier', 'roles', 'changedFiles', 'head'],
@@ -58,7 +59,10 @@ const REPORT = {
 const COORD = {
   type: 'object',
   properties: {
-    kept: { type: 'array', items: FINDING },
+    kept: {
+      type: 'array',
+      items: { ...FINDING, properties: { ...FINDING.properties, returned: { type: 'boolean', description: 'repeats a finding fixed in an earlier round' } } },
+    },
     dismissed: {
       type: 'array',
       items: { type: 'object', properties: { summary: { type: 'string' }, reason: { type: 'string' } }, required: ['summary', 'reason'] },
@@ -85,11 +89,11 @@ if (!key || !taskDir || !worktree) {
 
 phase('Tier')
 const tier = await agent(
-  `Run \`jplan tier ${key}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: the tier, the /code-review effort, and each role=agent -> report path line. Also run, in ${worktree}, \`git rev-parse --short=7 HEAD\` for head, the merge base with origin's default branch for base, and \`git diff --name-only <base>...HEAD\` for changedFiles. If jplan refused or failed, put its message in error and return empty roles.`,
+  `Run \`jplan tier ${key}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: the tier, the /code-review effort, and each role=agent -> report path line. Also run, in ${worktree}, \`git rev-parse --short=7 HEAD\` for head, the merge base with origin's default branch for base, and \`git diff --name-only <base>...HEAD\` for changedFiles. If jplan refused or failed, put its message in error and return empty roles. Then run \`jplan consumers ${key}\` and put the last line it printed in consumers; if it refused or failed, put its message in consumers, not in error.`,
   { label: 'jplan tier', model: 'haiku', effort: 'low', schema: TIER },
 )
 if (!tier || tier.error || !tier.roles.length) {
-  return { error: (tier && tier.error) || 'jplan tier gave no reviewers', stop: true }
+  return { error: (tier && tier.error) || 'jplan tier gave no reviewers', stop: true, nonBlocking: [], consumers: tier && tier.consumers }
 }
 log(`tier ${tier.tier}, effort ${tier.effort}, ${tier.roles.length} reviewers, ${tier.changedFiles.length} changed files`)
 
@@ -115,21 +119,31 @@ const reviewerPrompt = (r, round, scope, dismissed) => {
 }
 
 const dismissed = []
+const nonBlocking = []
+const fixedEarlier = []
+let notFixed = []
 let open = []
 let head = tier.head
 let scope = `the whole branch, ${tier.base}...HEAD (${tier.changedFiles.length} files)`
 let rounds = 0
+const consumerHits = /\b[1-9]\d* with consumers\b/.test(tier.consumers || '')
+const outcome = extra => ({ tier: tier.tier, effort: tier.effort, rounds, open, dismissed, nonBlocking, consumers: tier.consumers, head, ...extra })
+const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a)
 
 for (let round = 1; round <= MAX_ROUNDS; round++) {
   rounds = round
   phase('Review')
-  const reports = await parallel(tier.roles.map(r => () =>
+  const review = roles => parallel(roles.map(r => () =>
     agent(reviewerPrompt(r, round, scope, dismissed), {
       label: `${r.role} r${round}`,
       phase: 'Review',
       schema: REPORT,
       ...(SKILL_REVIEWERS.has(r.agent) ? {} : { agentType: r.agent }),
     }).then(rep => ({ r, rep }))))
+  // /code-review max spawns its own agents; starting it beside the others could pass the harness cap.
+  const reports = tier.effort === 'max'
+    ? [...await review(tier.roles.filter(r => r.role !== 'code')), ...await review(tier.roles.filter(r => r.role === 'code'))]
+    : await review(tier.roles)
 
   const usable = []
   for (const x of reports.filter(Boolean)) {
@@ -140,6 +154,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   }
   const missing = tier.roles.filter(r => !usable.some(u => u.r.role === r.role)).map(r => r.role)
   if (missing.length) log(`round ${round}: no usable report from ${missing.join(', ')}`)
+  if (!usable.length) return outcome({ error: 'no usable review report', stop: true, missing })
 
   phase('Coordinate')
   const coord = await agent(
@@ -148,33 +163,43 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       JSON.stringify(usable.map(u => ({ role: u.r.role, findings: u.rep.findings })), null, 1),
       `Merge duplicates. Confirm each finding on the actual lines. Keep only behaviour, correctness, security, real test gaps and rollout; dismiss code preference, findings without a concrete failing case, and anything already dismissed:`,
       JSON.stringify(dismissed),
+      fixedEarlier.length ? `Sent to fixing in earlier rounds:\n${JSON.stringify(fixedEarlier.map(f => ({ file: f.file, summary: f.summary })))}\nA kept finding that repeats one of these gets returned: true. Judge by meaning, not by line: lines move.` : '',
+      notFixed.length ? `The implementer did not fix these last round, with its reasons; dismiss an item whose reason holds and keep the rest:\n${notFixed.map(n => `- ${n}`).join('\n')}` : '',
+      consumerHits ? `${taskDir}/evidence/consumers.md lists other files that use names this branch changed or removed (${tier.consumers}). Compare it with the plan's \`## Consumers\` section: keep a finding for a name with hits that section does not cover, but only when the hit breaks on its lines.` : '',
       `Also judge the approach against ${taskDir}/plan.md and ${taskDir}/decisions.md: what was built is judged, not only whether it matches the plan.`,
       `Append this round to ${taskDir}/evidence/review-findings.md (kept with file:line and failing case, dismissed with reason).`,
+      round > 1 ? `From this round on only must findings block: in review-findings.md, write the kept should findings under "Not blocking (round ${round})".` : '',
       `A dismissal that a PR reviewer could raise again (a trade-off, not a false alarm) also goes to ${taskDir}/decisions.md as "## D<n> <title>" with Decision, Why, Rejected, By: review, Date, so a later PR reply can cite it.`,
-    ].join('\n\n'),
+    ].filter(Boolean).join('\n\n'),
     { label: `coordinate r${round}`, phase: 'Coordinate', schema: COORD },
   )
-  if (!coord) return { error: 'coordinator failed', tier: tier.tier, rounds, open, dismissed, missing }
+  if (!coord) return outcome({ error: 'coordinator failed', missing })
   dismissed.push(...coord.dismissed)
-  open = coord.kept
-  log(`round ${round}: ${open.length} kept, ${coord.dismissed.length} dismissed`)
-  if (!open.length) return { tier: tier.tier, effort: tier.effort, rounds, open: [], dismissed, missing, head, result: 'clean' }
+  open = round === 1 ? coord.kept : coord.kept.filter(f => f.severity === 'must')
+  if (round > 1) nonBlocking.push(...coord.kept.filter(f => f.severity === 'should'))
+  log(`round ${round}: ${open.length} blocking, ${coord.kept.length - open.length} not blocking, ${coord.dismissed.length} dismissed`)
+  if (!open.length) return outcome({ missing, result: 'clean' })
   if (round === MAX_ROUNDS) break
 
   phase('Fix')
+  const returned = open.filter(f => f.returned)
+  fixedEarlier.push(...open)
   const fixed = await agent(
     [
       `Fix these review findings in worktree ${worktree} for task ${key}; plan ${taskDir}/plan.md. Treat each as a defect report: reproduce, fix, commit after each.`,
       JSON.stringify(open, null, 1),
+      returned.length ? `These came back after an earlier fix: that fix did not hold, so find out why before fixing again: ${returned.map(f => f.summary).join('; ')}` : '',
       `Then run \`jplan verify ${key}\` and report its result line and the new short HEAD. Findings you could not fix go in notFixed with why.`,
-    ].join('\n\n'),
+    ].filter(Boolean).join('\n\n'),
     { label: `fix r${round}`, phase: 'Fix', agentType: 'j-the-implementer', schema: FIXED },
   )
   if (!fixed || fixed.verifyResult !== 'pass') {
-    return { error: 'fix or verify failed', tier: tier.tier, rounds, open, dismissed, missing, fix: fixed, stop: true }
+    return outcome({ error: 'fix or verify failed', missing, fix: fixed, stop: true })
   }
+  notFixed = fixed.notFixed || []
+  if (sameCommit(fixed.head, head)) return outcome({ stop: true, result: 'fix round changed nothing', notFixed })
   scope = `only what changed in ${head}..${fixed.head}, and whether it fixed: ${open.map(f => f.summary).join('; ')}`
   head = fixed.head
 }
 
-return { tier: tier.tier, effort: tier.effort, rounds, open, dismissed, head, result: 'open findings after three rounds: hand to the human', stop: true }
+return outcome({ result: 'open findings after three rounds: hand to the human', stop: true })
