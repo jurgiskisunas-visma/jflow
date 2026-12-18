@@ -128,7 +128,8 @@ let scope = `the whole branch, ${tier.base}...HEAD (${tier.changedFiles.length} 
 let rounds = 0
 const consumerHits = /\b[1-9]\d* with consumers\b/.test(tier.consumers || '')
 const outcome = extra => ({ tier: tier.tier, effort: tier.effort, rounds, open, dismissed, nonBlocking, notFixed, consumers: tier.consumers, head, ...extra })
-const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a)
+const SHA = /^[0-9a-f]{7,40}$/i
+const sameCommit = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
 
 for (let round = 1; round <= MAX_ROUNDS; round++) {
   rounds = round
@@ -195,6 +196,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   if (!fixed || fixed.verifyResult !== 'pass') {
     return outcome({ error: 'fix or verify failed', missing, fix: fixed, stop: true })
   }
+  if (!SHA.test(fixed.head)) return outcome({ error: 'fix returned no commit sha', missing, fix: fixed, stop: true })
   notFixed = fixed.notFixed || []
   fixedEarlier.push(...open.filter(f => !notFixed.some(n => n.startsWith(f.summary))))
   if (sameCommit(fixed.head, head)) return outcome({ stop: true, result: 'fix round changed nothing' })

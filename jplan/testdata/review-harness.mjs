@@ -56,6 +56,13 @@ const scenarios = {
     return result.stop === true && result.result === 'fix round changed nothing'
       && isDeepStrictEqual(result.notFixed, ['A: not reproducible']) && !called('code r2')
   },
+  'a fix that returns no commit sha fails, it is not a stall': async () => {
+    const results = []
+    for (const head of ['', 'HEAD']) {
+      results.push((await run({ 'jplan tier': tier(), ...reviews([1, 2]), 'coordinate r1': coord(A), 'fix r1': fix(head) })).result)
+    }
+    return results.every(r => r.stop === true && r.error === 'fix returned no commit sha')
+  },
   'round 2 with only should findings is clean and lists them as not blocking': async () => {
     const { result, prompt, called } = await run({
       'jplan tier': tier(), ...reviews([1, 2]), 'coordinate r1': coord(A), 'fix r1': fix('bbb2222'), 'coordinate r2': coord(B),
