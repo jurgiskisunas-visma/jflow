@@ -74,6 +74,14 @@ const scenarios = {
       && coordinator.includes(A.summary) && coordinator.includes('returned: true') && coordinator.includes('C: out of scope')
       && prompt('fix r2').includes('did not hold') && !prompt('fix r1').includes('did not hold')
   },
+  'a finding the implementer declined is not sent as fixed earlier': async () => {
+    const D = finding('D: export renamed')
+    const { prompt } = await run({
+      'jplan tier': tier(), ...reviews([1, 2]), 'coordinate r1': coord(A, D), 'fix r1': fix('bbb2222', [`${D.summary}: out of scope`]), 'coordinate r2': coord(),
+    })
+    const sent = prompt('coordinate r2').split('Sent to fixing in earlier rounds:\n')[1]?.split('\n')[0] || ''
+    return sent.includes(A.summary) && !sent.includes(D.summary)
+  },
   'a round with no usable report stops': async () => {
     const { result, called } = await run({ 'jplan tier': tier(), 'code r1': { filesRead: ['other.go'], findings: [] }, 'coordinate r1': coord() })
     return result.error === 'no usable review report' && result.stop === true && !called('coordinate r1')

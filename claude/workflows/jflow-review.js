@@ -183,13 +183,12 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
 
   phase('Fix')
   const returned = open.filter(f => f.returned)
-  fixedEarlier.push(...open)
   const fixed = await agent(
     [
       `Fix these review findings in worktree ${worktree} for task ${key}; plan ${taskDir}/plan.md. Treat each as a defect report: reproduce, fix, commit after each.`,
       JSON.stringify(open, null, 1),
       returned.length ? `These came back after an earlier fix: that fix did not hold, so find out why before fixing again: ${returned.map(f => f.summary).join('; ')}` : '',
-      `Then run \`jplan verify ${key}\` and report its result line and the new short HEAD. Findings you could not fix go in notFixed with why.`,
+      `Then run \`jplan verify ${key}\` and report its result line and the new short HEAD. Findings you could not fix go in notFixed, each entry starting with the finding's summary, then why.`,
     ].filter(Boolean).join('\n\n'),
     { label: `fix r${round}`, phase: 'Fix', agentType: 'j-the-implementer', schema: FIXED },
   )
@@ -197,6 +196,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
     return outcome({ error: 'fix or verify failed', missing, fix: fixed, stop: true })
   }
   notFixed = fixed.notFixed || []
+  fixedEarlier.push(...open.filter(f => !notFixed.some(n => n.startsWith(f.summary))))
   if (sameCommit(fixed.head, head)) return outcome({ stop: true, result: 'fix round changed nothing', notFixed })
   scope = `only what changed in ${head}..${fixed.head}, and whether it fixed: ${open.map(f => f.summary).join('; ')}`
   head = fixed.head
