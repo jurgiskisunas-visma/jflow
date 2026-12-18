@@ -25,7 +25,7 @@
     ]
   },
   "reviewers": {
-    "_note": "Role to agent. Every tier runs the general ones: code-review, ponytail:ponytail-review and the j-peer-review lens, plus security-review at full. The roles here run at full tier only, beside the general ones, as project-<role>; one whose agent is already a general one adds nothing. Add roles your project has its own agents for (testCoverage, featureFlag, architecture, performance).",
+    "_note": "Role to agent. Every tier runs the general ones: code-review, ponytail:ponytail-review and the j-peer-review lens, plus security-review at full tier or for a small sensitive config change. The roles here run at full tier only, beside the general ones, as project-<role>; one whose agent is already a general one adds nothing. Add roles your project has its own agents for (testCoverage, featureFlag, architecture, performance).",
     "security": "security-review"
   },
   "_telemetry": {
