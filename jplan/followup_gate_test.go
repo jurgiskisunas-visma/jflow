@@ -67,6 +67,24 @@ func TestGateBlocksOncePerNewSetOfOpenFeedback(t *testing.T) {
 	}
 }
 
+func TestGateSendsAReviewTaskToTheReplyRoundNotTheFollowupCard(t *testing.T) {
+	root := ownedTask(t, map[string]any{"type": "review", "watches": map[string]any{"o/r/1": "merged"}})
+	out := gate(t, root, stopEvent())
+	if !strings.Contains(out, `"decision":"block"`) || !strings.Contains(out, "j-peer-review step 8") || strings.Contains(out, "jflow-followup") {
+		t.Fatalf("want a block pointing at the peer review reply round, got %s", out)
+	}
+	if again := gate(t, root, stopEvent()); again != "" {
+		t.Fatalf("the same set must not block twice, got %s", again)
+	}
+}
+
+func TestGateStillAsksAReviewTaskToWatchUntilMerged(t *testing.T) {
+	root := ownedTask(t, map[string]any{"type": "review"})
+	if out := gate(t, root, stopEvent()); !strings.Contains(out, `until:\"merged\"`) {
+		t.Fatalf("want a merged-watch block for a review task, got %s", out)
+	}
+}
+
 func TestGateLeavesStopAloneWhenItAlreadyContinuedOrIsNotTheOwner(t *testing.T) {
 	root := ownedTask(t, nil)
 	ev := stopEvent()
