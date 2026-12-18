@@ -127,7 +127,7 @@ let head = tier.head
 let scope = `the whole branch, ${tier.base}...HEAD (${tier.changedFiles.length} files)`
 let rounds = 0
 const consumerHits = /\b[1-9]\d* with consumers\b/.test(tier.consumers || '')
-const outcome = extra => ({ tier: tier.tier, effort: tier.effort, rounds, open, dismissed, nonBlocking, consumers: tier.consumers, head, ...extra })
+const outcome = extra => ({ tier: tier.tier, effort: tier.effort, rounds, open, dismissed, nonBlocking, notFixed, consumers: tier.consumers, head, ...extra })
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a)
 
 for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -197,7 +197,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   }
   notFixed = fixed.notFixed || []
   fixedEarlier.push(...open.filter(f => !notFixed.some(n => n.startsWith(f.summary))))
-  if (sameCommit(fixed.head, head)) return outcome({ stop: true, result: 'fix round changed nothing', notFixed })
+  if (sameCommit(fixed.head, head)) return outcome({ stop: true, result: 'fix round changed nothing' })
   scope = `only what changed in ${head}..${fixed.head}, and whether it fixed: ${open.map(f => f.summary).join('; ')}`
   head = fixed.head
 }

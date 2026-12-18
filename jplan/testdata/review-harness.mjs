@@ -82,6 +82,16 @@ const scenarios = {
     const sent = prompt('coordinate r2').split('Sent to fixing in earlier rounds:\n')[1]?.split('\n')[0] || ''
     return sent.includes(A.summary) && !sent.includes(D.summary)
   },
+  'a clean or three-round outcome keeps what the implementer did not fix': async () => {
+    const declined = ['A: out of scope']
+    const clean = await run({ 'jplan tier': tier(), ...reviews([1, 2]), 'coordinate r1': coord(A), 'fix r1': fix('bbb2222', declined), 'coordinate r2': coord() })
+    const capped = await run({
+      'jplan tier': tier(), ...reviews([1, 2, 3]), 'coordinate r1': coord(A), 'fix r1': fix('bbb2222'),
+      'coordinate r2': coord(A), 'fix r2': fix('ccc3333', declined), 'coordinate r3': coord(A),
+    })
+    return clean.result.result === 'clean' && isDeepStrictEqual(clean.result.notFixed, declined)
+      && capped.result.stop === true && isDeepStrictEqual(capped.result.notFixed, declined)
+  },
   'a round with no usable report stops': async () => {
     const { result, called } = await run({ 'jplan tier': tier(), 'code r1': { filesRead: ['other.go'], findings: [] }, 'coordinate r1': coord() })
     return result.error === 'no usable review report' && result.stop === true && !called('coordinate r1')
