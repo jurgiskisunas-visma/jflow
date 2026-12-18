@@ -125,6 +125,18 @@ func TestConsumersRefusesAMalformedName(t *testing.T) {
 	}
 }
 
+func TestConsumersRefusesMoreThanFiftyNames(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	writeProfile(t, root, map[string]any{"root": filepath.Dir(wt), "repos": []string{"app"}})
+	args := []string{"consumers", "a"}
+	for i := 0; i <= maxNames; i++ {
+		args = append(args, fmt.Sprintf("Name%d", i))
+	}
+	if _, err := runErr(root, args...); err == nil || !strings.Contains(err.Error(), "51 names; give at most 50") {
+		t.Fatalf("err: %v", err)
+	}
+}
+
 func TestConsumersNeedsTheProfileRootAndRepos(t *testing.T) {
 	root, wt := repoFixture(t, nil)
 	commitFile(t, wt, "main.go", lines(1))

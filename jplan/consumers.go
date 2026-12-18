@@ -147,13 +147,15 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 	var b strings.Builder
 	file, names := "consumers-plan.md", pos[1:]
 	skip := func(string, string) bool { return false }
+	if len(names) > maxNames {
+		return fmt.Errorf("%d names; give at most %d", len(names), maxNames)
+	}
 	if len(names) > 0 {
 		for _, n := range names {
 			if !consumerName.MatchString(n) {
 				return fmt.Errorf("name %q: give a type, member or package name", n)
 			}
 		}
-		names = names[:min(len(names), maxNames)]
 		fmt.Fprintf(&b, "# Consumers of %s, names given by the planner\n\nSearched with git grep -w on each profile repo's origin/HEAD, not fetched.\n\n", taskKey(t))
 	} else {
 		file = "consumers.md"
