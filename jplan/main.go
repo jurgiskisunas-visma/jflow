@@ -46,8 +46,9 @@ const usage = `jplan - task ledger
                                                     exit 0 only when none are open (the merge gate)
   jplan followup-gate                               hook (Stop, PreToolUse/PostToolUse on the PR watch tools): the owner thread
                                                     watches an open task PR until merged and acts on new open feedback
-  jplan consumers <key>                             public names on removed or changed lines, git grep -w on origin/HEAD of
-                                                    every profile repo; writes evidence/consumers.md
+  jplan consumers <key> [name...]                   public names on removed or changed lines, git grep -w on origin/HEAD of
+                                                    every profile repo; writes evidence/consumers.md. With names: those
+                                                    names, no worktree needed; writes evidence/consumers-plan.md
   jplan debt <key>                                  shortcut:, ponytail: and PROTOTYPE: comments the branch adds;
                                                     no-trigger marks one without "<limit>, <when to upgrade>"
   jplan root                                        print the planning root

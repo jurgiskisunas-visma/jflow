@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,6 +86,42 @@ func TestConsumersListsAtMostTwentyFilesPerName(t *testing.T) {
 	doc := evidence(t, root, "consumers.md")
 	if strings.Count(doc, "- other: use") != 20 || !strings.Contains(doc, "- (more than 20 files, not listed)\n") {
 		t.Fatalf("consumers.md:\n%s", doc)
+	}
+}
+
+func TestConsumersSearchesNamesWithoutAWorktree(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	pp(t, root, "set", "a", "worktree=")
+	repos := filepath.Dir(wt)
+	originClone(t, filepath.Join(repos, "web"), map[string]string{"package.json": "{\"dependencies\": {\"@acme/web\": \"1.0.0\"}}\n", "src/w.ts": "new Widget()\n"})
+	originClone(t, filepath.Join(repos, "api"), map[string]string{"Widget.cs": "public class Widget {}\n", "Factory.cs": "new WidgetFactory();\n"})
+	writeProfile(t, root, map[string]any{"root": repos, "repos": []string{"web", "api"}})
+	out := pp(t, root, "consumers", "a", "Widget", "@acme/web")
+	doc := evidence(t, root, "consumers-plan.md")
+	for _, want := range []string{
+		"# Consumers of p/a, names given by the planner\n",
+		"## Widget\n\n- web: src/w.ts\n- api: Widget.cs\n",
+		"## @acme/web\n\n- web: package.json\n",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Fatalf("consumers-plan.md lacks %q:\n%s", want, doc)
+		}
+	}
+	if strings.Contains(doc, "Factory.cs") || !strings.Contains(out, "2 names, 2 with consumers in 2 repos; wrote ") {
+		t.Fatalf("output:\n%s\n%s", out, doc)
+	}
+	if _, err := os.Stat(filepath.Join(root, "p", "a", "evidence", "consumers.md")); err == nil {
+		t.Fatal("name mode wrote consumers.md")
+	}
+}
+
+func TestConsumersRefusesAMalformedName(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	writeProfile(t, root, map[string]any{"root": filepath.Dir(wt), "repos": []string{"app"}})
+	for _, name := range []string{"a b", "-e"} {
+		if _, err := runErr(root, "consumers", "a", "Widget", name); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", name)) {
+			t.Fatalf("%s: err %v", name, err)
+		}
 	}
 }
 
