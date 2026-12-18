@@ -53,7 +53,7 @@ A batch runs intake and plan for every task first, then shows all plans at one g
 
 **Plan gate.** Show the approach in five lines, the options with your recommendation, the risks, what is not covered, the plan's `Flag:` line, its Depth lines, and every acceptance criterion marked `judgment only`. With design options: the screenshots and the planner's choice. Then `status=waiting next="approve plan"` and stop. Record the human's choice in `decisions.md`. A plan of class simple, and a flag removal as `cards/plan.md` defines it, approve themselves: record `Auto-approved: <why>` and go on.
 
-**Evidence gate.** Show: what changed, the verify result, the tier and what review found and fixed, the browser proof or its one-line reason, each acceptance criterion with what its oracle showed (a proxy oracle marked as such), what was not tested, and `jplan debt <key>` (shortcuts this change takes on). Write the cost line of Improve to `learnings.md`. The human decides ready, more work, or drop.
+**Evidence gate.** Show: what changed, the verify result, the tier and what review found and fixed, the findings review listed as not blocking, the browser proof or its one-line reason, each acceptance criterion with what its oracle showed (a proxy oracle marked as such), what was not tested, and `jplan debt <key>` (shortcuts this change takes on). Write the cost line of Improve to `learnings.md`. The human decides ready, more work, or drop.
 
 ## Stopping
 

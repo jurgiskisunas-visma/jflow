@@ -87,6 +87,11 @@
     "spaceKey": "ATO",
     "tool": "The ato-workflow:confluence-lookup skill, or confluence_search_site of the confluence-spiris server with space_key ATO."
   },
+  "telemetry": {
+    "login": "az account get-access-token --resource https://api.loganalytics.io --query expiresOn -o tsv",
+    "skill": "ato-workflow:appinsights",
+    "fallback": "ato-workflow:grafana"
+  },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "tenant", "shard", "migration", "sql", "saga", "bicep"],
   "validationSlots": [
     {

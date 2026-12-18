@@ -53,7 +53,7 @@ flowchart LR
    - per new file, the existing file it copies
    - where a real choice exists, a minimal and a robust option
 
-   If the change touches a public type, message or package, `jplan consumers` first lists who else uses it, across every repo of the profile.
+   If the change touches a public type, message or package, the planner runs `jplan consumers <key> <name>...` to list who else uses it, across every repo of the profile, and judges every hit in the plan's `## Consumers` section. When logs would settle a question the plan depends on, the flow checks the log login first, asks you if it fails, and saves what the logs show to `evidence/telemetry.md`.
 3. **Plan gate.** You get:
    - the approach in five lines
    - the options, with a recommendation
@@ -69,8 +69,8 @@ flowchart LR
    | Tier | When | Reviewers | `/code-review` |
    |---|---|---|---|
    | light | under 100 changed lines, no sensitive path, simple plan | code, lens | `medium` |
-   | standard | everything else | code, test coverage, feature flag, lean, lens | `high` |
-   | full | hard plan, sensitive code, over 600 lines, or `Review floor: full` in the plan | every reviewer in the profile, lean, lens | `high`, `max` for hard or sensitive |
+   | standard | everything else | code, lean, lens | `high` |
+   | full | hard plan, sensitive code, over 600 lines, or `Review floor: full` in the plan | code, lean, lens, security, and every reviewer in the profile | `high`, `max` for hard or sensitive |
 
 8. **Browser.** The flow decides whether a page can show the change.
    - If it can, it takes a validation slot, clicks through the new behaviour with the flag on and the old with the flag off, and saves screenshots.

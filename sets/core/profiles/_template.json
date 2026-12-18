@@ -25,8 +25,14 @@
     ]
   },
   "reviewers": {
-    "_note": "Role to agent. Empty means the general ones: code-review, security-review, ponytail:ponytail-review and the j-peer-review lens. Add roles your project has its own agents for (testCoverage, featureFlag, architecture, performance).",
+    "_note": "Role to agent. Every tier runs the general ones: code-review, ponytail:ponytail-review and the j-peer-review lens, plus security-review at full. The roles here run at full tier only, beside the general ones, as project-<role>; one whose agent is already a general one adds nothing. Add roles your project has its own agents for (testCoverage, featureFlag, architecture, performance).",
     "security": "security-review"
+  },
+  "_telemetry": {
+    "_note": "Rename to telemetry to read production logs in the plan stage. login exits non-zero or prints nothing when not logged in; skill reads the logs; fallback is offered when the login fails.",
+    "login": "az account get-access-token --resource https://api.loganalytics.io --query expiresOn -o tsv",
+    "skill": "<skill that queries your logs>",
+    "fallback": "<another skill, or delete this line>"
   },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "password", "migration", "sql", "payment"],
   "prReviewers": { "_note": "Per repo: GitHub logins or team slugs to request at land, e.g. \".\": [\"alice\", \"org/team\"]" },
