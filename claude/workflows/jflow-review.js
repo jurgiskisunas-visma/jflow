@@ -126,7 +126,6 @@ let open = []
 let head = tier.head
 let scope = `the whole branch, ${tier.base}...HEAD (${tier.changedFiles.length} files)`
 let rounds = 0
-const consumerHits = /\b[1-9]\d* with consumers\b/.test(tier.consumers || '')
 const outcome = extra => ({ tier: tier.tier, effort: tier.effort, rounds, open, dismissed, nonBlocking, notFixed, consumers: tier.consumers, head, ...extra })
 const SHA = /^[0-9a-f]{7,40}$/i
 const sameCommit = (a, b) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
@@ -166,7 +165,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       JSON.stringify(dismissed),
       fixedEarlier.length ? `Sent to fixing in earlier rounds:\n${JSON.stringify(fixedEarlier.map(f => ({ file: f.file, summary: f.summary })))}\nA kept finding that repeats one of these gets returned: true. Judge by meaning, not by line: lines move.` : '',
       notFixed.length ? `The implementer did not fix these last round, with its reasons; dismiss an item whose reason holds and keep the rest:\n${notFixed.map(n => `- ${n}`).join('\n')}` : '',
-      consumerHits ? `${taskDir}/evidence/consumers.md lists other files that use names this branch changed or removed (${tier.consumers}). Compare it with the plan's \`## Consumers\` section: keep a finding for a name with hits that section does not cover, but only when the hit breaks on its lines.` : '',
+      tier.consumers ? `jplan consumers said: "${tier.consumers}". If ${taskDir}/evidence/consumers.md lists files that use names this branch changed or removed, compare it with the plan's \`## Consumers\` section: keep a finding for a name with hits that section does not cover, but only when the hit breaks on its lines.` : '',
       `Also judge the approach against ${taskDir}/plan.md and ${taskDir}/decisions.md: what was built is judged, not only whether it matches the plan.`,
       `Append this round to ${taskDir}/evidence/review-findings.md (kept with file:line and failing case, dismissed with reason).`,
       round > 1 ? `From this round on only must findings block: in review-findings.md, write the kept should findings under "Not blocking (round ${round})".` : '',

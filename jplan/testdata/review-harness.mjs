@@ -47,7 +47,7 @@ const scenarios = {
   'clean in round 1': async () => {
     const { result, prompt } = await run({ 'jplan tier': tier(), ...reviews([1]), 'coordinate r1': coord() })
     return result.result === 'clean' && result.rounds === 1 && isDeepStrictEqual(result.nonBlocking, [])
-      && result.consumers === tier().consumers && !prompt('coordinate r1').includes('consumers.md')
+      && result.consumers === tier().consumers && prompt('coordinate r1').includes('consumers.md')
   },
   'a fix round that changes nothing stops': async () => {
     const { result, called } = await run({
@@ -121,11 +121,11 @@ const scenarios = {
     }
     return await codeLast({ effort: 'max' }) && await codeLast({ tier: 'full', effort: 'high' }) && !await codeLast({ tier: 'standard', effort: 'high' })
   },
-  'the coordinator checks consumers.md when consumers has hits': async () => {
-    const { prompt } = await run({
-      'jplan tier': tier({ consumers: '3 names, 1 with consumers in 2 repos; wrote c.md' }), ...reviews([1]), 'coordinate r1': coord(),
-    })
+  'the coordinator checks consumers.md whenever jplan consumers printed a line': async () => {
+    const { prompt } = await run({ 'jplan tier': tier({ consumers: 'Widget: 3 files; wrote c.md' }), ...reviews([1]), 'coordinate r1': coord() })
+    const without = await run({ 'jplan tier': tier({ consumers: undefined }), ...reviews([1]), 'coordinate r1': coord() })
     return prompt('coordinate r1').includes('T/evidence/consumers.md') && prompt('coordinate r1').includes('## Consumers')
+      && !without.prompt('coordinate r1').includes('consumers.md')
   },
 }
 
