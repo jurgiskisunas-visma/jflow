@@ -179,6 +179,7 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   open = round === 1 ? coord.kept : coord.kept.filter(f => f.severity === 'must')
   if (round > 1) nonBlocking.push(...coord.kept.filter(f => f.severity === 'should'))
   log(`round ${round}: ${open.length} blocking, ${coord.kept.length - open.length} not blocking, ${coord.dismissed.length} dismissed`)
+  if (!open.length && missing.length) return outcome({ error: `no usable report from ${missing.join(', ')}`, stop: true, missing })
   if (!open.length) return outcome({ missing, result: 'clean' })
   if (round === MAX_ROUNDS) break
 

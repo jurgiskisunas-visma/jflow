@@ -99,6 +99,12 @@ const scenarios = {
     return clean.result.result === 'clean' && isDeepStrictEqual(clean.result.notFixed, declined)
       && capped.result.stop === true && isDeepStrictEqual(capped.result.notFixed, declined)
   },
+  'a round without findings but with a rejected reviewer is not clean': async () => {
+    const { result } = await run({
+      'jplan tier': tier(), 'code r1': { filesRead: CHANGED, findings: [] }, 'lens r1': { filesRead: ['other.go'], findings: [] }, 'coordinate r1': coord(),
+    })
+    return result.result !== 'clean' && result.stop === true && isDeepStrictEqual(result.missing, ['lens'])
+  },
   'a round with no usable report stops': async () => {
     const { result, called } = await run({ 'jplan tier': tier(), 'code r1': { filesRead: ['other.go'], findings: [] }, 'coordinate r1': coord() })
     return result.error === 'no usable review report' && result.stop === true && !called('coordinate r1')
