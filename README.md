@@ -99,7 +99,7 @@ Every refusal says what is missing and names its override, `force="reason"`. An 
 | standard | everything else | code, lean, lens | `high` |
 | full | hard plan, sensitive code, or over 600 lines | code, lean, lens, security, and every reviewer the profile names | `high`; `max` for hard plans or sensitive code |
 
-A one-line change to a config value on a sensitive path stays standard, with the security reviewer added. Test files do not count towards the size. The profile's own reviewers run at full tier only, beside the general ones. Every reviewer of a round starts at once; at effort `max`, `/code-review` starts after the others return.
+A one-line change to a config value on a sensitive path stays standard, with the security reviewer added. Test files do not count towards the size. The profile's own reviewers run at full tier only, beside the general ones. Every reviewer of a round starts at once; at full tier, `/code-review` starts after the others return.
 
 ## Profiles: one pipeline, any project
 

@@ -1,6 +1,6 @@
 export const meta = {
   name: 'jflow-review',
-  description: 'jflow review loop: tier from jplan, all reviewers at once (code last at effort max), coordinate, fix, verify, at most three rounds',
+  description: 'jflow review loop: tier from jplan, all reviewers at once (code last at full tier or effort max), coordinate, fix, verify, at most three rounds',
   whenToUse: 'The review stage of a jflow implement task. args: {key, taskDir, worktree}',
   phases: [
     { title: 'Tier', detail: 'jplan tier: reviewers, effort, changed files; jplan consumers' },
@@ -141,8 +141,8 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       schema: REPORT,
       ...(SKILL_REVIEWERS.has(r.agent) ? {} : { agentType: r.agent }),
     }).then(rep => ({ r, rep }))))
-  // /code-review max spawns its own agents; starting it beside the others could pass the harness cap.
-  const reports = tier.effort === 'max'
+  // /code-review spawns its own agents; beside a full or max round they could pass the harness cap of 20.
+  const reports = tier.tier === 'full' || tier.effort === 'max'
     ? [...await review(tier.roles.filter(r => r.role !== 'code')), ...await review(tier.roles.filter(r => r.role === 'code'))]
     : await review(tier.roles)
 

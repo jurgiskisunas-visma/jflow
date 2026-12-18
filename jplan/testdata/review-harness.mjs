@@ -109,14 +109,17 @@ const scenarios = {
     const { result, called } = await run({ 'jplan tier': tier(), 'code r1': { filesRead: ['other.go'], findings: [] }, 'coordinate r1': coord() })
     return result.error === 'no usable review report' && result.stop === true && !called('coordinate r1')
   },
-  'at effort max code starts after the other reviewers return': async () => {
+  'at full tier or effort max code starts after the other reviewers return': async () => {
     const slow = { filesRead: CHANGED, findings: [] }
-    const { result, events } = await run({
-      'jplan tier': tier({ effort: 'max', roles: [ROLES.code, ROLES.lean, ROLES.lens] }),
-      'code r1': slow, 'lean r1': () => later().then(() => slow), 'lens r1': () => later().then(() => slow), 'coordinate r1': coord(),
-    })
-    const start = events.indexOf('start code r1')
-    return result.result === 'clean' && start > events.indexOf('end lean r1') && start > events.indexOf('end lens r1')
+    const codeLast = async extra => {
+      const { result, events } = await run({
+        'jplan tier': tier({ roles: [ROLES.code, ROLES.lean, ROLES.lens], ...extra }),
+        'code r1': slow, 'lean r1': () => later().then(() => slow), 'lens r1': () => later().then(() => slow), 'coordinate r1': coord(),
+      })
+      const start = events.indexOf('start code r1')
+      return result.result === 'clean' && start > events.indexOf('end lean r1') && start > events.indexOf('end lens r1')
+    }
+    return await codeLast({ effort: 'max' }) && await codeLast({ tier: 'full', effort: 'high' }) && !await codeLast({ tier: 'standard', effort: 'high' })
   },
   'the coordinator checks consumers.md when consumers has hits': async () => {
     const { prompt } = await run({
