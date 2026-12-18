@@ -300,7 +300,12 @@ func gateStop(root string, ev gateEvent, out io.Writer) {
 				reasons = append(reasons, fmt.Sprintf(`%s: PR %s is open and this thread does not watch it until merged. Call watch_pull_request with url %s and until:"merged".`, taskKey(t), f.url, f.url))
 			}
 			if f.open > 0 && seen[f.key] != f.set {
-				reasons = append(reasons, fmt.Sprintf("%s: %d open feedback item(s) on %s. Run the jflow followup card now (jplan feedback %s, then the jflow-followup Workflow); do not wait to be asked.", taskKey(t), f.open, f.url, t.s("id")))
+				msg := "%s: %d open feedback item(s) on %s. Run the jflow followup card now (jplan feedback %s, then the jflow-followup Workflow); do not wait to be asked."
+				if t.s("type") == "review" {
+					// Someone else's PR: never triage or fix its feedback, only answer replies to our own review.
+					msg = "%s: %d new item(s) on %s, a PR you review. Run j-peer-review step 8 (replies and re-review) for %s; do not run the followup card or change the author's branch."
+				}
+				reasons = append(reasons, fmt.Sprintf(msg, taskKey(t), f.open, f.url, t.s("id")))
 				seen[f.key], changed = f.set, true
 			}
 		}

@@ -129,7 +129,7 @@ Posting, only after that answer:
 1. Re-read the head sha. Changed since the review: say so and run step 8 first.
 2. Write the chosen comments to `review-post.json` in the task folder: `commit_id`, `event` (`APPROVE` or `COMMENT`), a one or two sentence `body`, and `comments` with `path`, `line`, `side: "RIGHT"`, `body`. A comment whose line is not in the diff goes into the review body instead.
 3. `gh api repos/<owner>/<repo>/pulls/<N>/reviews --method POST --input <file>`. The outbound gate asks; that prompt is the human's yes for this one call.
-4. `jplan set <key> status=review next="watch replies" posted=<date>`.
+4. `jplan set <key> status=review next="watch replies" posted=<date>`, then `watch_pull_request` the PR with `until:"merged"`. Each wake runs step 8, never the jflow `followup` card: the PR's feedback belongs to its author.
 
 `REQUEST_CHANGES` only when the human says those words. Approve only what the human said to approve. One review per PR per round, not a comment per call.
 
