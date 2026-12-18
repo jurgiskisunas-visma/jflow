@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const projectRole = "project-"
+
 var (
 	tiers            = []string{"light", "standard", "full"}
 	configExts       = []string{".json", ".yml", ".yaml", ".bicep", ".config", ".xml", ".tf", ".ini", ".env.example"}
@@ -78,32 +80,45 @@ func effortFor(tier string, max bool) string {
 	return "high"
 }
 
+// rolesFor runs the general reviewers at every tier and adds the profile's own as project-<role> at full only.
 func rolesFor(tier string, p profile, security bool) []string {
 	roles := []string{"code", "lens"}
 	if tier != "light" {
-		roles = []string{"code", "testCoverage", "featureFlag", "lean", "lens"}
+		roles = []string{"code", "lean", "lens"}
+	}
+	if tier == "full" || security {
+		roles = append(roles, "security")
 	}
 	if tier == "full" {
 		for _, role := range sortedKeys(p.Reviewers) {
-			if !strings.HasPrefix(role, "_") && !contains(roles, role) {
-				roles = append(roles, role)
+			if !strings.HasPrefix(role, "_") && !hasAgent(p, roles, p.Reviewers[role]) {
+				roles = append(roles, projectRole+role)
 			}
 		}
 	}
-	if security && !contains(roles, "security") {
-		roles = append(roles, "security")
+	var kept []string
+	for _, role := range roles {
+		if agentFor(p, role) != "" {
+			kept = append(kept, role)
+		}
 	}
-	return roles
+	return kept
+}
+
+func hasAgent(p profile, roles []string, agent string) bool {
+	for _, role := range roles {
+		if agentFor(p, role) == agent {
+			return true
+		}
+	}
+	return false
 }
 
 func agentFor(p profile, role string) string {
-	if a := p.Reviewers[role]; a != "" {
-		return a
+	if name, ok := strings.CutPrefix(role, projectRole); ok {
+		return p.Reviewers[name]
 	}
-	if a := defaultReviewers[role]; a != "" {
-		return a
-	}
-	return "(none in profile)"
+	return defaultReviewers[role]
 }
 
 func computeTier(t task, wt string, p profile) (tierResult, error) {
