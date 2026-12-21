@@ -459,6 +459,16 @@ func (r *release) notStarted(st, current *deployState, pin string) string {
 	return ""
 }
 
+// afterNoDeploy names the last real deploy: rollback takes that one as current and shows the version before it, not the one to restore.
+func (r *release) afterNoDeploy(current *deployState) string {
+	env := r.cfg.Envs.Target
+	if current == nil {
+		return fmt.Sprintf("the owner checks the run; no deploy succeeded on %s in the last %d runs per workflow", env, runWindow)
+	}
+	return fmt.Sprintf("the owner checks the run; the last deploy that succeeded on %s is %s (run %d), %s shows the version before it",
+		env, current.run.version, current.run.DatabaseID, r.cmd("rollback"))
+}
+
 func (r *release) deployResult(dr deployRuns, st, current *deployState, pin string) stepResult {
 	env := r.cfg.Envs.Target
 	res := stepResult{file: "deploy.md", version: pin, verdict: "not-started", code: 2, next: r.cmd("deploy", "wait", pinArg(pin))}
@@ -471,7 +481,7 @@ func (r *release) deployResult(dr deployRuns, st, current *deployState, pin stri
 	state := strings.TrimSpace(plainText(run.Status, 30) + " " + plainText(run.Conclusion, 30))
 	res.subject = append([]string{fmt.Sprintf("deploy: %s/%s %s on %s, run %d is %s", r.project, r.app, run.version, env, run.DatabaseID, state)}, dr.notes...)
 	res.detail = []string{fmt.Sprintf("run: https://github.com/%s/actions/runs/%d", r.repo(), run.DatabaseID), "workflow: " + run.workflow}
-	check := "the owner checks the run; " + r.cmd("rollback") + " shows the previous version"
+	check := r.afterNoDeploy(current)
 	switch st.outcome {
 	case "running":
 		res.verdict = "running"

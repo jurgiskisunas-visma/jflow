@@ -259,14 +259,20 @@ func TestReleaseDeployVerdicts(t *testing.T) {
 
 	out, code = rel(root, "deploy", "core", "version=20261214.123844")
 	wantRelease(t, out, code, 1, "run 49307282338 is completed failure\n", "deploy job Step 3 - Deploy Core DB + containers did not succeed; what runs on prod now is not known from here\n",
-		"verdict: failed\n", "next: the owner checks the run; jplan release rollback ato core shows the previous version\n")
+		"verdict: failed\n", "next: the owner checks the run; the last deploy that succeeded on prod is 20261217.144153 (run 50261832263), jplan release rollback ato core shows the version before it\n")
+
+	f.at("2026-12-14T15:00:00Z")
+	out, code = rel(root, "deploy", "core", "version=20261214.123844")
+	wantRelease(t, out, code, 1, "verdict: failed\n", "next: the owner checks the run; the last deploy that succeeded on prod is 20261214.100109 (run 49275473390), jplan release rollback ato core shows the version before it\n")
+	f.at("2026-12-21T06:50:00Z")
 
 	out, code = rel(root, "deploy", "core", "version=20991231.000000")
 	wantRelease(t, out, code, 2, "deploy: ato/core has no run on prod 20991231.000000\n", "verdict: not-started\n", "next: jplan release deploy ato core wait version=20991231.000000\n")
 
 	f.at("2026-11-23T14:35:00Z")
 	out, code = rel(root, "deploy", "core")
-	wantRelease(t, out, code, 1, "run 45194635912 is completed success\n", "no deploy job succeeded in this run: nothing was deployed\n", "verdict: no-deploy\n")
+	wantRelease(t, out, code, 1, "run 45194635912 is completed success\n", "no deploy job succeeded in this run: nothing was deployed\n", "verdict: no-deploy\n",
+		"next: the owner checks the run; no deploy succeeded on prod in the last 200 runs per workflow\n")
 
 	f.at("2026-12-14T14:30:00Z")
 	out, code = rel(root, "deploy", "tna")
