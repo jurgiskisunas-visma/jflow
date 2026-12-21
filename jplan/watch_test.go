@@ -592,6 +592,40 @@ func TestWatchSpikeIsAcknowledgedByAVerdictAndRaisedAgainOnlyForALaterDay(t *tes
 	}
 }
 
+func TestWatchSpikeThatGrowsOnTheDayOfItsVerdictIsRaisedAgain(t *testing.T) {
+	w := newWatchFixture(t)
+	id := watchID("a", "x")
+	w.at(-5)
+	w.output["a"] = rows(cell("x", -9, 4, 1), cell("x", -8, 4, 1))
+	w.scan()
+	w.set("ticket=TAC-7", id)
+
+	w.at(0)
+	w.output["a"] = rows(cell("x", 0, 25, 1))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 |") {
+		t.Fatalf("the spike is a row on its day:\n%s", out)
+	}
+	w.set("ticket=TAC-7", id)
+	if p := w.pattern(id); !strings.Contains(p, `"judged":"`+dayAt(0)+`","judgedCount":25`) {
+		t.Fatalf("the verdict keeps the count its day had: %s", p)
+	}
+
+	w.at(1)
+	w.output["a"] = rows(cell("x", 0, 5000, 300))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 | a | Core | 5000 | 300 |") {
+		t.Fatalf("the verdict saw 25 events of a day that ended with 5000:\n%s", out)
+	}
+	w.set("ticket=TAC-7", id)
+	if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- ticket TAC-7 "+id+" 5000\n") {
+		t.Fatalf("a verdict on a later day acknowledges the whole day:\n%s", out)
+	}
+
+	w.set("clear", id)
+	if p := w.pattern(id); strings.Contains(p, `"judgedCount"`) {
+		t.Fatalf("clear forgets the count: %s", p)
+	}
+}
+
 func TestWatchDropsOldCellsAndPatternsWithoutCellsButKeepsTicketsAndIgnores(t *testing.T) {
 	w := newWatchFixture(t)
 	w.at(-40)

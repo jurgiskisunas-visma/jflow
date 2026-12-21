@@ -93,6 +93,8 @@ type watchPattern struct {
 	Reason  string               `json:"reason,omitempty"`
 	Until   string               `json:"until,omitempty"`
 	Judged  string               `json:"judged,omitempty"`
+	// Today's cell is partial when a verdict is recorded: the count it had then, so the rest of that day can still spike.
+	JudgedCount int `json:"judgedCount,omitempty"`
 }
 
 type watchRow struct {
@@ -562,7 +564,7 @@ func (p *watchPattern) daysWithEvents(today time.Time, within int) int {
 }
 
 // The baseline is the median of the days before the scanned ones, so one earlier burst does not hide the next.
-// A verdict acknowledges the days up to its own: the overlap must not raise the same spike again.
+// A verdict acknowledges the days before its own and the count its own day had then: the overlap must not raise the same spike again.
 func (p *watchPattern) spike(cfg watchConfig, since string) bool {
 	highest := 0
 	var earlier []int
@@ -570,7 +572,7 @@ func (p *watchPattern) spike(cfg watchConfig, since string) bool {
 		switch {
 		case day < since:
 			earlier = append(earlier, cell.Count)
-		case day > p.Judged:
+		case day > p.Judged, day == p.Judged && cell.Count > p.JudgedCount:
 			highest = max(highest, cell.Count)
 		}
 	}
@@ -816,11 +818,12 @@ func parseWatchVerdict(words []string, kv map[string]string) (watchVerdict, []st
 
 func (p *watchPattern) judge(v watchVerdict, today time.Time) {
 	p.Verdict, p.Ticket, p.Reason, p.Until, p.Judged = v.kind, v.ticket, v.reason, "", today.Format(dayLayout)
+	p.JudgedCount = p.Days[p.Judged].Count
 	switch v.kind {
 	case "watch":
 		p.Until = today.AddDate(0, 0, v.days).Format(dayLayout)
 	case "clear":
-		p.Verdict, p.Judged = "", ""
+		p.Verdict, p.Judged, p.JudgedCount = "", "", 0
 	}
 }
 
