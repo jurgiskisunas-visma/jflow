@@ -44,6 +44,10 @@ type watchConfig struct {
 	WatchDays    int           `json:"watchDays"`
 	capLifted    bool
 	Classes      struct {
+		Bad struct {
+			Affected int `json:"affected"`
+			Count    int `json:"count"`
+		} `json:"bad"`
 		Improve struct {
 			MinDays    int `json:"minDays"`
 			WithinDays int `json:"withinDays"`
@@ -639,7 +643,20 @@ func firstRunFrom(cfg watchConfig, today time.Time) string {
 	return today.AddDate(0, 0, -cfg.FirstRunDays).Format(dayLayout)
 }
 
-func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[string]string, today time.Time) (rows, known []worklistRow) {
+func (cfg watchConfig) hasBadNumbers() bool {
+	return cfg.Classes.Bad.Affected > 0 || cfg.Classes.Bad.Count > 0
+}
+
+// Quiet is a numeric filter, not a verdict: the pattern stays unjudged and becomes a row when it crosses a number.
+func (r worklistRow) quiet(cfg watchConfig) bool {
+	bad := cfg.Classes.Bad
+	onlyNew := len(r.flags) == 1 && r.flags[0] == "new"
+	underCount := bad.Count == 0 || r.count < bad.Count
+	underAffected := bad.Affected == 0 || r.affected < bad.Affected
+	return cfg.hasBadNumbers() && onlyNew && underCount && underAffected
+}
+
+func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[string]string, today time.Time) (rows, quiet, known []worklistRow) {
 	unjudgedFrom := firstRunFrom(cfg, today)
 	for _, p := range patterns {
 		since, scanned := from[p.Source]
@@ -656,15 +673,18 @@ func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[s
 		}
 		row.flags = p.flags(cfg, since, today)
 		switch {
+		case row.quiet(cfg):
+			quiet = append(quiet, row)
 		case len(row.flags) > 0:
 			rows = append(rows, row)
 		case row.count > 0:
 			known = append(known, row)
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].worseThan(rows[j]) })
-	sort.Slice(known, func(i, j int) bool { return known[i].worseThan(known[j]) })
-	return rows, known
+	for _, list := range [][]worklistRow{rows, quiet, known} {
+		sort.Slice(list, func(i, j int) bool { return list[i].worseThan(list[j]) })
+	}
+	return rows, quiet, known
 }
 
 func (r worklistRow) worseThan(o worklistRow) bool {
@@ -783,22 +803,43 @@ func worklistBody(cfg watchConfig, line watchRunLine, patterns map[string]*watch
 	for _, run := range line.Sources {
 		from[run.Name] = run.From
 	}
+	today := utcDay(now())
+	rows, quiet, known := worklistRows(cfg, patterns, from, today)
+	return rowsToJudge(cfg, rows, today) + quietList(cfg, quiet) + knownList(known)
+}
+
+func rowsToJudge(cfg watchConfig, rows []worklistRow, today time.Time) string {
 	var b strings.Builder
-	today, within := utcDay(now()), cfg.Classes.Improve.WithinDays
-	rows, known := worklistRows(cfg, patterns, from, today)
+	fmt.Fprintf(&b, "rows to judge: %d\n", len(rows))
 	if len(rows) == 0 {
-		b.WriteString("no rows\n")
-	} else {
-		b.WriteString("| id | flags | source | service | count | affected (peak day) | days | first | last | title |\n|---|---|---|---|---|---|---|---|---|---|\n")
+		return b.String()
 	}
+	within := cfg.Classes.Improve.WithinDays
+	b.WriteString("| id | flags | source | service | count | affected (peak day) | days | first | last | title |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range rows {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d/%d | %s | %s | %s |\n", r.p.ID, strings.Join(r.flags, ", "), r.p.Source, plainText(r.p.Service, 40),
 			r.count, r.affected, r.days, within, r.p.First, r.last, plainText(r.p.Title, 100))
 	}
-	if len(rows) > 0 {
-		fmt.Fprintf(&b, "\ncount: events after the pattern's verdict, or since %s when it has none; affected (peak day): the highest day's reach among those days, not a total over them; "+
-			"days n/%d: days with events in the last %d, today included; first: the first sighting; last: the newest day with events\n", firstRunFrom(cfg, today), within, within)
+	fmt.Fprintf(&b, "\ncount: events after the pattern's verdict, or since %s when it has none; affected (peak day): the highest day's reach among those days, not a total over them; "+
+		"days n/%d: days with events in the last %d, today included; first: the first sighting; last: the newest day with events\n", firstRunFrom(cfg, today), within, within)
+	return b.String()
+}
+
+func quietList(cfg watchConfig, quiet []worklistRow) string {
+	if !cfg.hasBadNumbers() {
+		return ""
 	}
+	events := 0
+	var lines strings.Builder
+	for _, r := range quiet {
+		events += r.count
+		fmt.Fprintf(&lines, "- %s %d %d %s %s\n", r.p.ID, r.count, r.affected, plainText(r.p.Service, 40), plainText(r.p.Title, 80))
+	}
+	return fmt.Sprintf("\nquiet: %d patterns, %d events, under every threshold; not classified (id, count, affected, service, title)\n%s", len(quiet), events, lines.String())
+}
+
+func knownList(known []worklistRow) string {
+	var b strings.Builder
 	fmt.Fprintf(&b, "\nknown, with events since their verdict: %d (verdict, key, id, count)\n", len(known))
 	for _, r := range known {
 		key := "-"

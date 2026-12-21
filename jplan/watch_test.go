@@ -182,6 +182,98 @@ func TestWatchRescanWithALaterFromKeepsTheNumbersAndTheOrderOfTheTable(t *testin
 	}
 }
 
+func (w *watchFixture) badNumbers(affected, count int) {
+	w.t.Helper()
+	w.profile("p", map[string]any{
+		"sources": []any{map[string]any{"name": "a", "run": "a|{from}|{out}|{profiles}"}},
+		"classes": map[string]any{"bad": map[string]any{"affected": affected, "count": count}},
+	})
+}
+
+func TestWatchUnjudgedPatternUnderEveryBadNumberIsQuietAndNotARow(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		cells []map[string]any
+		row   string
+		quiet string
+	}{
+		{name: "under both numbers", cells: []map[string]any{cell("x", -1, 10, 2), cell("x", 0, 9, 1)}, quiet: " 19 2 Core title of x\n"},
+		{name: "at the count", cells: []map[string]any{cell("x", -1, 10, 2), cell("x", 0, 10, 1)}, row: "| new | a | Core | 20 | 2 |"},
+		{name: "at the affected", cells: []map[string]any{cell("x", 0, 1, 3)}, row: "| new | a | Core | 1 | 3 |"},
+		{name: "recurring under the numbers", cells: []map[string]any{cell("x", -2, 1, 1), cell("x", -1, 1, 1), cell("x", 0, 1, 1)}, row: "| new, recurring | a | Core | 3 | 1 |"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWatchFixture(t)
+			w.badNumbers(3, 20)
+			id := watchID("a", "x")
+			w.output["a"] = rows(c.cells...)
+			out := w.scan()
+			if row := tableRow(out, id); (c.row == "") != (row == "") || !strings.Contains(row, c.row) {
+				t.Fatalf("row %q, want %q in\n%s", row, c.row, out)
+			}
+			wantRows, wantQuiet, wantEvents := 1, 0, 0
+			if c.quiet != "" {
+				wantRows, wantQuiet, wantEvents = 0, 1, 19
+			}
+			heading := "quiet: " + strconv.Itoa(wantQuiet) + " patterns, " + strconv.Itoa(wantEvents) + " events, under every threshold; not classified (id, count, affected, service, title)\n"
+			if !strings.Contains(out, "\nrows to judge: "+strconv.Itoa(wantRows)+"\n") || !strings.Contains(out, heading) {
+				t.Fatalf("the scan names both counts:\n%s", out)
+			}
+			if c.quiet != "" && !strings.Contains(out, heading+"- "+id+c.quiet) {
+				t.Fatalf("a quiet pattern is one line under the heading:\n%s", out)
+			}
+			if c.quiet == "" && strings.Contains(out, "- "+id) {
+				t.Fatalf("a row is not listed as quiet too:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestWatchQuietPatternKeepsNoVerdictAndBecomesARowWhenItCrossesANumber(t *testing.T) {
+	w := newWatchFixture(t)
+	w.badNumbers(3, 20)
+	id := watchID("a", strings.Repeat("long ", 30))
+	w.output["a"] = rows(cell(strings.Repeat("long ", 30), 0, 19, 2))
+	out := w.scan()
+	title := "title of " + strings.Repeat("long ", 30)
+	if !strings.Contains(out, "- "+id+" 19 2 Core "+strings.TrimSpace(title[:80])+"\n") || strings.Contains(w.pattern(id), `"verdict"`) {
+		t.Fatalf("quiet, the title cut at 80, no verdict stored:\n%s\n%s", out, w.pattern(id))
+	}
+	w.output["a"] = rows(cell(strings.Repeat("long ", 30), 0, 20, 2))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| new | a | Core | 20 | 2 |") || !strings.Contains(out, "quiet: 0 patterns, 0 events,") {
+		t.Fatalf("at the count it is a row to judge:\n%s", out)
+	}
+}
+
+func TestWatchUnjudgedSpikeUnderTheBadNumbersIsARow(t *testing.T) {
+	w := newWatchFixture(t)
+	w.badNumbers(3, 1000)
+	id := watchID("a", "x")
+	w.at(-5)
+	w.output["a"] = rows(cell("x", -9, 4, 1), cell("x", -8, 4, 1))
+	if out := w.scan(); !strings.Contains(out, "- "+id+" 8 1 Core title of x\n") {
+		t.Fatalf("quiet before the spike:\n%s", out)
+	}
+	w.at(0)
+	w.output["a"] = rows(cell("x", 0, 40, 1))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| new, spike | a | Core | 40 | 1 |") {
+		t.Fatalf("a spike is a row whatever the numbers:\n%s", out)
+	}
+}
+
+func TestWatchProfileWithoutBadNumbersHasNoQuietList(t *testing.T) {
+	w := newWatchFixture(t)
+	w.output["a"] = rows(cell("x", 0, 1, 1))
+	out := w.scan()
+	if strings.Contains(out, "quiet:") || !strings.Contains(out, "\nrows to judge: 2\n") || !strings.Contains(tableRow(out, watchID("a", "x")), "| new | a | Core | 1 | 1 |") {
+		t.Fatalf("every unjudged pattern is a row:\n%s", out)
+	}
+	w.set("ignore=noise", watchID("a", "x"), watchID("b", "usual"))
+	if out := w.scan(); !strings.Contains(out, "\nrows to judge: 0\n\nknown, ") {
+		t.Fatalf("no table when nothing is to judge:\n%s", out)
+	}
+}
+
 func TestWatchRunStringsOfTheShippedProfilesQuoteTheirPathPlaceholders(t *testing.T) {
 	bare := regexp.MustCompile(`(^|[^'])\{(out|profiles)\}`)
 	for path, entry := range map[string]string{"../sets/ato/profiles/ato.json": "watch", "../sets/core/profiles/_template.json": "_watch"} {
