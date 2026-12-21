@@ -147,6 +147,15 @@ func TestReleaseTestsVerdicts(t *testing.T) {
 		{name: "a rerun that passed after two failures", app: "core", version: "20261215.092554", verdict: "mixed", fingerprint: "mixed:6,49514322992",
 			line: "MIXED - 28 passed, 0 failed, 0 skipped (run 7); failed earlier: run 6, run 49514322992",
 			add:  []ghRun{{DatabaseID: 6, Status: "completed", Conclusion: "failure", CreatedAt: "2026-12-15T11:00:00Z"}, {DatabaseID: 7, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-15T12:00:00Z"}}, log: counted(28, 0)},
+		{name: "an earlier run that succeeded with a failed count", app: "core", version: "20261218.150239", verdict: "mixed", fingerprint: "mixed:6",
+			line: "MIXED - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry; failed earlier: run 6",
+			add:  []ghRun{{DatabaseID: 6, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-18T15:45:00Z"}}, log: counted(9, 2)},
+		{name: "an earlier run that succeeded without counts", app: "core", version: "20261218.150239", verdict: "mixed", fingerprint: "mixed:6",
+			line: "MIXED - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry; failed earlier: run 6",
+			add:  []ghRun{{DatabaseID: 6, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-18T15:45:00Z"}}, log: "Run tests\nDone\n"},
+		{name: "an earlier run that passed", app: "core", version: "20261218.150239", verdict: "green", fingerprint: "green:",
+			line: "green - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry",
+			add:  []ghRun{{DatabaseID: 6, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-18T15:45:00Z"}}, log: counted(12, 0)},
 	} {
 		root, f := releaseFixture(t)
 		for _, run := range c.add {

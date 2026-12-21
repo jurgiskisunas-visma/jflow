@@ -154,7 +154,7 @@ Put the project before the app when more than one profile holds an app of that n
 How it judges:
 - A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window.
 - Tests are `mixed` when the newest run passed and an earlier one of the same version failed. A run whose counts cannot be read is `uncounted`, never green.
-- A run that concluded successfully is still `red` when no test passed or its failed count is above zero.
+- A run that concluded successfully is still `red` when no test passed or its failed count is above zero. An earlier run is held to the same rule: when its log shows a failed test, no passed test or no counts, a green run after it gives `mixed`.
 - An acceptance covers the verdict and the ids of every run that was not good. The newest run is one of them when it is red or uncounted, also when the run itself concluded successfully.
 - In a watch tick, tests on production that are red, mixed or uncounted make the tick `unusual`. Pending or missing tests are shown and do not change the verdict.
 - Telemetry waits for the profile's soak time (`pending`). A pinned version that a later run replaced before that is judged on its closed window, and the line says `short soak: <n> min`; no requests in a closed window is `no-data`.

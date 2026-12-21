@@ -285,6 +285,15 @@ func (r *release) judgeNewest(newest ghRun, failedEarlier []string) (verdict, li
 	return "green", counts.text, nil, nil
 }
 
+// passed holds an earlier run to the rule of the newest one: a successful conclusion alone does not make it good.
+func (r *release) passed(run ghRun) (bool, error) {
+	if run.Conclusion != "success" {
+		return false, nil
+	}
+	counts, err := r.countTests(run)
+	return counts.counted && counts.passed > 0 && counts.failed == 0, err
+}
+
 // judgeTests gives the verdict, the line to show and the fingerprint an owner acceptance is tied to.
 func (r *release) judgeTests(env, version string, since time.Time) (testsJudgement, error) {
 	title, runs, err := r.testRuns(env, version, since)
@@ -296,7 +305,14 @@ func (r *release) judgeTests(env, version string, since time.Time) (testsJudgeme
 	var notGood []string
 	for i, run := range runs {
 		j.detail = append(j.detail, fmt.Sprintf("run %d: %s %s, created %s", run.DatabaseID, plainText(run.Status, 30), plainText(run.Conclusion, 30), plainText(run.CreatedAt, 30)))
-		if i > 0 && run.Status == "completed" && run.Conclusion != "success" {
+		if i == 0 || run.Status != "completed" {
+			continue
+		}
+		good, err := r.passed(run)
+		if err != nil {
+			return j, err
+		}
+		if !good {
 			notGood = append(notGood, strconv.FormatInt(run.DatabaseID, 10))
 		}
 	}
