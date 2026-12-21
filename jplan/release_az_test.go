@@ -201,6 +201,16 @@ func TestReleaseTelemetryWindowStaysOpenAfterALaterRunThatFailedToDeploy(t *test
 	}
 }
 
+func TestReleaseTelemetryWindowEndsWhereTheRerunOfAnOlderCandidateRunStarted(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.at("2026-12-20T16:00:00Z")
+	f.rerunAll(49512120318, "2026-12-20T15:00:00Z")
+	rel(root, "telemetry", "core")
+	if query := rendered(t, root, "20261218.150239", "telemetry-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-20T15:00:00Z);") {
+		t.Fatalf("a run that deployed before and is deploying again ends the window like any run in progress:\n%s", query)
+	}
+}
+
 func TestReleaseTelemetryWritesNoVerdictWhenAzureCannotBeRead(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.fail["az account get-access-token"] = "AADSTS70043: the refresh token has expired"

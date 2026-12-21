@@ -105,9 +105,7 @@ func TestReleaseProductionNowCountsTheDeployOfARunThatIsBeingRerun(t *testing.T)
 	out, code = rel(root, "deploy", "core")
 	wantRelease(t, out, code, 2, "run 50261832263 is in_progress\n", "verdict: running\n")
 
-	// A rerun of every job lists only the new ones.
-	f.jobs["50261832263 --attempt 1"] = f.jobs["50261832263"]
-	f.jobs["50261832263"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "in_progress"}}
+	f.rerunAll(50261832263, "2026-12-21T06:45:00Z")
 	out, code = rel(root, "tests", "core")
 	wantRelease(t, out, code, 0, prodNow)
 
@@ -399,6 +397,23 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 	if strings.Contains(out, "poll 3") || strings.Contains(out, "gate:") {
 		t.Fatalf("the rerun of the old run is the deploy, and rollback.md showed it:\n%s", out)
 	}
+}
+
+// rerunAll puts a recorded run into a rerun of every job: the job list holds only the new jobs, the attempt before keeps the recorded ones.
+func (f *releaseFake) rerunAll(id int64, started string) {
+	run := fmt.Sprint(id)
+	f.jobs[run+" --attempt 1"] = f.jobs[run]
+	f.jobs[run] = []ghJob{{Name: "Step 1 - Determine Environment", Status: "in_progress"}}
+	f.edit(id, func(run *ghRun) {
+		run.Status, run.Conclusion, run.Attempt, run.StartedAt, run.UpdatedAt = "in_progress", "", 2, started, started
+	})
+}
+
+func TestReleaseDeployOfARollbackTargetIsRunningWhileItsOldRunIsRerun(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.rerunAll(50040263611, "2026-12-21T06:45:00Z")
+	out, code := rel(root, "deploy", "core", "version=20261217.102949")
+	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 on prod, run 50040263611 is in_progress\n", "verdict: running\n")
 }
 
 func TestReleaseDeployGateCountsOnlyAReceiptWrittenSinceTheDeployThatWasReplaced(t *testing.T) {

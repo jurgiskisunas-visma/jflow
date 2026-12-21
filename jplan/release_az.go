@@ -357,7 +357,7 @@ func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, clo
 			return end, false, err
 		}
 		replaced := st.outcome == "deployed" && st.t0.After(dep.t0)
-		if !replaced && (onTarget || st.outcome != "running") {
+		if !replaced && (onTarget || run.Status == "completed") {
 			continue
 		}
 		started, err := time.Parse(time.RFC3339, run.StartedAt)

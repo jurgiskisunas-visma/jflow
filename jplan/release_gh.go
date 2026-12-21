@@ -487,11 +487,11 @@ func (r *release) notStarted(st, current *deployState, pin string) string {
 	switch {
 	case st == nil:
 		return strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))
-	case pin == "" || current == nil || current.run.version == pin:
+	case pin == "" || current == nil || current.run.version == pin || st.run.Status != "completed":
 		return ""
 	}
 	replaced := st.outcome == "deployed" && current.t0.After(st.t0)
-	ended := st.run.Status == "completed" && st.run.UpdatedAt <= current.t0.Format(time.RFC3339)
+	ended := st.run.UpdatedAt <= current.t0.Format(time.RFC3339)
 	if replaced || ended {
 		return fmt.Sprintf("deploy: %s/%s %s has no run on %s since %s was deployed %s (run %d)", r.project, r.app, pin, env, current.run.version, hm(current.t0), current.run.DatabaseID)
 	}
@@ -522,8 +522,8 @@ func (r *release) deployResult(dr deployRuns, st, current *deployState, pin stri
 	res.detail = []string{fmt.Sprintf("run: https://github.com/%s/actions/runs/%d", r.repo(), run.DatabaseID), "workflow: " + run.workflow}
 	check := r.afterNoDeploy(current)
 	switch {
-	// A run that is being rerun has not ended, also when the deploy of an earlier attempt counts.
 	case run.Status != "completed":
+		// A run that is being rerun has not ended, also when the deploy it made before counts.
 		res.verdict = "running"
 	case st.outcome == "failed":
 		res.verdict, res.code, res.next = "failed", 1, check
