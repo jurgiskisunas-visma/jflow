@@ -452,14 +452,35 @@ func TestWatchSourceThatNeverReturnedARowMakesCoveragePartialUntilItDoes(t *test
 	w.output["a"], w.output["b"] = "[]", "[]"
 	for day := 0; day <= 1; day++ {
 		w.at(day)
-		if out := w.scan(); !strings.Contains(out, "Coverage: partial; sources ok 2/2;") ||
+		if out := w.scan(); !strings.Contains(out, "Coverage: partial; sources ok 2/2;") || !strings.Contains(out, "last ok scan: never (for at least one source)\n") ||
 			!strings.Contains(out, "not scanned: a returned no rows (it never has); b returned no rows (it never has)\n") {
 			t.Fatalf("day %d: a filter that matches nothing is not a quiet day:\n%s", day, out)
 		}
 	}
+	if w.scan("cap=3"); w.from("a") != dayAt(-2)+"T00:00:00Z" {
+		t.Fatalf("the cap bounds the first-run window: from %s", w.from("a"))
+	}
 	w.output["a"] = rows(cell("x", 1, 1, 1))
-	if out := w.scan(); w.from("a") != dayAt(-1)+"T00:00:00Z" || !strings.Contains(out, "not scanned: b returned no rows (it never has)\n") {
-		t.Fatalf("the scan was ok and moved the cursor, and a source that returned a row is no longer named: from %s\n%s", w.from("a"), out)
+	if out := w.scan(); w.from("a") != dayAt(-6)+"T00:00:00Z" || !strings.Contains(out, "not scanned: b returned no rows (it never has)\n") {
+		t.Fatalf("an empty scan moves no cursor, and a source that returned a row is no longer named: from %s\n%s", w.from("a"), out)
+	}
+}
+
+func TestWatchSourceThatNeverReturnedARowIsReadFromItsFirstRunWindowWhenItDoes(t *testing.T) {
+	w := newWatchFixture(t)
+	w.output["a"] = "[]"
+	for day := 0; day < 7; day++ {
+		w.at(day)
+		w.scan()
+	}
+	w.at(7)
+	w.output["a"] = rows(cell("x", 7, 1, 1))
+	if out := w.scan(); w.from("a") != dayAt(0)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete; sources ok 2/2;") {
+		t.Fatalf("seven empty scans read nothing, so the first rows are read from the first scan's window: from %s\n%s", w.from("a"), out)
+	}
+	w.at(8)
+	if w.scan(); w.from("a") != dayAt(5)+"T00:00:00Z" {
+		t.Fatalf("the scan that returned rows moves the cursor: from %s", w.from("a"))
 	}
 }
 

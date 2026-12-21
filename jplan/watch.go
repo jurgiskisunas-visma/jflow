@@ -331,10 +331,11 @@ func appendWatchRun(dir string, run watchRunLine) error {
 	return err
 }
 
+// A scan with no rows read nothing: the window of a source that never returned a row stays at firstRunDays.
 func lastOKScan(runs []watchRunLine, source string) (at time.Time, run watchSourceRun, ok bool) {
 	for i := len(runs) - 1; i >= 0; i-- {
 		for _, s := range runs[i].Sources {
-			if at, ok := parseTime(runs[i].At); ok && s.Name == source && s.OK {
+			if at, ok := parseTime(runs[i].At); ok && s.Name == source && s.OK && s.Rows > 0 {
 				return at, s, true
 			}
 		}
