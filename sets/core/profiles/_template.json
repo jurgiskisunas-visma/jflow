@@ -44,10 +44,10 @@
     }
   ],
   "_watch": {
-    "_note": "Daily log watch (cards/watch.md). Rename to watch to switch it on. jplan watch scan runs preflight.run, then each source's run with {from} (UTC midnight, ISO), {out} (the file to write) and {profiles} (this folder) filled in. A source is ok when it exits 0 and {out} holds a JSON array of rows: sig (the signature, stable between builds and requests), day, count, affected, service, title, sample; numbers may be strings, other columns stay in the file. A row with sig *total carries the day's event count: events without a row then show as unattributed. The four day numbers, improve and spike show what jplan uses when they are left out; critical, bad, regressionGraceDays and the other keys are read by the session only.",
+    "_note": "Daily log watch (cards/watch.md). Rename to watch to switch it on. jplan watch scan runs preflight.run, then each source's run with {from} (UTC midnight, ISO), {out} (the file to write) and {profiles} (this folder) filled in. {out} and {profiles} are paths that may hold a space: write them in single quotes. A source is ok when it exits 0 and {out} holds a JSON array of rows: sig (the signature, stable between builds and requests), day, count, affected, service, title, sample; numbers may be strings, other columns stay in the file. A row with sig *total carries the day's event count: events without a row then show as unattributed. The four day numbers, improve and spike show what jplan uses when they are left out; critical, bad, regressionGraceDays and the other keys are read by the session only.",
     "preflight": { "run": "<command that fails when the sign-in expired>", "fix": "<what to tell the owner, with the exact sign-in command>" },
     "sources": [
-      { "name": "exceptions", "affected": "users", "run": "<command that queries the log store from {from} and writes the rows to {out}>" }
+      { "name": "exceptions", "affected": "users", "run": "<command that queries the log store from {from} and writes the rows to '{out}'>" }
     ],
     "firstRunDays": 7,
     "overlapDays": 2,

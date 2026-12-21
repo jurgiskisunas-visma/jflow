@@ -65,9 +65,9 @@
       "fix": "Azure sign-in expired. Ask the owner to run this in the Claude app's Terminal panel, then scan again; never run az login yourself: az login --tenant c166b9c4-5053-4eec-9665-aba0782d0804 --scope \"https://api.loganalytics.io/.default\""
     },
     "sources": [
-      { "name": "backend-exceptions", "affected": "companies", "run": "pwsh -NoProfile -File {profiles}/ato.watch.ps1 -Source backend-exceptions -From {from} -Out {out}" },
-      { "name": "backend-traces", "affected": "companies", "run": "pwsh -NoProfile -File {profiles}/ato.watch.ps1 -Source backend-traces -From {from} -Out {out}" },
-      { "name": "frontend-exceptions", "affected": "users", "run": "pwsh -NoProfile -File {profiles}/ato.watch.ps1 -Source frontend-exceptions -From {from} -Out {out}" }
+      { "name": "backend-exceptions", "affected": "companies", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source backend-exceptions -From {from} -Out '{out}'" },
+      { "name": "backend-traces", "affected": "companies", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source backend-traces -From {from} -Out '{out}'" },
+      { "name": "frontend-exceptions", "affected": "users", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source frontend-exceptions -From {from} -Out '{out}'" }
     ],
     "firstRunDays": 7,
     "overlapDays": 2,

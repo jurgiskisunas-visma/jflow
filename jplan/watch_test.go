@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -145,6 +146,25 @@ func TestWatchScanRunsEverySourceAndWritesTheWorklistIntoTheRunTask(t *testing.T
 	if len(w.scripts) != 3 || w.scripts[0] != "preflight" || f[1] != dayAt(-7)+"T00:00:00Z" || f[3] != filepath.Join(w.root, "_profiles") ||
 		filepath.Dir(f[2]) != filepath.Join(dir, "scratch") || !strings.HasPrefix(filepath.Base(f[2]), "a-") {
 		t.Fatalf("scripts: %q", w.scripts)
+	}
+}
+
+func TestWatchRunStringsOfTheShippedProfilesQuoteTheirPathPlaceholders(t *testing.T) {
+	bare := regexp.MustCompile(`(^|[^'])\{(out|profiles)\}`)
+	for path, entry := range map[string]string{"../sets/ato/profiles/ato.json": "watch", "../sets/core/profiles/_template.json": "_watch"} {
+		var p map[string]json.RawMessage
+		var cfg watchConfig
+		if err := readJSON(path, &p); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(p[entry], &cfg); err != nil || len(cfg.Sources) == 0 {
+			t.Fatalf("%s: %s has no sources: %v", path, entry, err)
+		}
+		for _, s := range cfg.Sources {
+			if bare.MatchString(s.Run) {
+				t.Errorf("%s: source %s breaks under a planning root with a space: %s", path, s.Name, s.Run)
+			}
+		}
 	}
 }
 
