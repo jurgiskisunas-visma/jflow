@@ -52,7 +52,7 @@ const usage = `jplan - task ledger
                                                     no-trigger marks one without "<limit>, <when to upgrade>"
   jplan watch scan [<project>] [cap=<days>]         daily log watch: run the profile's watch sources from each one's last good day,
                                                     count per signature and day, write the run's worklist.md; cap= lifts capDays once,
-                                                    also for the days the last scan skipped
+                                                    also for the days an earlier scan skipped
   jplan watch set <project> ticket=<KEY>|ignore="<reason>"|watch[=<days>]|clear <id>...
                                                     record the verdict on worklist rows
   jplan root                                        print the planning root

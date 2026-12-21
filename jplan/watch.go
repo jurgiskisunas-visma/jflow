@@ -347,14 +347,19 @@ func watchWindow(cfg watchConfig, runs []watchRunLine, source string, today time
 	from = today.AddDate(0, 0, -cfg.FirstRunDays)
 	if last, run, ok := lastOKScan(runs, source); ok {
 		from = utcDay(last).AddDate(0, 0, -cfg.OverlapDays)
-		// A capped scan is itself ok and moves the cursor: cap= goes back to the days it left out.
-		skippedFrom, _, _ := strings.Cut(run.Gap, "..")
-		if start, err := time.Parse(dayLayout, skippedFrom); cfg.capLifted && err == nil {
-			from = start
-		}
+		gap = run.Gap
+	}
+	// A capped scan is itself ok and moves the cursor: its gap goes from run to run until cap= reads it.
+	unread := from
+	skippedFrom, _, _ := strings.Cut(gap, "..")
+	if start, err := time.Parse(dayLayout, skippedFrom); err == nil {
+		unread = start
+	}
+	if cfg.capLifted {
+		from, gap = unread, ""
 	}
 	if floor := today.AddDate(0, 0, -cfg.CapDays); from.Before(floor) {
-		gap = from.Format(dayLayout) + ".." + floor.AddDate(0, 0, -1).Format(dayLayout)
+		gap = unread.Format(dayLayout) + ".." + floor.AddDate(0, 0, -1).Format(dayLayout)
 		from = floor
 	}
 	return from, gap

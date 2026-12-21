@@ -254,6 +254,40 @@ func TestWatchCapOnTheNextScanReadsTheGapTheLastScanNamed(t *testing.T) {
 	}
 }
 
+func TestWatchGapStaysNamedOnEveryScanUntilCapReadsIt(t *testing.T) {
+	w := newWatchFixture(t)
+	gap := "not scanned: a " + dayAt(-22) + ".." + dayAt(-15) + " (over capDays; "
+	w.at(-20)
+	w.scan()
+	w.at(0)
+	w.scan()
+	w.at(1)
+	if out := w.scan(); w.from("a") != dayAt(-2)+"T00:00:00Z" || !strings.Contains(out, "Coverage: partial") || !strings.Contains(out, gap) {
+		t.Fatalf("an ordinary scan in between keeps the gap named: from %s\n%s", w.from("a"), out)
+	}
+	if out := w.scan("cap=30"); w.from("a") != dayAt(-22)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete") {
+		t.Fatalf("cap= reads a gap that an older scan left: from %s\n%s", w.from("a"), out)
+	}
+	if out := w.scan(); w.from("a") != dayAt(-1)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete") {
+		t.Fatalf("a gap that was read is gone: from %s\n%s", w.from("a"), out)
+	}
+}
+
+func TestWatchSecondCappedScanKeepsTheStartOfTheFirstGap(t *testing.T) {
+	w := newWatchFixture(t)
+	w.at(-40)
+	w.scan()
+	w.at(-20)
+	w.scan()
+	w.at(0)
+	if out := w.scan(); w.from("a") != dayAt(-14)+"T00:00:00Z" || !strings.Contains(out, "not scanned: a "+dayAt(-42)+".."+dayAt(-15)+" (over capDays; ") {
+		t.Fatalf("both gaps are one span to read: from %s\n%s", w.from("a"), out)
+	}
+	if w.scan("cap=50"); w.from("a") != dayAt(-42)+"T00:00:00Z" {
+		t.Fatalf("cap= starts at the oldest unread day: from %s", w.from("a"))
+	}
+}
+
 func TestWatchScanTwiceLeavesThePatternFileByteIdentical(t *testing.T) {
 	w := newWatchFixture(t)
 	w.output["a"] = rows(cell("x", -2, 5, 2), cell("x", 0, 7, 3), cell("y", -1, 1, 0), total(-2, 5), total(-1, 1), total(0, 7))
