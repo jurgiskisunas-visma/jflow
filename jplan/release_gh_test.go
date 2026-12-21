@@ -1,0 +1,284 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const tnaWorkflow = "CD ATO TNA Container"
+
+func releaseOf(t *testing.T, root, app string) *release {
+	t.Helper()
+	r, err := loadRelease(root, []string{app})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (f *releaseFake) run(id int64) ghRun {
+	f.t.Helper()
+	for _, runs := range f.runs {
+		for _, run := range runs {
+			if run.DatabaseID == id {
+				return run
+			}
+		}
+	}
+	f.t.Fatalf("no run %d in the fixtures", id)
+	return ghRun{}
+}
+
+func TestReleaseRunTitleGivesTheEnvironmentAndTheVersion(t *testing.T) {
+	root, f := releaseFixture(t)
+	good := ghRun{DatabaseID: 3, DisplayTitle: "CD ATO Core Container #3 - stage 20261218.150239", Status: "completed", CreatedAt: "2026-12-18T15:00:00Z"}
+	noVersion := ghRun{DatabaseID: 2, DisplayTitle: "CD ATO Core Container #2 - stage", Status: "completed", CreatedAt: "2026-12-18T14:00:00Z"}
+	otherEnv := ghRun{DatabaseID: 1, DisplayTitle: "CD ATO Core Container #1 - dev 20261218.120000", Status: "completed", CreatedAt: "2026-12-18T13:00:00Z"}
+	f.runs = map[string][]ghRun{coreWorkflow: {good, noVersion, otherEnv}}
+	dr, err := releaseOf(t, root, "core").cdRuns()
+	if err != nil || len(dr.runs) != 1 || dr.runs[0].env != "stage" || dr.runs[0].version != "20261218.150239" || dr.runs[0].workflow != coreWorkflow || len(dr.notes) != 0 {
+		t.Fatalf("err %v, runs %+v, notes %v", err, dr.runs, dr.notes)
+	}
+
+	noVersion.CreatedAt = "2026-12-18T16:00:00Z"
+	f.runs = map[string][]ghRun{coreWorkflow: {noVersion, good}}
+	f.jobs["3"] = []ghJob{{Name: "Step 3 - Deploy Core", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-18T15:10:00Z"}}
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 1, "candidate: ato/core 20261218.150239 on stage since 2026-12-18 15:10Z (run 3)\n", "prod now: no deploy in the last 200 runs per workflow\n",
+		"note: the newest run of CD ATO Core Container has a title that does not parse: run 2, CD ATO Core Container #2 - stage\n", "verdict: missing\n")
+}
+
+func TestReleaseDeployIsJudgedByTheDeployJobNotByTheRunConclusion(t *testing.T) {
+	root, f := releaseFixture(t)
+	for _, c := range []struct {
+		app          string
+		run          int64
+		outcome, job string
+		t0           string
+	}{
+		{"core", 45194635912, "no-deploy", "", ""},
+		{"tna", 49260600521, "deployed", "Step 3 - Deploy TNA Containers", "2026-12-14T10:10:03Z"},
+		{"core", 49307282338, "failed", "Step 3 - Deploy Core DB + containers", ""},
+		{"tna", 49308270894, "no-deploy", "", ""},
+		{"core", 50759266385, "running", "", ""},
+		{"core", 50328524595, "deployed", "Step 3 - Deploy Core DB + containers", "2026-12-18T15:43:17Z"},
+	} {
+		run := f.run(c.run)
+		st, err := releaseOf(t, root, c.app).deployOf(run)
+		t0 := ""
+		if !st.t0.IsZero() {
+			t0 = st.t0.Format(time.RFC3339)
+		}
+		if err != nil || st.outcome != c.outcome || st.job != c.job || t0 != c.t0 {
+			t.Errorf("run %d (%s %s): outcome %s, job %q, t0 %s, err %v", c.run, run.Status, run.Conclusion, st.outcome, st.job, t0, err)
+		}
+	}
+	if f.called("gh run view 50759266385") != 0 {
+		t.Fatal("a run that is not completed is not looked into")
+	}
+}
+
+func TestReleaseNewestDeployMergesTheWorkflowsAndSkipsRunsThatDidNotDeploy(t *testing.T) {
+	root, f := releaseFixture(t)
+	for _, c := range []struct {
+		app, clock, env, version string
+		run                      int64
+	}{
+		{"core", "2026-12-21T06:50:00Z", "prod", "", 50261832263},
+		{"core", "2026-11-25T00:00:00Z", "prod", "", 45390436352},
+		{"core", "2026-11-24T10:00:00Z", "prod", "", 45197266396},
+		{"core", "2026-11-23T15:00:00Z", "prod", "", 0},
+		{"core", "2026-12-21T06:50:00Z", "stage", "20261215.083119", 49507623172},
+		{"tna", "2026-12-14T15:00:00Z", "prod", "", 49272739387},
+		{"tna", "2026-12-14T10:30:00Z", "prod", "", 49260600521},
+		{"core", "2026-11-01T00:00:00Z", "stage", "", 0},
+	} {
+		f.at(c.clock)
+		r := releaseOf(t, root, c.app)
+		dr, err := r.cdRuns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, err := r.newestDeploy(dr, c.env, c.version)
+		got := int64(0)
+		if dep != nil {
+			got = dep.run.DatabaseID
+		}
+		if err != nil || got != c.run {
+			t.Errorf("%s %s %s %s: run %d, want %d, err %v", c.app, c.clock, c.env, c.version, got, c.run, err)
+		}
+	}
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 1, "blocked: no deploy on stage in the last 200 runs per workflow\n")
+}
+
+func TestReleaseTestsVerdicts(t *testing.T) {
+	stage := func(app, version string) string { return "Playwright UI Tests stage | " + app + " | " + version }
+	counted := func(passed, failed int) string {
+		return fmt.Sprintf("  passed: %d\n  failed: %d\n  skipped: 0\n", passed, failed)
+	}
+	for _, c := range []struct {
+		name, app, version         string
+		add                        []ghRun
+		log                        string
+		verdict, line, fingerprint string
+	}{
+		{name: "green", app: "core", version: "20261218.150239", verdict: "green", fingerprint: "green:",
+			line: "green - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry"},
+		{name: "red", app: "core", version: "20261215.092554", verdict: "red", fingerprint: "red:49514322992",
+			line: "RED - 27 passed, 1 failed, 1 skipped (run 49514322992)"},
+		{name: "mixed", app: "recon", version: "20261218.082817", verdict: "mixed", fingerprint: "mixed:50259950749",
+			line: "MIXED - 24 passed, 0 failed, 1 skipped (run 50290136286); 1 passed on retry; failed earlier: run 50259950749"},
+		{name: "missing", app: "core", version: "20261218.999999", verdict: "missing", fingerprint: "missing:",
+			line: "MISSING - no run titled Playwright UI Tests stage | core | 20261218.999999 since 2026-12-15"},
+		{name: "pending", app: "core", version: "20261218.150239", verdict: "pending", fingerprint: "pending:", line: "pending - run 7 is queued",
+			add: []ghRun{{DatabaseID: 7, Status: "queued", CreatedAt: "2026-12-19T10:00:00Z"}}},
+		{name: "uncounted", app: "core", version: "20261218.150239", verdict: "uncounted", fingerprint: "uncounted:7", line: "UNCOUNTED - run 7 succeeded but its log has no count lines",
+			add: []ghRun{{DatabaseID: 7, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-19T10:00:00Z"}}, log: "Run tests\nDone\n"},
+		{name: "zero passed", app: "core", version: "20261218.150239", verdict: "red", fingerprint: "red:7", line: "RED - 0 passed, 0 failed, 0 skipped (run 7)",
+			add: []ghRun{{DatabaseID: 7, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-19T10:00:00Z"}}, log: counted(0, 0)},
+		{name: "a failed count on a green run", app: "core", version: "20261218.150239", verdict: "red", fingerprint: "red:7", line: "RED - 9 passed, 2 failed, 0 skipped (run 7)",
+			add: []ghRun{{DatabaseID: 7, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-19T10:00:00Z"}}, log: counted(9, 2)},
+		{name: "red without counts", app: "core", version: "20261218.150239", verdict: "red", fingerprint: "red:7", line: "RED - run 7 concluded cancelled",
+			add: []ghRun{{DatabaseID: 7, Status: "completed", Conclusion: "cancelled", CreatedAt: "2026-12-19T10:00:00Z"}}},
+		{name: "a rerun that passed after two failures", app: "core", version: "20261215.092554", verdict: "mixed", fingerprint: "mixed:6,49514322992",
+			line: "MIXED - 28 passed, 0 failed, 0 skipped (run 7); failed earlier: run 6, run 49514322992",
+			add:  []ghRun{{DatabaseID: 6, Status: "completed", Conclusion: "failure", CreatedAt: "2026-12-15T11:00:00Z"}, {DatabaseID: 7, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-15T12:00:00Z"}}, log: counted(28, 0)},
+	} {
+		root, f := releaseFixture(t)
+		for _, run := range c.add {
+			run.DisplayTitle = stage(c.app, c.version)
+			f.addRun(testsWorkflow, run, c.log)
+		}
+		j, err := releaseOf(t, root, c.app).judgeTests("stage", c.version, time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC))
+		if err != nil || j.verdict != c.verdict || j.line != c.line || j.fingerprint != c.fingerprint {
+			t.Errorf("%s: verdict %s, fingerprint %s, err %v\n  line %s\n  want %s", c.name, j.verdict, j.fingerprint, err, j.line, c.line)
+		}
+	}
+}
+
+func TestReleaseTestsStepReadsTheRunsFromTheDayOfTheDeployAndWritesNothingWhenALookupFails(t *testing.T) {
+	root, f := releaseFixture(t)
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, "candidate: ato/core 20261218.150239 on stage since 2026-12-18 15:43Z (run 50328524595)\n", "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n",
+		"tests: green - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry\n", "verdict: green\n",
+		"evidence: "+releaseFile(root, "core", "20261218.150239", "tests.md")+"\n", "next: jplan release candidate ato core\n")
+	if f.called("gh run list -R Visma-AO-Solutions-AdvisoryTools/playwright.uitests --workflow Playwright UI Tests --created >=2026-12-18 --limit 1000") != 1 {
+		t.Fatalf("calls: %v", f.calls)
+	}
+	file := readFile(t, releaseFile(root, "core", "20261218.150239", "tests.md"))
+	for _, want := range []string{"verdict: green\n", "title: Playwright UI Tests stage | core | 20261218.150239\n", "run 50330697844: completed success, created 2026-12-18T15:48:36Z\n", "fingerprint: green:\n"} {
+		if !strings.Contains(file, want) {
+			t.Fatalf("tests.md lacks %q:\n%s", want, file)
+		}
+	}
+
+	for _, prefix := range []string{"gh run list -R Visma-AO-Solutions-AdvisoryTools/core", "gh run view 50328524595", "gh run list -R Visma-AO-Solutions-AdvisoryTools/playwright.uitests", "gh run view 50330697844"} {
+		root, f := releaseFixture(t)
+		f.fail[prefix] = "HTTP 502: [bad](https://e.vil) gateway"
+		out, code := rel(root, "tests", "core")
+		wantRelease(t, out, code, 1, "blocked: gh run ", "HTTP 502: bad https: //e.vil gateway")
+		if strings.Contains(out, "verdict:") || exists(releaseFile(root, "core", "20261218.150239", "tests.md")) {
+			t.Fatalf("%s failed, yet a verdict was given:\n%s", prefix, out)
+		}
+	}
+}
+
+func TestReleaseDeployVerdicts(t *testing.T) {
+	root, f := releaseFixture(t)
+	out, code := rel(root, "deploy", "core", "version=20261217.144153")
+	wantRelease(t, out, code, 1, "deploy: ato/core 20261217.144153 on prod, run 50261832263 is completed success\n", "deployed 2026-12-18T09:09:05Z by job Step 3 - Deploy Core DB + containers\n",
+		"verdict: deployed\ngate: NOT SHOWN - no candidate.md or rollback.md for 20261217.144153", "next: jplan release watch ato core wait version=20261217.144153\n")
+
+	os.WriteFile(releaseFile(root, "core", "20261217.144153", "candidate.md"), []byte("verdict: clean\n"), 0o644)
+	out, code = rel(root, "deploy", "core")
+	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: "+releaseFile(root, "core", "20261217.144153", "deploy.md")+"\nnext: jplan release watch ato core wait\n")
+	if strings.Contains(out, "gate:") {
+		t.Fatalf("a version that was shown raises no gate line:\n%s", out)
+	}
+
+	out, code = rel(root, "deploy", "core", "version=20261214.123844")
+	wantRelease(t, out, code, 1, "run 49307282338 is completed failure\n", "deploy job Step 3 - Deploy Core DB + containers did not succeed; what runs on prod now is not known from here\n",
+		"verdict: failed\n", "next: the owner checks the run; jplan release rollback ato core shows the previous version\n")
+
+	out, code = rel(root, "deploy", "core", "version=20991231.000000")
+	wantRelease(t, out, code, 2, "deploy: ato/core has no run on prod 20991231.000000\n", "verdict: not-started\n", "next: jplan release deploy ato core wait version=20991231.000000\n")
+
+	f.at("2026-11-23T14:35:00Z")
+	out, code = rel(root, "deploy", "core")
+	wantRelease(t, out, code, 1, "run 45194635912 is completed success\n", "no deploy job succeeded in this run: nothing was deployed\n", "verdict: no-deploy\n")
+
+	f.at("2026-12-14T14:30:00Z")
+	out, code = rel(root, "deploy", "tna")
+	wantRelease(t, out, code, 1, "run 49308270894 is completed cancelled\n", "verdict: no-deploy\n")
+
+	f.at("2026-12-14T10:30:00Z")
+	out, code = rel(root, "deploy", "tna")
+	wantRelease(t, out, code, 1, "run 49260600521 is completed failure\n", "deployed 2026-12-14T10:10:03Z by job Step 3 - Deploy TNA Containers\n",
+		"other jobs did not succeed: Step 2b - Create VCDM Issue prod, Step 5 - VCDM Post-Deploy & Confluence\n", "verdict: deployed-with-failures\n", "gate: NOT SHOWN", "next: jplan release watch ato tna wait\n")
+}
+
+func TestReleaseDeployWaitPollsUntilTheRunEndsOrTheLimit(t *testing.T) {
+	root, f := releaseFixture(t)
+	started := ghRun{DatabaseID: 50800000001, DisplayTitle: "CD ATO Core Container #390 - prod 20261218.150239", Status: "in_progress", CreatedAt: "2026-12-21T06:40:00Z"}
+	f.addRun(coreWorkflow, started, "")
+	out, code := rel(root, "deploy", "core")
+	wantRelease(t, out, code, 2, "run 50800000001 is in_progress\n", "verdict: running\n", "next: jplan release deploy ato core wait\n")
+	if len(f.slept) != 0 {
+		t.Fatal("without wait, deploy does not sleep")
+	}
+
+	out, code = rel(root, "deploy", "core", "wait")
+	wantRelease(t, out, code, 2, "poll 1: deploy: ato/core 20261218.150239 on prod, run 50800000001 is in_progress\n", "poll 25: ", "verdict: running\n")
+	if len(f.slept) != 25 || f.slept[0] != time.Minute || strings.Contains(out, "poll 26") || f.called("gh run view 50800000001") != 0 {
+		t.Fatalf("slept %v:\n%s", f.slept, out)
+	}
+
+	f.slept = nil
+	f.onSleep = func() {
+		if len(f.slept) == 2 {
+			f.runs[coreWorkflow][0].Status, f.runs[coreWorkflow][0].Conclusion = "completed", "success"
+			f.jobs["50800000001"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T07:15:00Z"}}
+		}
+	}
+	out, code = rel(root, "deploy", "core", "wait")
+	wantRelease(t, out, code, 1, "poll 2: ", "run 50800000001 is completed success\n", "verdict: deployed\ngate: NOT SHOWN")
+	if len(f.slept) != 2 || strings.Contains(out, "poll 3") {
+		t.Fatalf("slept %v:\n%s", f.slept, out)
+	}
+}
+
+func TestReleaseRollbackShowsThePreviousVersionThatReallyDeployed(t *testing.T) {
+	root, f := releaseFixture(t)
+	out, code := rel(root, "rollback", "core")
+	wantRelease(t, out, code, 0, "rollback: ato/core, prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n",
+		"previous: 20261217.102949, deployed 2026-12-17 15:47Z (run 50040263611); 2 commits would be removed\n",
+		"note: Images only: the database upgrade of the newer version stays. Check the removed commits for migrations first.\n", "verdict: target\n",
+		"deploy by hand: https://github.com/Visma-AO-Solutions-AdvisoryTools/core/actions/workflows/cd-core-container.yml > Run workflow: environment=prod, repo_specific_tag=20261217.102949\n",
+		"evidence: "+releaseFile(root, "core", "20261217.102949", "rollback.md")+"\n", "next: the owner deploys. After the owner starts the deploy: jplan release deploy ato core wait\n")
+	if file := readFile(t, releaseFile(root, "core", "20261217.102949", "rollback.md")); !strings.Contains(file, "commits that would be removed:\n- 1111111 Change A #8990\n- 2222222 Change B #8991\n") {
+		t.Fatalf("rollback.md:\n%s", file)
+	}
+
+	f.at("2026-12-15T12:00:00Z")
+	out, code = rel(root, "rollback", "core")
+	wantRelease(t, out, code, 0, "prod now: 20261215.081213 ", "previous: 20261214.100109, deployed 2026-12-14 11:35Z (run 49275473390); 1 commits would be removed\n")
+
+	f.at("2026-12-14T15:00:00Z")
+	out, code = rel(root, "rollback", "tna")
+	wantRelease(t, out, code, 0, "prod now: 20261214.084939 since 2026-12-14 11:18Z (run 49272739387)\n", "previous: 20261210.150601, deployed 2026-12-11 08:21Z (run 48742847977); 1 commits would be removed\n",
+		"note: Images only: database migrations of the newer version stay.\n")
+
+	f.at("2026-12-11T09:00:00Z")
+	out, code = rel(root, "rollback", "tna")
+	wantRelease(t, out, code, 1, "prod now: 20261210.150601 ", "no earlier deploy of another version on prod\n", "verdict: none\n", "evidence: none\n")
+
+	for i := 0; i < runWindow; i++ {
+		f.runs[tnaWorkflow] = append(f.runs[tnaWorkflow], ghRun{DatabaseID: int64(1000 + i), DisplayTitle: "CD ATO TNA Container #1 - int 20261101.000000", Status: "completed", Conclusion: "success", CreatedAt: "2026-11-01T00:00:00Z"})
+	}
+	out, code = rel(root, "rollback", "tna")
+	wantRelease(t, out, code, 1, "the previous deploy on prod is older than the last 200 runs per workflow\n", "verdict: none\n")
+}

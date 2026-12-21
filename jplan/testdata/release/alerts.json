@@ -1,0 +1,11 @@
+{
+  "count": 4,
+  "data": [
+    {"fired": "2026-12-18T09:30:12.4410000Z", "monitorService": "Platform", "name": "Pool-HighCPU", "severity": "Sev2", "summary": "", "targetResourceName": "sql-pool-one"},
+    {"fired": "2026-12-18T01:24:34.6378749Z", "monitorService": "Platform", "name": "Pool-HighCPU", "severity": "Sev2", "summary": "", "targetResourceName": "sql-pool-one"},
+    {"fired": "2026-12-17T15:55:44.990585Z", "monitorService": "Platform", "name": "Queue-HighActiveMessages", "severity": "Sev2", "summary": "", "targetResourceName": "bus-one"},
+    {"fired": "2026-12-14T14:57:38.0100922Z", "monitorService": "Smart Detector", "name": "FailureAnomalies-insights-one", "severity": "Sev3", "summary": "sample detection summary", "targetResourceName": "insights-one"}
+  ],
+  "skip_token": null,
+  "total_records": 4
+}

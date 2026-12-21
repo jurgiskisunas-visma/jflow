@@ -1,0 +1,33 @@
+{
+  "core/20261217.144153...20261218.150239": {"total_commits":12,"commits":[
+    {"sha":"2599c83a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change one (#9001)\n\nBody of the first change."},
+    {"sha":"4a6d8181b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7","message":"Change two (#9002)"},
+    {"sha":"f4b67eb2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8","message":"Change three (#9003)"},
+    {"sha":"d592d7f3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9","message":"Change four (#9004)"},
+    {"sha":"724bb304e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0","message":"Change five"},
+    {"sha":"ab027865f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1","message":"Change six"},
+    {"sha":"04f16306a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2","message":"Merge pull request #9005 from org/branch"},
+    {"sha":"eb33bf97b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3","message":"Change eight (#9006)"},
+    {"sha":"06b094d8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4","message":"Change nine (#9007)"},
+    {"sha":"b999f9b9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5","message":"Change ten (#9008)"},
+    {"sha":"80ad26a0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6","message":"Change eleven (#9009)"},
+    {"sha":"bc94ac01f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7","message":"Change twelve (#9010)"}
+  ]},
+  "core/20261217.144153...20261215.092554": {"total_commits":0,"commits":[]},
+  "core/20261217.102949...20261217.144153": {"total_commits":2,"commits":[
+    {"sha":"1111111a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change A (#8990)"},
+    {"sha":"2222222a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change B (#8991)"}
+  ]},
+  "core/20261214.100109...20261215.081213": {"total_commits":1,"commits":[
+    {"sha":"3333333a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change C (#8980)"}
+  ]},
+  "tna/20261215.125246...20261218.144942": {"total_commits":4,"commits":[
+    {"sha":"4444444a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change D (#701)"},
+    {"sha":"5555555a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change E (#702)"},
+    {"sha":"6666666a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change F (#703)"},
+    {"sha":"7777777a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change G (#704)"}
+  ]},
+  "tna/20261210.150601...20261214.084939": {"total_commits":1,"commits":[
+    {"sha":"8888888a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change H (#690)"}
+  ]}
+}
