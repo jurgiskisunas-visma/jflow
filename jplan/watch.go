@@ -111,6 +111,7 @@ type worklistRow struct {
 	p                     *watchPattern
 	flags                 []string
 	count, affected, days int
+	last                  string
 }
 
 func cmdWatch(root string, pos []string, kv map[string]string, out io.Writer) error {
@@ -569,8 +570,20 @@ func (p *watchPattern) daysWithEvents(today time.Time, within int) int {
 	return n
 }
 
-// The baseline is the median of the days before the scanned ones, so one earlier burst does not hide the next.
 // A verdict acknowledges the days before its judged day and the count that day had then: the overlap must not raise the same spike again.
+func (p *watchPattern) acknowledged(day string, cell watchCell) bool {
+	return day < p.Judged || day == p.Judged && cell.Count <= p.JudgedCount
+}
+
+// A row's numbers must not depend on the scan that prints them: a rescan on an open run keeps what the gate showed.
+func (p *watchPattern) counted(day string, cell watchCell, unjudgedFrom string) bool {
+	if p.Verdict == "" {
+		return day >= unjudgedFrom
+	}
+	return !p.acknowledged(day, cell)
+}
+
+// The baseline is the median of the days before the scanned ones, so one earlier burst does not hide the next.
 func (p *watchPattern) spike(cfg watchConfig, since string) bool {
 	highest := 0
 	var earlier []int
@@ -578,7 +591,7 @@ func (p *watchPattern) spike(cfg watchConfig, since string) bool {
 		switch {
 		case day < since:
 			earlier = append(earlier, cell.Count)
-		case day > p.Judged, day == p.Judged && cell.Count > p.JudgedCount:
+		case !p.acknowledged(day, cell):
 			highest = max(highest, cell.Count)
 		}
 	}
@@ -622,7 +635,12 @@ func (p *watchPattern) flags(cfg watchConfig, since string, today time.Time) []s
 	return flags
 }
 
+func firstRunFrom(cfg watchConfig, today time.Time) string {
+	return today.AddDate(0, 0, -cfg.FirstRunDays).Format(dayLayout)
+}
+
 func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[string]string, today time.Time) (rows, known []worklistRow) {
+	unjudgedFrom := firstRunFrom(cfg, today)
 	for _, p := range patterns {
 		since, scanned := from[p.Source]
 		if !scanned {
@@ -630,7 +648,8 @@ func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[s
 		}
 		row := worklistRow{p: p, days: p.daysWithEvents(today, cfg.Classes.Improve.WithinDays)}
 		for day, cell := range p.Days {
-			if day >= since {
+			row.last = max(row.last, day)
+			if p.counted(day, cell, unjudgedFrom) {
 				row.count += cell.Count
 				row.affected = max(row.affected, cell.Affected)
 			}
@@ -765,17 +784,22 @@ func worklistBody(cfg watchConfig, line watchRunLine, patterns map[string]*watch
 		from[run.Name] = run.From
 	}
 	var b strings.Builder
-	rows, known := worklistRows(cfg, patterns, from, utcDay(now()))
+	today, within := utcDay(now()), cfg.Classes.Improve.WithinDays
+	rows, known := worklistRows(cfg, patterns, from, today)
 	if len(rows) == 0 {
 		b.WriteString("no rows\n")
 	} else {
-		b.WriteString("| id | flags | source | service | count | affected | days | first | title |\n|---|---|---|---|---|---|---|---|---|\n")
+		b.WriteString("| id | flags | source | service | count | affected (peak day) | days | first | last | title |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	}
 	for _, r := range rows {
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d/%d | %s | %s |\n", r.p.ID, strings.Join(r.flags, ", "), r.p.Source, plainText(r.p.Service, 40),
-			r.count, r.affected, r.days, cfg.Classes.Improve.WithinDays, r.p.First, plainText(r.p.Title, 100))
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %d | %d/%d | %s | %s | %s |\n", r.p.ID, strings.Join(r.flags, ", "), r.p.Source, plainText(r.p.Service, 40),
+			r.count, r.affected, r.days, within, r.p.First, r.last, plainText(r.p.Title, 100))
 	}
-	fmt.Fprintf(&b, "\nknown, counted in the scanned days: %d (verdict, key, id, count)\n", len(known))
+	if len(rows) > 0 {
+		fmt.Fprintf(&b, "\ncount: events after the pattern's verdict, or since %s when it has none; affected (peak day): the highest day's reach among those days, not a total over them; "+
+			"days n/%d: days with events in the last %d, today included; first: the first sighting; last: the newest day with events\n", firstRunFrom(cfg, today), within, within)
+	}
+	fmt.Fprintf(&b, "\nknown, with events since their verdict: %d (verdict, key, id, count)\n", len(known))
 	for _, r := range known {
 		key := "-"
 		if r.p.Ticket != "" {

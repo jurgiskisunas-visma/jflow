@@ -129,6 +129,16 @@ func tableRow(worklist, id string) string {
 	return ""
 }
 
+func tableLines(worklist string) string {
+	var lines []string
+	for _, line := range strings.Split(worklist, "\n") {
+		if strings.HasPrefix(line, "| ") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func TestWatchScanRunsEverySourceAndWritesTheWorklistIntoTheRunTask(t *testing.T) {
 	w := newWatchFixture(t)
 	w.output["a"] = rows(cell("x", 0, 5, 2), total(0, 5))
@@ -140,13 +150,35 @@ func TestWatchScanRunsEverySourceAndWritesTheWorklistIntoTheRunTask(t *testing.T
 	if worklist := readFile(t, filepath.Join(dir, "worklist.md")); !strings.HasSuffix(out, worklist) || !strings.HasPrefix(worklist, "Coverage: ") {
 		t.Fatalf("worklist.md is the printed worklist, coverage first:\n%s", worklist)
 	}
-	if row := tableRow(out, watchID("a", "x")); !strings.Contains(row, "| new | a | Core | 5 | 2 | 1/7 | "+dayAt(0)+" | title of x |") {
+	if row := tableRow(out, watchID("a", "x")); !strings.Contains(row, "| new | a | Core | 5 | 2 | 1/7 | "+dayAt(0)+" | "+dayAt(0)+" | title of x |") {
 		t.Fatalf("row: %q in\n%s", row, out)
 	}
 	f := strings.Split(w.scripts[1], "|")
 	if len(w.scripts) != 3 || w.scripts[0] != "preflight" || f[1] != dayAt(-7)+"T00:00:00Z" || f[3] != filepath.Join(w.root, "_profiles") ||
 		filepath.Dir(f[2]) != filepath.Join(dir, "scratch") || !strings.HasPrefix(filepath.Base(f[2]), "a-") {
 		t.Fatalf("scripts: %q", w.scripts)
+	}
+}
+
+func TestWatchRescanWithALaterFromKeepsTheNumbersAndTheOrderOfTheTable(t *testing.T) {
+	w := newWatchFixture(t)
+	w.output["a"] = rows(cell("burst", -7, 546, 3), cell("daily", -6, 20, 10), cell("daily", -1, 15, 2), cell("daily", 0, 5, 3))
+	first := w.scan()
+	if row := tableRow(first, watchID("a", "burst")); !strings.Contains(row, "| new | a | Core | 546 | 3 | 0/7 | "+dayAt(-7)+" | "+dayAt(-7)+" |") {
+		t.Fatalf("the first scan counts its whole window: %q", row)
+	}
+	if row := tableRow(first, watchID("a", "daily")); !strings.Contains(row, "| new, recurring | a | Core | 40 | 10 | 3/7 | "+dayAt(-6)+" | "+dayAt(0)+" |") {
+		t.Fatalf("count is the sum, affected the peak day, last the newest day: %q", row)
+	}
+
+	w.output["a"] = rows(cell("daily", -1, 15, 2), cell("daily", 0, 5, 3))
+	second := w.scan()
+	if w.from("a") != dayAt(-2)+"T00:00:00Z" || tableLines(second) != tableLines(first) {
+		t.Fatalf("a rescan from %s that found nothing new changes no row:\n%s\n---\n%s", w.from("a"), tableLines(first), tableLines(second))
+	}
+	legend := "count: events after the pattern's verdict, or since " + dayAt(-7) + " when it has none; affected (peak day): "
+	if !strings.Contains(second, "| id | flags | source | service | count | affected (peak day) | days | first | last | title |\n") || !strings.Contains(second, "|\n\n"+legend) {
+		t.Fatalf("the header names the peak day and a legend follows the table:\n%s", second)
 	}
 }
 
@@ -498,8 +530,8 @@ func TestWatchTicketAndIgnoreStandUnderKnownWithTheNewCountNeverAsRows(t *testin
 	if tableRow(out, ticketed) != "" || tableRow(out, ignored) != "" || tableRow(out, fresh) == "" {
 		t.Fatalf("a judged pattern is not a row, an unjudged one is:\n%s", out)
 	}
-	if !strings.Contains(out, "known, counted in the scanned days: 2 (verdict, key, id, count)\n- ticket TAC-12 "+ticketed+" 14\n- ignore - "+ignored+" 4\n") {
-		t.Fatalf("known lines carry the new count:\n%s", out)
+	if !strings.Contains(out, "known, with events since their verdict: 2 (verdict, key, id, count)\n- ticket TAC-12 "+ticketed+" 9\n- ignore - "+ignored+" 4\n") {
+		t.Fatalf("known lines carry the count since the verdict:\n%s", out)
 	}
 	if p := w.pattern(ignored); !strings.Contains(p, `"verdict":"ignore","reason":"expected on deploy"`) {
 		t.Fatalf("pattern: %s", p)
@@ -544,8 +576,8 @@ func TestWatchVerdictHidesUntilItsDateThenShowsOnlyWhenRecurring(t *testing.T) {
 
 			w.at(2)
 			w.output["a"] = rows(cell("x", 0, 1, 1), cell("x", 1, 1, 1), cell("x", 2, 1, 1))
-			if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- watch - "+id+" 3\n") {
-				t.Fatalf("hidden before its date, counted under known:\n%s", out)
+			if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- watch - "+id+" 2\n") {
+				t.Fatalf("hidden before its date, the two days since the verdict counted under known:\n%s", out)
 			}
 
 			w.at(3)
@@ -654,8 +686,8 @@ func TestWatchSpikeIsAcknowledgedByAVerdictAndRaisedAgainOnlyForALaterDay(t *tes
 	w.set("ticket=TAC-7", id)
 	for day := 1; day <= 3; day++ {
 		w.at(day)
-		if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- ticket TAC-7 "+id+" 40\n") {
-			t.Fatalf("day %d: the judged spike is still in the window and stays under known:\n%s", day, out)
+		if out := w.scan(); strings.Contains(out, id) {
+			t.Fatalf("day %d: the judged spike is still in the window; it is no row and nothing came after the verdict to count:\n%s", day, out)
 		}
 	}
 
@@ -694,7 +726,7 @@ func TestWatchSpikeThatGrowsOnTheDayOfItsVerdictIsRaisedAgain(t *testing.T) {
 		t.Fatalf("the verdict saw 25 events of a day that ended with 5000:\n%s", out)
 	}
 	w.set("ticket=TAC-7", id)
-	if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- ticket TAC-7 "+id+" 5000\n") {
+	if out := w.scan(); strings.Contains(out, id) {
 		t.Fatalf("a verdict on a later day acknowledges the whole day:\n%s", out)
 	}
 
