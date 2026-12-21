@@ -155,7 +155,10 @@ func watchProject(root string, pos []string) (string, error) {
 	var names []string
 	for _, path := range files {
 		var p profile
-		if readJSON(path, &p) == nil && len(p.Watch) > 0 {
+		if err := readJSON(path, &p); err != nil {
+			return "", err
+		}
+		if len(p.Watch) > 0 {
 			names = append(names, strings.TrimSuffix(filepath.Base(path), ".json"))
 		}
 	}

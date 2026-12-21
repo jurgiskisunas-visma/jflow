@@ -627,6 +627,17 @@ func TestWatchScanNamesAMissingOrAmbiguousWatchEntry(t *testing.T) {
 	}
 }
 
+func TestWatchScanWithoutAProjectNamesAProfileThatDoesNotParse(t *testing.T) {
+	w := newWatchFixture(t)
+	path := filepath.Join(w.root, "_profiles", "p.json")
+	if err := os.WriteFile(path, []byte(`{"project":"p","watch":{"sources":[]},}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runErr(w.root, "watch", "scan"); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "invalid character") {
+		t.Fatalf("a JSON error is not a missing watch entry: %v", err)
+	}
+}
+
 func TestWatchSetRefusesAnUnknownIDOrVerdictAndWritesNothing(t *testing.T) {
 	w := newWatchFixture(t)
 	w.output["a"] = rows(cell("x", 0, 5, 1))
