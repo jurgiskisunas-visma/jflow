@@ -58,6 +58,47 @@
       "close": "After merge to the default branch, list the feed again and record that the issue is gone. aikido_ignore_issue is an outward write: draft the reason, wait for the human's yes."
     }
   },
+  "watch": {
+    "_note": "Daily log watch (cards/watch.md). jplan watch scan runs the sources; the other keys are recipes for the session. Runner and queries sit next to this file: ato.watch.ps1, ato.watch.<source>.kql. The queries are adapted from ato-workflow:appinsights queries/*.kql (same service mapping and frontend attribution ladder): change both together. PROD only.",
+    "preflight": {
+      "run": "az account get-access-token --query expiresOn -o tsv && az account get-access-token --resource https://api.loganalytics.io --query expiresOn -o tsv",
+      "fix": "Azure sign-in expired. Ask the owner to run this in the Claude app's Terminal panel, then scan again; never run az login yourself: az login --tenant c166b9c4-5053-4eec-9665-aba0782d0804 --scope \"https://api.loganalytics.io/.default\""
+    },
+    "sources": [
+      { "name": "backend-exceptions", "affected": "companies", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source backend-exceptions -From {from} -Out '{out}'" },
+      { "name": "backend-traces", "affected": "companies", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source backend-traces -From {from} -Out '{out}'" },
+      { "name": "frontend-exceptions", "affected": "users", "run": "pwsh -NoProfile -File '{profiles}/ato.watch.ps1' -Source frontend-exceptions -From {from} -Out '{out}'" }
+    ],
+    "firstRunDays": 7,
+    "overlapDays": 2,
+    "capDays": 14,
+    "watchDays": 14,
+    "classes": {
+      "_note": "2026-12-21: starting numbers, from the appinsights skill's reach hints (over 5 companies is broad; over 20 events on one tenant is a stuck loop). Tune after a week. affected 0 on a backend row means the row carries no company (OpenTelemetry rows of the Public API today): judge by count.",
+      "critical": { "affected": 10 },
+      "bad": { "affected": 3, "count": 20 },
+      "improve": { "minDays": 3, "withinDays": 7 },
+      "spike": { "factor": 5, "minCount": 20 },
+      "regressionGraceDays": 3
+    },
+    "extras": [
+      "Error queues: load ato-workflow:appinsights and run its error-queues.ps1 with -Hours covering the time since the 'last ok scan' line of the worklist (at most 743); when that line says never, the hours since the first day of the coverage line. A queue with new above 0 is a row: BAD unless an exception row of this run explains it on the same day. Never peek, receive, re-send or delete a message. Script failed: add 'error queues skipped: <reason>' to the coverage line."
+    ],
+    "drill": "The row's sample and stack are in the run's scratch/<source>-*.json. For more, load ato-workflow:appinsights and use its drill recipes with the row's raw ProblemId. az expired and the owner will not sign in: ato-workflow:grafana, when its MCP server is connected.",
+    "existingTicket": "Atlassian MCP searchJiraIssuesUsingJql, cloudId spiris.atlassian.net, project = TAC and then the legacy project = ATO, statusCategory != Done. Pass 1 (backend only, browser frames are minified): text ~ \"<Class.Method of the signature>\". Pass 2: text ~ \"<exception type or message head>\". Pass 3 (traces): the longest fixed phrase of the template. Match on the description, not the title alone.",
+    "recentWork": "Repo by service: Core, PublicApi, AdminTool = core; Recon = Recon; Taxation = taxation; TNA = tna; org Visma-AO-Solutions-AdvisoryTools. gh pr list -R <org>/<repo> --state merged --search \"merged:>=<first sighting minus 7 days>\" --limit 50 --json number,title,headRefName,author,mergedAt,files. Keep the PRs whose files hold the top own-code frame's file or folder (browser rows: the app's WebApp folder). When that finds nothing, or the first sighting is the start of the scanned window: git fetch origin, then git log -S '<identifier>' --since='6 months ago' origin/<default> in the service's repo. Telemetry text never goes onto a command line: the identifier is a class or method name of the frame made of letters, digits, dots and underscores only; a trace row has no frame, so find its fixed phrase in the source with the Grep tool first and search for the identifier of the code that logs it. The Jira key is the TAC- or ATO- key of the title or the branch. For the best candidate run the ato-workflow:my-work script with that key: it gives the prod deploy that first held the change (date, version, run link) and its configuration flags per environment. Tie the row to the work only when prod got it before the first sighting; otherwise call it a candidate.",
+    "flags": "The flag is the related ticket's Feature Flag field (customfield_10363), <Service>.<FlagName>. A configuration feature is turned off by a PR to common.infra bicep/3_configuration/env-prod-application-configuration.parameters.json and the app-settings deploy; a company flag in the Toolsite flag list. Both are the owner's actions: state the flag, its prod value (my-work) and the step.",
+    "rollback": "State the version to return to: the prod deploy before the suspect one (my-work: version, date, run link) and the app's CD workflow (CD ATO Core, CD ATO Core Container, CD ATO PublicApi, CD ATO Recon Container, CD ATO Taxation Container, CD ATO TNA Container). Never start a deploy. _todo: who approves a prod rollback and the workflow input; ask the owner once and write it here.",
+    "replicate": "At most 3 BAD rows a run, one attempt each, never against STAGE or PROD and never with customer data. Read the throwing code with git fetch origin, then git show origin/<default>:<path>, never the working tree (the path comes from git ls-tree or the Glob tool, never copied from telemetry text), and name the input that reaches it. When the path is reachable from the UI and the native validation slot is free, reproduce it there with ato-agents:ui-tester and a test company (ato-testdata:local-test-companies). Otherwise write the steps and mark them untested.",
+    "assignee": "1. The author of the related work's PR (Jira accountId through lookupJiraAccountId). 2. Else the most frequent author of the last 10 commits on the throwing file on origin's default branch, bots and svc-ato left out; on a tie the most recent author. 3. Else unassigned. The human picks at the gate.",
+    "ticket": {
+      "issueType": "Technical Task (project TAC)",
+      "labels": "app-insights-triage, the service (core, recon, taxation, tna), frontend for browser rows",
+      "epic": "None by default; ask at the gate when several drafts share one cause.",
+      "related": "Link type Connect to the related work's key, and the key in the description.",
+      "body": "Title '<service>: <exception type> in <Class.Method or page>'. What happens, evidence (counts per day, companies or users affected, first sighting, sample message, top frames), related work (key, PR, prod deploy date), suggested fix, replication result, done criteria. Reads in 1 to 3 minutes. A company id only when the fix needs that tenant; never a user id or a name."
+    }
+  },
   "reviewers": {
     "code": "ato-agents:code-reviewer",
     "testCoverage": "ato-agents:test-coverage-reviewer",

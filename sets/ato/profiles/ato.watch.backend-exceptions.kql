@@ -1,0 +1,41 @@
+// ATO log watch, backend workspace. Adapted from ato-workflow:appinsights queries/exceptions.kql: change both together.
+// One row per signature and day, plus a *total row per day. No double quotes and no percent sign: az.cmd eats them.
+// The signature drops what moves between builds: the parameter list of OpenTelemetry rows and the compiler's state machine, closure, lambda and local function names.
+let events = AppExceptions
+| where TimeGenerated >= datetime({from})
+| where AppRoleName matches regex @'(?i)advisor|core|recon|tna|tax|admintool|publicapi'
+| extend CompanyId = tostring(Properties.CompanyId)
+| extend role = tolower(AppRoleName)
+| extend service = case(
+    role contains 'recon', 'Recon',
+    role contains 'tna', 'TNA',
+    role contains 'admintool', 'AdminTool',
+    role contains 'tax', 'Taxation',
+    'Core')
+| extend method = replace_regex(replace_regex(ProblemId, @'\(.*', ''), @'\+<([^+]+)>d__\d+[^.]*\.MoveNext', @'.\1')
+| extend method = replace_regex(method, @'\+<>c(__DisplayClass\d+_\d+)?[^.+]*', '')
+| extend method = replace_regex(method, @'\+<<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?>d[^.]*\.MoveNext', @'.\1')
+| extend method = replace_regex(method, @'\.<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?', @'.\1')
+| extend method = replace_regex(
+    replace_regex(method, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
+    @'\d{4,}', '{n}')
+// The sample gets the same guid and number masks: a draft may quote it.
+| extend scrubbed = replace_regex(
+    replace_regex(OuterMessage, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
+    @'\d{4,}', '{n}')
+| extend sig = strcat('be|', service, '|', method)
+| extend day = startofday(TimeGenerated);
+union
+  (events
+  | summarize
+      count     = sum(ItemCount),
+      affected  = dcountif(CompanyId, isnotempty(CompanyId)),
+      title     = any(method),
+      sample    = any(scrubbed),
+      type      = any(ExceptionType),
+      problemId = any(ProblemId),
+      role      = any(AppRoleName),
+      operation = any(OperationName),
+      stack     = any(tostring(Details))
+    by sig, service, day),
+  (events | summarize count = sum(ItemCount) by day | extend sig = '*total')
