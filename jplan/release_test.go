@@ -331,7 +331,7 @@ func TestReleaseCandidateShowsTheBlockTheOwnerDecidesOn(t *testing.T) {
 		"deploy by hand: https://github.com/Visma-AO-Solutions-AdvisoryTools/core/actions/workflows/cd-core-container.yml > Run workflow: environment=prod, repo_specific_tag=20261218.150239\n",
 		"dashboard: https://grafana-apy-prod.westeurope.cloudapp.azure.com/dashboards/f/TeEq3vXWz/?orgId=1\n",
 		"evidence: "+releaseFile(root, "core", "20261218.150239", "candidate.md")+"\n",
-		"next: the owner decides. After the owner starts the deploy: jplan release deploy ato core wait\n")
+		"next: the owner decides. After the owner starts the deploy: jplan release deploy ato core wait version=20261218.150239\n")
 	file := readFile(t, releaseFile(root, "core", "20261218.150239", "candidate.md"))
 	for _, want := range []string{"verdict: not-clean\n", "commits since 20261217.144153:\n- 2599c83 Change one #9001\n", "- bc94ac0 Change twelve #9010\n"} {
 		if !strings.Contains(file, want) {
@@ -450,7 +450,7 @@ func TestReleaseStatusShowsTheNewestReleaseFolderAndWhatComesNext(t *testing.T) 
 	}
 	out, code = rel(root, "status", "core")
 	wantRelease(t, out, code, 0, "status: ato/core 20261218.150239 (", "  candidate.md: not-clean\n  telemetry.md: unusual\n  tests.md: green\n",
-		"next: the owner decides. After the owner starts the deploy: jplan release deploy ato core wait\n")
+		"next: the owner decides. After the owner starts the deploy: jplan release deploy ato core wait version=20261218.150239\n")
 
 	byHand := releaseFile(root, "core", "20261218.150239", "tests-investigation.md")
 	if err := os.WriteFile(byHand, []byte("verdict: "+strings.Repeat("x", 300)+"\nnext: "+strings.Repeat("y", 300)+"\n"), 0o644); err != nil {

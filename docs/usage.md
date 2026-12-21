@@ -144,12 +144,12 @@ No ledger task. `jplan release` reads the deploy runs, the test runs, the teleme
 | `jplan release tests <app>` | The test runs of that version | green, mixed, red, missing, uncounted, pending |
 | `jplan release telemetry <app>` | The time since the deploy against the seven days before it | ok, unusual, no-data, pending |
 | `jplan release accept <app> <version> reason="..."` | Records that you let a non-green test result through | - |
-| `jplan release deploy <app> wait` | The production deploy run, polled until it ends | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
-| `jplan release watch <app> wait` | One tick after the deploy: telemetry, fired alerts, the tests on production | ok, unusual, no-data, pending, complete |
+| `jplan release deploy <app> wait version=<v>` | The production deploy run of that version, polled until it ends; `not-started` while no run of it exists | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
+| `jplan release watch <app> wait version=<v>` | One tick after the deploy: telemetry, fired alerts, the tests on production | ok, unusual, no-data, pending, complete |
 | `jplan release rollback <app>` | The previous version that really deployed, the commits that would go, how to deploy it | target, none |
 | `jplan release status <app>` | Where the newest release stands and what comes next | - |
 
-Put the project before the app when more than one profile holds an app of that name. `version=<v>` pins a version; `at=<time>` replays a check at an earlier moment. Exit code 0 is ok, 2 means wait and run again, 1 needs attention. A lookup that fails prints `blocked:` and writes no verdict.
+Put the project before the app when more than one profile holds an app of that name. `version=<v>` pins a version, and the `next:` lines after the candidate block carry it, so `deploy` and `watch` never report another version; `at=<time>` replays a check at an earlier moment. Exit code 0 is ok, 2 means wait and run again, 1 needs attention. A lookup that fails prints `blocked:` and writes no verdict.
 
 How it judges:
 - A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window.

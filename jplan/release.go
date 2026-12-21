@@ -578,7 +578,7 @@ func (r *release) showCandidate(cand, target *deployState, tests testsOutcome, t
 	version := cand.run.version
 	res := stepResult{file: "candidate.md", version: version, findings: tele.findings, verdict: "clean",
 		extra: []string{"deploy by hand: " + r.fill(r.def.DeployHow, version)},
-		next:  "the owner decides. After the owner starts the deploy: " + r.cmd("deploy", "wait")}
+		next:  "the owner decides. After the owner starts the deploy: " + r.cmd("deploy", "wait", pinArg(version))}
 	behind := ""
 	if target != nil {
 		commits, err := r.commitsBetween(target.run.version, version)

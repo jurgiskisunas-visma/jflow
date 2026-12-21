@@ -413,7 +413,7 @@ func (r *release) deployResult(dr deployRuns, st *deployState, pin string) stepR
 		res.verdict, res.code, res.next = "no-deploy", 1, check
 		res.subject = append(res.subject, "no deploy job succeeded in this run: nothing was deployed")
 	default:
-		res.verdict, res.code, res.next = "deployed", 0, r.cmd("watch", "wait", pinArg(pin))
+		res.verdict, res.code, res.next = "deployed", 0, r.cmd("watch", "wait", pinArg(run.version))
 		res.subject = append(res.subject, fmt.Sprintf("deployed %s by job %s", st.t0.Format(time.RFC3339), st.job))
 		if run.Conclusion != "success" {
 			res.verdict, res.code = "deployed-with-failures", 1
@@ -485,6 +485,6 @@ func (r *release) stepRollback() (int, error) {
 	}
 	res.extra = []string{"deploy by hand: " + r.fill(r.def.DeployHow, previous.run.version)}
 	res.detail = append([]string{"commits that would be removed:"}, commits.lines()...)
-	res.next = "the owner deploys. After the owner starts the deploy: " + r.cmd("deploy", "wait")
+	res.next = "the owner deploys. After the owner starts the deploy: " + r.cmd("deploy", "wait", pinArg(previous.run.version))
 	return r.finish(res)
 }

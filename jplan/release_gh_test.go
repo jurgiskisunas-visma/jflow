@@ -195,7 +195,7 @@ func TestReleaseDeployVerdicts(t *testing.T) {
 
 	os.WriteFile(releaseFile(root, "core", "20261217.144153", "candidate.md"), []byte("verdict: clean\n"), 0o644)
 	out, code = rel(root, "deploy", "core")
-	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: "+releaseFile(root, "core", "20261217.144153", "deploy.md")+"\nnext: jplan release watch ato core wait\n")
+	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: "+releaseFile(root, "core", "20261217.144153", "deploy.md")+"\nnext: jplan release watch ato core wait version=20261217.144153\n")
 	if strings.Contains(out, "gate:") {
 		t.Fatalf("a version that was shown raises no gate line:\n%s", out)
 	}
@@ -218,7 +218,7 @@ func TestReleaseDeployVerdicts(t *testing.T) {
 	f.at("2026-12-14T10:30:00Z")
 	out, code = rel(root, "deploy", "tna")
 	wantRelease(t, out, code, 1, "run 49260600521 is completed failure\n", "deployed 2026-12-14T10:10:03Z by job Step 3 - Deploy TNA Containers\n",
-		"other jobs did not succeed: Step 2b - Create VCDM Issue prod, Step 5 - VCDM Post-Deploy & Confluence\n", "verdict: deployed-with-failures\n", "gate: NOT SHOWN", "next: jplan release watch ato tna wait\n")
+		"other jobs did not succeed: Step 2b - Create VCDM Issue prod, Step 5 - VCDM Post-Deploy & Confluence\n", "verdict: deployed-with-failures\n", "gate: NOT SHOWN", "next: jplan release watch ato tna wait version=20261214.084939\n")
 }
 
 func TestReleaseDeployWaitPollsUntilTheRunEndsOrTheLimit(t *testing.T) {
@@ -251,6 +251,23 @@ func TestReleaseDeployWaitPollsUntilTheRunEndsOrTheLimit(t *testing.T) {
 	}
 }
 
+func TestReleaseDeployOfAPinnedVersionWaitsForItsRunAndPinsTheWatch(t *testing.T) {
+	root, f := releaseFixture(t)
+	version := "20261218.150239"
+	f.onSleep = func() {
+		if len(f.slept) == 2 {
+			f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000001, DisplayTitle: "CD ATO Core Container #390 - prod " + version, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-21T06:51:00Z"}, "")
+			f.jobs["50800000001"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T06:52:00Z"}}
+		}
+	}
+	out, code := rel(root, "deploy", "core", "wait", "version="+version)
+	wantRelease(t, out, code, 1, "poll 1: deploy: ato/core has no run on prod "+version+"\n", "poll 2: ", "run 50800000001 is completed success\n", "verdict: deployed\n",
+		"next: jplan release watch ato core wait version="+version+"\n")
+	if strings.Contains(out, "50261832263") {
+		t.Fatalf("the older deploy of another version was reported:\n%s", out)
+	}
+}
+
 func TestReleaseRollbackShowsThePreviousVersionThatReallyDeployed(t *testing.T) {
 	root, f := releaseFixture(t)
 	out, code := rel(root, "rollback", "core")
@@ -258,7 +275,7 @@ func TestReleaseRollbackShowsThePreviousVersionThatReallyDeployed(t *testing.T) 
 		"previous: 20261217.102949, deployed 2026-12-17 15:47Z (run 50040263611); 2 commits would be removed\n",
 		"note: Images only: the database upgrade of the newer version stays. Check the removed commits for migrations first.\n", "verdict: target\n",
 		"deploy by hand: https://github.com/Visma-AO-Solutions-AdvisoryTools/core/actions/workflows/cd-core-container.yml > Run workflow: environment=prod, repo_specific_tag=20261217.102949\n",
-		"evidence: "+releaseFile(root, "core", "20261217.102949", "rollback.md")+"\n", "next: the owner deploys. After the owner starts the deploy: jplan release deploy ato core wait\n")
+		"evidence: "+releaseFile(root, "core", "20261217.102949", "rollback.md")+"\n", "next: the owner deploys. After the owner starts the deploy: jplan release deploy ato core wait version=20261217.102949\n")
 	if file := readFile(t, releaseFile(root, "core", "20261217.102949", "rollback.md")); !strings.Contains(file, "commits that would be removed:\n- 1111111 Change A #8990\n- 2222222 Change B #8991\n") {
 		t.Fatalf("rollback.md:\n%s", file)
 	}
