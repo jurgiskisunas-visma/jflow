@@ -166,7 +166,7 @@ Two gates:
 1. **Tests not green.** `candidate` refuses until you accepted exactly that result. The flow investigates first and shows you what failed and why; `jplan release accept` then records your reason, and the hook asks you before it runs. A new failed run needs a new acceptance.
 2. **The candidate.** The flow shows the candidate block and stops. You start the deploy by hand. The hook asks before any `gh workflow run` and any `gh run rerun`, and `deploy` prints `gate: NOT SHOWN` for a version that reached production without that block.
 
-After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick is investigated and reported to you at once.
+After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick is investigated and reported to you at once. The ticks belong to one deploy run: a version that is deployed again, as after a rollback, is watched again.
 
 The profile's `release` section holds every name the track uses: `org`, `envs`, `runTitle`, `versionTag`, `tests`, `telemetry` (login text, query files, baseline, thresholds), `alerts`, `watch.ticksMin`, `links`, and per app `repo`, `cd`, `deployJob`, `roles`, `tests`, `deployHow`, `rollbackNote`. The starter profile carries a disabled `_release` block to copy from.
 

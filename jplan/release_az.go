@@ -442,12 +442,20 @@ func (r *release) tickDue(dep *deployState) (tick int, nextDue time.Time) {
 	if tick < len(ticks) {
 		nextDue = dep.t0.Add(time.Duration(ticks[tick] * float64(time.Minute)))
 	}
-	if tick > 0 && r.at.IsZero() {
-		if _, err := os.Stat(filepath.Join(r.dir(dep.run.version), fmt.Sprintf("watch-%d.md", tick))); err == nil {
-			tick = 0
-		}
+	if tick > 0 && r.at.IsZero() && r.tickDone(dep, tick) {
+		tick = 0
 	}
 	return tick, nextDue
+}
+
+func (r *release) watchHead(dep *deployState) string {
+	return fmt.Sprintf("watch: %s/%s %s on %s since %s (run %d)", r.project, r.app, dep.run.version, dep.run.env, hm(dep.t0), dep.run.DatabaseID)
+}
+
+// tickDone holds a tick file to its deploy: the version folder also keeps the ticks of an earlier deploy of that version.
+func (r *release) tickDone(dep *deployState, tick int) bool {
+	file := filepath.Join(r.dir(dep.run.version), fmt.Sprintf("watch-%d.md", tick))
+	return fileLine(file, r.watchHead(dep)+", tick ") != ""
 }
 
 func (r *release) stepWatch(pin string, wait bool) (int, error) {
@@ -470,7 +478,7 @@ func (r *release) stepWatch(pin string, wait bool) (int, error) {
 		tick, nextDue = r.tickDue(dep)
 	}
 	ticks := len(r.cfg.Watch.TicksMin)
-	head := fmt.Sprintf("watch: %s/%s %s on %s since %s (run %d)", r.project, r.app, dep.run.version, env, hm(dep.t0), dep.run.DatabaseID)
+	head := r.watchHead(dep)
 	again := r.cmd("watch", "wait", pinArg(pin))
 	switch {
 	case tick > 0:

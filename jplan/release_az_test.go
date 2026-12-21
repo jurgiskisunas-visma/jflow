@@ -269,6 +269,30 @@ func TestReleaseWatchRunsEachTickOnceAndCollapsesMissedTicks(t *testing.T) {
 	wantRelease(t, out, code, 0, "all 4 ticks are done\n", "verdict: complete\n", "dashboard: https://grafana-apy-prod.westeurope.cloudapp.azure.com/dashboards/f/TeEq3vXWz/?orgId=1\n")
 }
 
+func TestReleaseWatchOfASecondDeployOfTheSameVersionRunsItsOwnTicks(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry, f.alerts = recorded(t, "telemetry-tna.json", nil), `{"data": [], "total_records": 0}`
+	watch := []string{"watch", "tna", "version=20261214.084939"}
+	for clock, tick := range map[string]string{"2026-12-14T10:21:00Z": "tick 1 of 4", "2026-12-14T11:12:00Z": "tick 4 of 4"} {
+		f.at(clock)
+		out, code := rel(root, watch...)
+		wantRelease(t, out, code, 0, "since 2026-12-14 10:10Z (run 49260600521), "+tick)
+	}
+
+	f.at("2026-12-14T11:30:00Z")
+	before := f.called("az monitor")
+	out, code := rel(root, watch...)
+	wantRelease(t, out, code, 0, "watch: ato/tna 20261214.084939 on prod since 2026-12-14 11:18Z (run 49272739387), tick 1 of 4 (10 minutes)\n", "verdict: ok\n")
+	f.at("2026-12-14T12:19:00Z")
+	out, code = rel(root, watch...)
+	wantRelease(t, out, code, 0, "(run 49272739387), tick 4 of 4 (60 minutes)\n", "verdict: ok\n")
+	if f.called("az monitor") != before+2 {
+		t.Fatalf("the second deploy is measured in each of its ticks: %v", f.calls)
+	}
+	out, code = rel(root, watch...)
+	wantRelease(t, out, code, 0, "all 4 ticks are done\n", "verdict: complete\n")
+}
+
 func TestReleaseWatchFirstTickIsNoDataWhenNothingIsServedSinceTheDeploy(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.telemetry = `[{"part": "total", "id": "requests", "window": "0", "baseline": "640227"}]`
