@@ -70,7 +70,7 @@ flowchart LR
 | **Evidence gate** | **you** | ready, more work, or drop |
 | Land | the orchestrator; you merge | CI green, conflicts merged, reviewers asked |
 
-Other tracks use the same ledger: **investigate** a question (findings, options, ticket drafts), **review** a colleague's PR (`/jpeerreview`), and **prototype** an MVP end to end on your machine with no gates (`/jflow prototype ...`).
+Other tracks use the same ledger: **investigate** a question (findings, options, ticket drafts), **review** a colleague's PR (`/jpeerreview`), and **prototype** an MVP end to end on your machine with no gates (`/jflow prototype ...`). **Release** (`/j-release <app>`) takes an app from its candidate environment to production with no ledger task: `jplan release` computes the verdicts on tests, telemetry and alerts, you decide and start the deploy, and it watches the hour after.
 
 ## What the agent cannot skip
 
@@ -85,6 +85,8 @@ Instructions in a prompt work most of the time, not every time. The rules a mode
 | Draft PR to review | `jplan set <key> status=review` | there is no passing verify for HEAD, or a report is missing for a reviewer of the tier |
 | Implementer stops | `jti-gate` hook | build, lint or tests are red, 0 tests ran, or the tree changed after the last green run |
 | Ready, reviewers, merge | `user-guard` hook | always asks you first |
+| A release candidate | `jplan release candidate` | the tests are not green and you have not accepted exactly that result |
+| Accept a test result, start a deploy | `user-guard` hook | always asks you first, on `jplan release accept` and on `gh workflow run` |
 | A review round | `jflow-review` Workflow | a reviewer opened none of the changed files: its report is rejected |
 
 Every refusal says what is missing and names its override, `force="reason"`. An override is recorded in the ledger and read by Improve.
@@ -125,7 +127,7 @@ Everything project-specific lives in one JSON file per project, `<planning root>
 | Preset | For | What it brings |
 |---|---|---|
 | **starter** (`sets/core/profiles/_template.json`) | any repository | check blocks for Node, .NET, Go and Python, general reviewers, one local validation slot |
-| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure |
+| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure, the release track for core, tna, Recon and taxation |
 | **eaccounting** (`-PluginSets eaccounting`) | Visma eAccounting | PR guidelines checked line by line, Spiris design system, local-app slots |
 
 No profile yet? On the first `/jflow` in a new project, the flow copies the starter, fills in what the repo tells it (build and test commands from its README, CLAUDE.md, package or solution files), and asks you once for the rest. A project's tooling stays in that project: ATO's reviewers never review your side project.
@@ -197,7 +199,7 @@ The Mayor is installed separately and stays off until you enable it: see [docs/m
 | `claude/workflows/jflow-review.js` | the review loop: tier, every reviewer at once, coordination, fixes, three rounds at most |
 | `claude/agents` | planner, implementer, designer, muse |
 | `claude/hooks` | `user-guard` (secret files, outbound actions), `jti-gate` and `jti-receipt` (implementer receipt), slot lock, tests |
-| `claude/skills/*` | `j-peer-review`, `j-unflag`, `write-for-review`, `clean-code`, `friction-to-skill` |
+| `claude/skills/*` | `j-peer-review`, `j-unflag`, `j-release`, `write-for-review`, `clean-code`, `friction-to-skill` |
 | `jplan/` | the ledger, receipts, tier, PR state, the Mayor; Go, with tests |
 | `sets/<set>/` | presets: profiles, notes and project-only skills (`core`, `ato`, `eaccounting`, `personal`); `lean` is plugins only |
 | `plugins.json` | marketplaces, plugins, skills and tools per set |

@@ -143,6 +143,30 @@ Acceptance over the next 10 runs:
 - Fewer than 10 tasks wait on the owner, with a median age under 3 days.
 - At least 3 unattended runs end in a usable draft.
 
+### 2026-12-21: the release track
+
+The owner deploys two apps to production several times a day. The checks before and after were the same each time and were done by hand or by a model reading prose: nothing computed them, nothing recorded them, and nothing stopped a model from letting a failed test run through or from starting a deploy.
+
+Built: `jplan release` (`tests`, `telemetry`, `accept`, `candidate`, `deploy`, `watch`, `rollback`, `status`), the `j-release` skill, two ask rules in `user-guard`, and a `release` section in the profile that holds every repo, workflow, workspace and role name.
+
+| Decision | Reason |
+|---|---|
+| Go subcommands that call `gh` and `az` themselves, not a Workflow or a prompt | A verdict has to be the same for the same input, and a model cannot hold a human gate or a 60-minute wait. Every command ends with a `next:` line, so the script carries the sequence |
+| State under `_release/<project>/<app>/<version>/`, no ledger task | A task per release would hit the queue limit within days |
+| "Deployed" means the deploy job succeeded | In the recorded history one run concluded `failure` and had deployed; another was green and had deployed nothing |
+| Test counts come from the run log | A green run with zero tests, or one whose counts cannot be read, is not green |
+| A failed run of a version needs the owner's acceptance, also after a green rerun | The acceptance is tied to a fingerprint of the result, so a new failed run asks again |
+| Telemetry is compared per request against the seven days before the deploy | The candidate environment is idle at night and bursts after every deploy; per-hour counts would show both as findings |
+| When the OpenTelemetry share of requests shifts, exceptions are judged by type | The deploy that changes a service's telemetry shape would otherwise make every problem id look new |
+| Fired alerts come from Azure Resource Graph | It is the source the alert channels are fed from, and it needs no chat read |
+| Ticks at 10, 20, 30 and 60 minutes, each over the whole window | Before 10 minutes ingestion lag leaves the window nearly empty, and a later tick contains every earlier one |
+| The code only reads; the test fake fails on any command outside a read-only allowlist | The owner starts every deploy. `user-guard` asks before `gh workflow run` in every project |
+| The query file is passed as `@file` | It removes the quoting problems of a query inside a shell string, and no call changes the active subscription |
+
+Not done, on purpose: browser telemetry (it needs its own noise calibration), CPU and memory trends (platform alerts cover the thresholds, the dashboard is a link), a check of who started the production run.
+
+Known limit: a model can still write `accept.md` by hand. The candidate block prints the acceptance and its reason, so one the owner did not give is in front of them at the second gate.
+
 ## 6. Improvement paths
 
 - Measure first: tokens and wall time per task, review passes per ticket, findings accepted against findings raised.
