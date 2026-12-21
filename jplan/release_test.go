@@ -466,6 +466,17 @@ func TestReleaseStatusShowsTheNewestReleaseFolderAndWhatComesNext(t *testing.T) 
 	}
 }
 
+func TestReleaseStatusKeepsTheVersionWhenTheNewestFileNamesNoNextStep(t *testing.T) {
+	root, _ := releaseFixture(t)
+	version := "20261215.092554"
+	rel(root, "candidate", "core", "version="+version)
+	earlier := time.Now().Add(-time.Hour)
+	os.Chtimes(releaseFile(root, "core", version, "tests.md"), earlier, earlier)
+	rel(root, "accept", "core", version, "reason=flaky")
+	out, code := rel(root, "status", "core")
+	wantRelease(t, out, code, 0, "status: ato/core 20261215.092554 (", "  accept.md: none\n", "next: jplan release candidate ato core version=20261215.092554\n")
+}
+
 func TestReleaseStepsGiveTheSameEvidenceForTheSameInput(t *testing.T) {
 	root, _ := releaseFixture(t)
 	steps := [][]string{{"tests", "core"}, {"telemetry", "core"}, {"candidate", "core"}, {"deploy", "core", "version=20261217.144153"},

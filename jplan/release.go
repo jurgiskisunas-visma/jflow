@@ -505,7 +505,7 @@ func (r *release) stepStatus() (int, error) {
 	}
 	next := fileLine(newest, "next: ")
 	if next == "" {
-		next = r.cmd("candidate")
+		next = r.cmd("candidate", pinArg(filepath.Base(folder)))
 	}
 	fmt.Fprintln(r.out, clip("next: "+next, maxLine))
 	return 0, nil
