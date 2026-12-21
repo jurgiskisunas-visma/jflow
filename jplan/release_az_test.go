@@ -187,6 +187,19 @@ func TestReleaseTelemetryJudgesAPinnedVersionWhoseWindowALaterRunClosedBeforeThe
 	wantRelease(t, out, code, 2, "telemetry: pending - the window is 6.7 of 20 minutes\n", "verdict: pending\n")
 }
 
+func TestReleaseTelemetryWindowStaysOpenAfterALaterRunThatFailedToDeploy(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.at("2026-12-20T16:00:00Z")
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000002, DisplayTitle: "CD ATO Core Container #391 - stage 20261218.160000", Status: "completed", Conclusion: "failure",
+		CreatedAt: "2026-12-18T15:50:00Z", UpdatedAt: "2026-12-18T16:05:00Z"}, "")
+	f.jobs["50800000002"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-18T16:04:00Z"}}
+	out, code := rel(root, "telemetry", "core")
+	wantRelease(t, out, code, 1, "candidate: ato/core 20261218.150239 on stage since 2026-12-18 15:43Z (run 50328524595)\n", "verdict: unusual\n")
+	if query := rendered(t, root, "20261218.150239", "telemetry-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-20T15:57:00Z);") {
+		t.Fatalf("the version still runs after a deploy that failed, so its window goes on:\n%s", query)
+	}
+}
+
 func TestReleaseTelemetryWritesNoVerdictWhenAzureCannotBeRead(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.fail["az account get-access-token"] = "AADSTS70043: the refresh token has expired"

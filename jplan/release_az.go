@@ -343,28 +343,34 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 	return m, nil
 }
 
-// windowEnd closes the window at the next run on the candidate environment: from then on another version answers.
+// windowEnd closes the window at the start of the next run on the candidate environment that is running or deployed after it:
+// from then on another version answers. A run that failed in its deploy job or deployed nothing leaves the version in place.
 func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
 	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
 	if dep.run.env != r.cfg.Envs.Candidate {
 		return end, false, nil
 	}
+	t0 := dep.t0.Format(time.RFC3339)
 	for i := len(dr.runs) - 1; i >= 0; i-- {
 		run := dr.runs[i]
-		if run.env != dep.run.env || run.CreatedAt <= dep.run.CreatedAt {
+		if run.env != dep.run.env || run.DatabaseID == dep.run.DatabaseID || run.UpdatedAt <= t0 {
 			continue
 		}
 		st, err := r.deployOf(run)
 		if err != nil {
 			return end, false, err
 		}
-		if st.outcome == "no-deploy" {
+		if st.outcome != "running" && !(st.outcome == "deployed" && st.t0.After(dep.t0)) {
 			continue
 		}
-		if started, err := time.Parse(time.RFC3339, run.CreatedAt); err == nil && started.Before(end) {
-			return started, true, nil
+		started, err := time.Parse(time.RFC3339, run.StartedAt)
+		if err != nil || !started.Before(end) {
+			break
 		}
-		break
+		if started.Before(dep.t0) {
+			started = dep.t0
+		}
+		return started, true, nil
 	}
 	return end, false, nil
 }
