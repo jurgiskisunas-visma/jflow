@@ -144,7 +144,7 @@ The daily check of a project's production telemetry. No code changes, and read-o
 `worklist.md` starts with a `Coverage:` line: how many sources ran, which days, and what was not scanned. Below it are the rows to judge:
 - `new`: a signature nobody judged yet. It stays a row until it gets a verdict.
 - `recurring`: seen on 3 of the last 7 days.
-- `spike`: a day count at 5 times the pattern's usual day and at least 20, also for a pattern that already has a ticket or is ignored.
+- `spike`: a day count at 5 times the pattern's usual day and at least 20, also for a pattern that already has a ticket or is ignored. Recording its verdict again acknowledges it: only a later day raises it again.
 
 Patterns with a verdict are listed under `known` with their count and are not raised again. The numbers come from the profile.
 

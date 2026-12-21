@@ -449,6 +449,38 @@ func TestWatchSpikeRaisesAJudgedPatternAgain(t *testing.T) {
 	}
 }
 
+func TestWatchSpikeIsAcknowledgedByAVerdictAndRaisedAgainOnlyForALaterDay(t *testing.T) {
+	w := newWatchFixture(t)
+	id := watchID("a", "x")
+	w.at(-5)
+	w.output["a"] = rows(cell("x", -9, 4, 1), cell("x", -8, 4, 1))
+	w.scan()
+	w.set("ticket=TAC-7", id)
+
+	w.at(0)
+	w.output["a"] = rows(cell("x", 0, 40, 1))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 |") {
+		t.Fatalf("the spike is a row on its day:\n%s", out)
+	}
+	w.set("ticket=TAC-7", id)
+	for day := 1; day <= 3; day++ {
+		w.at(day)
+		if out := w.scan(); tableRow(out, id) != "" || !strings.Contains(out, "- ticket TAC-7 "+id+" 40\n") {
+			t.Fatalf("day %d: the judged spike is still in the window and stays under known:\n%s", day, out)
+		}
+	}
+
+	w.output["a"] = rows(cell("x", 0, 40, 1), cell("x", 3, 60, 1))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 |") {
+		t.Fatalf("a spike on a day after the verdict is a row again:\n%s", out)
+	}
+
+	w.set("clear", id)
+	if p := w.pattern(id); strings.Contains(p, `"judged"`) {
+		t.Fatalf("clear forgets the verdict day: %s", p)
+	}
+}
+
 func TestWatchDropsOldCellsAndPatternsWithoutCellsButKeepsTicketsAndIgnores(t *testing.T) {
 	w := newWatchFixture(t)
 	w.at(-40)
