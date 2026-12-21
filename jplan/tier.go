@@ -14,7 +14,7 @@ import (
 var (
 	tiers            = []string{"light", "standard", "full"}
 	configExts       = []string{".json", ".yml", ".yaml", ".bicep", ".config", ".xml", ".tf", ".ini", ".env.example"}
-	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens"}
+	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens", "sceptic": "sceptic brief"}
 	classLine        = regexp.MustCompile(`(?i)Class:\W*(simple|normal|hard)\b`)
 	floorLine        = regexp.MustCompile(`(?mi)^\W*Review floor:\W*(light|standard|full)\b`)
 )
@@ -79,9 +79,9 @@ func effortFor(tier string, max bool) string {
 }
 
 func rolesFor(tier string, p profile, security bool) []string {
-	roles := []string{"code", "lens"}
+	roles := []string{"code", "sceptic", "lens"}
 	if tier != "light" {
-		roles = []string{"code", "testCoverage", "featureFlag", "lean", "lens"}
+		roles = []string{"code", "sceptic", "testCoverage", "featureFlag", "lean", "lens"}
 	}
 	if tier == "full" {
 		for _, role := range sortedKeys(p.Reviewers) {
@@ -115,6 +115,15 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	if err != nil {
 		return tierResult{}, err
 	}
+	class, floor := planClass(t.dir)
+	classText := "no plan class"
+	if class != "" {
+		classText = "plan class " + class
+	}
+	return classify(numstat, class, floor, classText, p), nil
+}
+
+func classify(numstat, class, floor, classText string, p profile) tierResult {
 	total, nonTest := 0, 0
 	var codeHits, configHits []string
 	for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
@@ -139,11 +148,6 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 			}
 		}
 	}
-	class, floor := planClass(t.dir)
-	classText := "no plan class"
-	if class != "" {
-		classText = "plan class " + class
-	}
 	r := tierResult{tier: "standard", reasons: []string{fmt.Sprintf("%d non-test lines changed, %d in total", nonTest, total), classText}}
 	for _, h := range codeHits {
 		r.reasons = append(r.reasons, "sensitive path in code: "+h)
@@ -167,7 +171,7 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	}
 	r.effort = effortFor(r.tier, class == "hard" || len(codeHits) > 0)
 	r.roles = rolesFor(r.tier, p, security)
-	return r, nil
+	return r
 }
 
 func cmdTier(root string, pos []string, out io.Writer) error {

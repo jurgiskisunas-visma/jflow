@@ -120,6 +120,41 @@ function Get-MergeFeedback([string]$command, [string]$cwd) {
     catch { return , @('err', $_.Exception.Message) }
 }
 
+# 3d. Delta gate. hot-reload side PRs reached GitHub with no review: a push of a jflow task repo needs its HEAD reviewed.
+#     Returns @(exitCode, text): 0 allow, 1 refuse, anything else undecided.
+function Get-PushGate([string]$command, [string]$cwd, [string]$session) {
+    if ($env:JFLOW_PUSHGATE_STUB) { $parts = $env:JFLOW_PUSHGATE_STUB -split '\|', 2; return , @($parts[0], $parts[1]) }
+    try {
+        $dir = $cwd
+        $c = [regex]::Match($command, '(?i)\bgit(?:\.exe)?\s+-C\s+("[^"]+"|''[^'']+''|\S+)')
+        $cd = [regex]::Match($command, '(?i)^\s*(?:cd|Set-Location|sl|pushd)\s+("[^"]+"|''[^'']+''|[^\s;&|]+)')
+        if ($c.Success) { $dir = $c.Groups[1].Value.Trim('"', "'") } elseif ($cd.Success) { $dir = $cd.Groups[1].Value.Trim('"', "'") }
+        if ($dir -and $cwd -and -not [IO.Path]::IsPathRooted($dir)) { $dir = Join-Path $cwd $dir }
+        if (-not $dir) { return , @('err', 'no folder for the push') }
+        $jplan = (Get-Command jplan -ErrorAction SilentlyContinue).Source
+        if (-not $jplan) { $jplan = Join-Path $HOME ".claude/bin/$($IsWindows ? 'jplan.exe' : 'jplan')" }
+        if (-not (Test-Path $jplan)) { return , @('err', 'jplan not found') }
+        $text = (& $jplan push-gate "dir=$dir" "session=$session" 2>&1 | Out-String)
+        return , @("$LASTEXITCODE", $text)
+    }
+    catch { return , @('err', $_.Exception.Message) }
+}
+
+$isPush = $cmd -match '(?i)\bgit(?:\.exe)?(?:\s+-[cC]\s+(?:"[^"]*"|''[^'']*''|\S+))*\s+push\b' -or $cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+create\b'
+if ($isPush) {
+    $result = Get-PushGate $cmd ([string]$payload.cwd) ([string]$payload.session_id)
+    $code, $text = [string]$result[0], ([string]$result[1]).Trim()
+    $forced = $cmd -match 'JFLOW_FORCE_PUSH\s*='
+    switch ($code) {
+        '0' { }
+        '1' {
+            if ($forced) { Ask "FORCE PUSH of an unreviewed delta:`n$text`n[$short]" }
+            Deny "BLOCKED: unreviewed commits (delta gate).`n$text`nOr get the owner's explicit yes and prefix the command with JFLOW_FORCE_PUSH=`"<reason>`"."
+        }
+        default { Ask "push, delta gate could not decide: $text [$short]" }
+    }
+}
+
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+merge\b') {
     $result = Get-MergeFeedback $cmd ([string]$payload.cwd)
     $code, $text = [string]$result[0], [string]$result[1]

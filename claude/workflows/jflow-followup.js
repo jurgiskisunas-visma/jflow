@@ -1,17 +1,54 @@
 export const meta = {
   name: 'jflow-followup',
-  description: 'jflow follow-up on an open PR: collect feedback, triage against code and decisions, fix, light review, push, draft one reply per item',
+  description: 'jflow follow-up on an open PR: collect feedback, triage against code and decisions, fix, delta review, push, draft one reply per item',
   whenToUse: 'The followup stage of a jflow task: a PR event woke the session, or the owner added input while the PR is open. args: {key, taskDir, worktree, input?}',
   phases: [
     { title: 'Collect', detail: 'jplan feedback json, jplan tier' },
     { title: 'Triage', detail: 'each item judged against the code and decisions.md' },
     { title: 'Fix', detail: 'implementer fixes, jplan verify' },
-    { title: 'Review', detail: 'light review of the fix diff, full jflow-review when the tier says max' },
+    { title: 'Review', detail: 'delta review: sceptic and code on every fix range, more reviewers when jplan delta says so' },
     { title: 'Reply', detail: 'push, then one reply draft per item' },
   ],
 }
 
-const LIGHT_ROUNDS = 2
+const DELTA_ROUNDS = 2
+const SKILL_REVIEWERS = new Set(['code-review', 'security-review', 'ponytail:ponytail-review', 'j-peer-review lens', 'sceptic brief'])
+const SCEPTIC_BRIEF = 'Review as a sceptic: how does this change fail in production? Hostile or unusual input, races and ordering, partial failure and retries, a dependency that is slow or gone, what an operator sees when it breaks. Report only failures you can show on the lines.'
+const HOSTILE_INPUT = 'Every value interpolated into a shell command, SQL, a URL, a regex or a path: try it with an apostrophe, a double quote, a space, &, %, $ and non-ASCII text. A value that breaks the string is a finding.'
+
+const DELTA = {
+  type: 'object',
+  properties: {
+    range: { type: 'string' },
+    files: { type: 'array', items: { type: 'string' } },
+    tier: { type: 'string' },
+    effort: { type: 'string' },
+    roles: {
+      type: 'array',
+      items: { type: 'object', properties: { role: { type: 'string' }, agent: { type: 'string' }, report: { type: 'string' } }, required: ['role', 'agent', 'report'] },
+    },
+    error: { type: 'string' },
+  },
+  required: ['files', 'roles'],
+}
+
+const deltaReviewerPrompt = (r, d, context) => {
+  const how = r.agent === 'sceptic brief'
+    ? SCEPTIC_BRIEF
+    : r.agent === 'j-peer-review lens'
+      ? 'Review with the lens of the j-peer-review skill: read its lens.md next to its SKILL.md and apply it.'
+      : r.agent === 'code-review'
+        ? `Invoke the code-review skill at effort ${d.effort || 'high'} on the range ${d.range}, without --comment and without --fix.`
+        : SKILL_REVIEWERS.has(r.agent) ? `Invoke the ${r.agent} skill on the range ${d.range}.` : 'Review as your role defines.'
+  return [
+    `Delta review, role ${r.role}, of task ${key} in ${worktree}: only the range ${d.range} (files: ${d.files.join(', ')}), and what those lines touch.`,
+    how,
+    context,
+    HOSTILE_INPUT,
+    `A finding needs a concrete failing case: this input leads to this wrong result. No preference findings. Read ${taskDir}/decisions.md: a recorded decision is not a finding.`,
+    `First write ${taskDir}/${r.report}; its line 1 is \`Coverage: complete|partial|unknown; read <what>; not read <what>\`. Then return the findings.`,
+  ].join('\n\n')
+}
 
 const COLLECT = {
   type: 'object',
@@ -156,7 +193,6 @@ const fixes = triage.items.filter(t => t.class === 'fix')
 let commits = []
 if (fixes.length) {
   phase('Fix')
-  const headBefore = head
   const fixPrompt = list => [
     `Fix these follow-up items in worktree ${worktree} for task ${key}; plan ${taskDir}/plan.md, decisions ${taskDir}/decisions.md. Treat each as a defect report: reproduce, fix, add or adjust a test, one commit per item.`,
     JSON.stringify(list, null, 1),
@@ -168,33 +204,36 @@ if (fixes.length) {
   head = fixed.head
 
   phase('Review')
-  if (got.effort === 'max') {
-    const full = await workflow('jflow-review', { key, taskDir, worktree })
-    if (!full || full.stop) return { error: 'full review left open findings', stop: true, review: full, triage: triage.items }
-    head = full.head || head
-  } else {
-    let scope = `${headBefore}..HEAD`
-    for (let round = 1; round <= LIGHT_ROUNDS; round++) {
-      const review = await agent(
-        [
-          `Light review, round ${round}, of task ${key} in ${worktree}: only the diff ${scope}.`,
-          `These commits answer these review items; check each one actually fixes its item and breaks nothing nearby:`,
-          JSON.stringify(fixes.map(f => ({ id: f.id, item: items.find(i => i.id === f.id), fix: f.fix })), null, 1),
-          `A finding needs a concrete failing case: this input leads to this wrong result. No preference findings. Read ${taskDir}/decisions.md: a recorded decision is not a finding.`,
-          `First write ${taskDir}/evidence/followup-review-${head}-r${round}.md, line 1 \`Coverage: complete|partial|unknown; read <what>; not read <what>\`. Then return.`,
-        ].join('\n\n'),
-        { label: `review r${round}`, phase: 'Review', schema: REVIEW },
-      )
-      if (!review || !review.filesRead.length) return { error: 'light review gave no usable report', stop: true, triage: triage.items }
-      if (!review.findings.length) break
-      if (round === LIGHT_ROUNDS) return { error: 'light review findings still open after the last round', stop: true, open: review.findings, triage: triage.items }
-      const before = head
-      fixed = await agent(fixPrompt(review.findings), { label: `fix r${round}`, phase: 'Review', agentType: 'j-the-implementer', schema: FIXED })
-      if (!fixed || fixed.verifyResult !== 'pass') return { error: 'review fix or verify failed', stop: true, fix: fixed, triage: triage.items }
-      head = fixed.head
-      scope = `${before}..HEAD`
-    }
+  // Every delta: sceptic and code at least; jplan delta adds reviewers for a bigger or riskier delta.
+  for (let round = 1; round <= DELTA_ROUNDS; round++) {
+    const d = await agent(
+      `In ${worktree}: run \`jplan delta ${key} ${worktree}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: range, files (empty when it says nothing to review), tier, effort, and each role=agent -> report line. If it failed, put its message in error.`,
+      { label: `delta r${round}`, phase: 'Review', model: 'haiku', effort: 'low', schema: DELTA },
+    )
+    if (!d || d.error) return { error: (d && d.error) || 'jplan delta failed', stop: true, triage: triage.items }
+    if (!d.files.length) break
+    const context = round === 1
+      ? `These commits answer these PR items; check each one actually fixes its item:\n${JSON.stringify(fixes.map(f => ({ id: f.id, item: items.find(i => i.id === f.id), fix: f.fix })), null, 1)}`
+      : 'These commits fix the findings of the previous delta round; check each fix and what it touches.'
+    const reports = await parallel(d.roles.map(r => () =>
+      agent(deltaReviewerPrompt(r, d, context), {
+        label: `${r.role} r${round}`, phase: 'Review', schema: REVIEW,
+        ...(SKILL_REVIEWERS.has(r.agent) ? {} : { agentType: r.agent }),
+      }).then(rep => ({ r, rep }))))
+    const missing = d.roles.filter(r => !reports.some(x => x && x.r.role === r.role && x.rep && x.rep.filesRead.length)).map(r => r.role)
+    if (missing.length) return { error: `delta review: no usable report from ${missing.join(', ')}`, stop: true, triage: triage.items }
+    const findings = reports.flatMap(x => x.rep.findings.map(f => ({ ...f, role: x.r.role })))
+    if (!findings.length) break
+    if (round === DELTA_ROUNDS) return { error: 'delta review findings still open after the last round', stop: true, open: findings, triage: triage.items }
+    fixed = await agent(fixPrompt(findings), { label: `fix r${round}`, phase: 'Review', agentType: 'j-the-implementer', schema: FIXED })
+    if (!fixed || fixed.verifyResult !== 'pass') return { error: 'review fix or verify failed', stop: true, fix: fixed, triage: triage.items }
+    head = fixed.head
   }
+  const marked = await agent(
+    `In ${worktree}: run \`jplan delta ${key} ${worktree} done\` and report its output. If it refused, put its message in error.`,
+    { label: 'delta done', phase: 'Review', model: 'haiku', effort: 'low', schema: { type: 'object', properties: { output: { type: 'string' }, error: { type: 'string' } }, required: ['output'] } },
+  )
+  if (!marked || marked.error) return { error: (marked && marked.error) || 'jplan delta done failed', stop: true, triage: triage.items }
 }
 
 phase('Reply')

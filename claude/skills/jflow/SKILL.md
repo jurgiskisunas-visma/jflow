@@ -64,6 +64,8 @@ Stop and report instead of improvising when: a gate is reached, a check fails tw
 - The worktree is yours to create, from origin's default branch, never from `HEAD`; planner and implementer never create one.
 - No rebase, no force-push. A base merge is a merge, then verify again.
 - No review on a commit without a passing verify file; any new commit needs a new verify.
+- No commit leaves the machine unreviewed. Every delta since the last review gets at least the sceptic and the code reviewer; `jplan delta <key> [dir]` lists them and adds more when the delta is bigger or touches sensitive paths, and `jplan delta <key> [dir] done` records it. A clean `jflow-review` records it itself. The push hook refuses `git push` and `gh pr create` from a task repo whose HEAD is not recorded.
+- A repo the plan did not name is still the task's: a side change goes through the implementer, verify where the repo has checks, and `jplan delta <key> <dir>`. Never hand it to an ad-hoc edit agent.
 - A finding is raised once; later rounds do not reopen settled points. Three fix rounds at most.
 - No PR is marked ready without `evidence/browser-<sha>.md` for its head commit. A testable change whose browser test could not run is blocked, not skipped.
 - Merge, or auto-merge, only on the human's word for this PR or the profile's `autoMerge` for the repo, and never while `jplan feedback <key>` lists open items unless the human said to force it with those items in front of them.

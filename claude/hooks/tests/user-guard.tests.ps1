@@ -61,7 +61,14 @@ $cases = @(
     @('ask',   'Bash', 'gh api graphql -F query=@reply.graphql'),
     @('allow', 'Bash', 'gh pr view 123 --json state'),
     @('allow', 'Bash', 'gh pr list --repo o/r'),
-    @('allow', 'Bash', 'gh pr create --draft --title x --body y'),
+    @('allow', 'Bash', 'gh pr create --draft --title x --body y', '0|reviewed at abc1234'),
+    @('deny',  'Bash', 'gh pr create --draft --title x --body y', '1|HEAD abc1234 is not reviewed'),
+    @('allow', 'Bash', 'git push -u origin feat', '0|reviewed at abc1234'),
+    @('deny',  'Bash', 'git -C D:/wt/core-kill push', '1|HEAD abc1234 is not reviewed'),
+    @('deny',  'PowerShell', 'cd D:\wt\core-kill; git push', '1|HEAD abc1234 is not reviewed'),
+    @('ask',   'Bash', 'JFLOW_FORCE_PUSH="owner accepts" git push', '1|HEAD abc1234 is not reviewed'),
+    @('ask',   'Bash', 'git push', '3|not a git work tree'),
+    @('allow', 'Bash', 'git pull --rebase=false', '1|never called'),
     @('allow', 'Bash', 'gh api repos/o/r/compare/a...main --jq .ahead_by'),
     @('allow', 'Bash', 'gh api -X GET repos/o/r/pulls -f state=open'),
     @('allow', 'Bash', 'gh api graphql -f query=''query { viewer { login } }'''),
@@ -100,12 +107,14 @@ foreach ($c in $cases) {
     $expected, $tool, $command, $stub = $c
     $payload = @{ tool_name = $tool; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
     $env:JFLOW_FEEDBACK_STUB = $stub
+    $env:JFLOW_PUSHGATE_STUB = $stub
     $errFile = New-TemporaryFile
     $out = $payload | pwsh -NoProfile -File $Script 2>$errFile
     $code = $LASTEXITCODE
     $err = Get-Content $errFile -Raw
     Remove-Item $errFile
     $env:JFLOW_FEEDBACK_STUB = $null
+    $env:JFLOW_PUSHGATE_STUB = $null
     # A merge gate verdict must show the open items, or the human says yes blind.
     $items = if ($stub -match '^1\|') { [regex]::Escape(($stub -split '\|', 2)[1].Trim()) }
     if ($items -and $code -eq 2 -and "$err" -notmatch $items) { $code = 99 }

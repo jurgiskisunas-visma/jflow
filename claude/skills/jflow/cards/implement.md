@@ -8,4 +8,6 @@
 
 **Verify.** `jplan verify <key>`. It refuses an empty branch or a dirty tree, runs every check, logs to `scratch/`, and writes `evidence/verify-<sha>.md`: each check's exit code and test count, failures that also failed on the baseline marked `base`, and `result: pass|fail`. A check with zero tests run fails. Then run the oracle of each acceptance criterion that can run before a PR, and append to the same file one line per criterion: its oracle and what it showed, or `pending: <CI, rollout>`.
 
+**Side repos.** A change the plan did not foresee in another repo (a fix a measurement showed, a guard a sibling needs) is part of this task, not a side job. Make its worktree the same way, launch `j-the-implementer` there, run the repo's checks, then `jplan delta <key> <dir>` and its reviewers before any push. The push hook refuses it otherwise.
+
 Fail: back to the implementer with the log tail. The same check failing twice for the same reason: stop and report. Any new commit needs a new verify.

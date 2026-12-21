@@ -39,6 +39,12 @@ const usage = `jplan - task ledger
                                                     (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
   jplan tier <key>                                  review tier, reasons, /code-review effort and reviewer roles from the diff;
                                                     stored in task.json; set tier= below it needs force="reason"
+  jplan delta <key> [dir] [done] [review=full]      the unreviewed range of a task repo (dir: default the worktree; a new repo
+                                                    starts at its merge base), files in scope, tier, roles (sceptic and code
+                                                    always) and report paths; done checks the reports and records HEAD as
+                                                    reviewed; review=full records the worktree HEAD after a clean jflow-review
+  jplan push-gate dir=<dir> [session=<id>]          push hook: exit 0 when the repo's HEAD is reviewed or belongs to no task,
+                                                    1 when it is not, 3 when it cannot decide
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
   jplan feedback <key|pr-url> [json=1] [html=<path>]
@@ -184,6 +190,10 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdHook(root, hookInput, out)
 	case "followup-gate":
 		return cmdFollowupGate(root, hookInput, out)
+	case "delta":
+		return cmdDelta(root, pos, kv, out)
+	case "push-gate":
+		return cmdPushGate(root, kv, out)
 	case "usage":
 		return cmdUsage(root, out)
 	case "card":
@@ -324,7 +334,7 @@ func apply(t task, kv map[string]string) error {
 			return fmt.Errorf("status %q; use one of %s", v, strings.Join(statuses, ", "))
 		case k == "type" && !contains(types, v):
 			return fmt.Errorf("type %q; use one of %s", v, strings.Join(types, ", "))
-		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads":
+		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads" || k == "reviewed":
 			return fmt.Errorf("field %q is not settable", k)
 		case v == "":
 			delete(t.m, k)
