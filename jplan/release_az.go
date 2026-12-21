@@ -266,10 +266,9 @@ func (r *release) measure(env, dir, prefix string, w teleWindow) (measurement, e
 		if err := azQuery(file, text, &rows, "monitor", "log-analytics", "query", "--workspace", q.Workspace[env], "--analytics-query", "@"+file, "-o", "json"); err != nil {
 			return m, err
 		}
-		// An open window ends ingestLagMin before now, so the first tick is younger than the minutes it runs at.
+		// An open window ends ingestLagMin before now; a closed one is complete, so the allowance for a young deploy does not apply.
 		sinceDeploy := w.minutes() + r.cfg.Telemetry.IngestLagMin
 		if w.closed {
-			// A closed window is complete: the allowance for a young window does not apply.
 			sinceDeploy = noDataAfterMin
 		}
 		j, err := judgeTelemetry(rows, r.cfg.Telemetry.Thresholds, sinceDeploy)
@@ -343,8 +342,7 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 	return m, nil
 }
 
-// windowEnd closes the window at the start of the next run on the same environment that is running or deployed after it:
-// from then on another version answers. A run that failed in its deploy job or deployed nothing leaves the version in place.
+// windowEnd closes the window where the next run on the environment started, when it is running or deployed: a failed run leaves the version in place.
 func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
 	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
 	t0 := dep.t0.Format(time.RFC3339)

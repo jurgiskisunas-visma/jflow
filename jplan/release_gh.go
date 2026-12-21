@@ -145,12 +145,13 @@ func (r *release) deployOf(run ghRun) (deployState, error) {
 	return st, nil
 }
 
-// latestDeploy returns, of the runs that match, the one whose deploy job ended last, at or before the limit.
-// A run can deploy long after it was created (a rerun, a late approval), but never before it started or after its last update.
+// latestDeploy returns the matching run whose deploy job ended last by the limit; a rerun or a late approval deploys long after the run was created.
 func (r *release) latestDeploy(dr deployRuns, limit time.Time, match func(ghRun) bool) (*deployState, error) {
 	var latest *deployState
+	until := limit.Format(time.RFC3339)
 	for _, run := range dr.runs {
-		if !match(run) || run.StartedAt > limit.Format(time.RFC3339) || (latest != nil && run.UpdatedAt <= latest.t0.Format(time.RFC3339)) {
+		// No run deploys before it started or after its last update: those are not opened.
+		if !match(run) || run.StartedAt > until || (latest != nil && run.UpdatedAt <= latest.t0.Format(time.RFC3339)) {
 			continue
 		}
 		st, err := r.deployOf(run)
@@ -446,8 +447,7 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 	}
 }
 
-// notStarted gives the line for a run that is not listed yet, "" when st is the run to report.
-// A rollback target has an earlier deploy that another version replaced: that one is not the deploy the owner just started.
+// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a deploy that another version replaced since.
 func (r *release) notStarted(st, current *deployState, pin string) string {
 	env := r.cfg.Envs.Target
 	switch {
