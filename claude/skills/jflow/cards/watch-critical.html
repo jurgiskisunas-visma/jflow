@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRITICAL: {{TITLE}}</title>
+<style>
+/* T3's theme variables win when the page is rendered in a thread; the hex values are the standalone fallback. */
+:root { color-scheme: light dark; --wc-fg: var(--foreground, #1f2328); --wc-muted: var(--muted-foreground, #59636e); --wc-line: var(--border, #d1d9e0); --wc-card: var(--card, #f6f8fa);
+  --wc-bad: var(--destructive, #cf222e); --wc-bad-bg: var(--destructive-surface, #ffebe9); --wc-warn: var(--warning, #9a6700); --wc-warn-bg: var(--warning-surface, #fff8c5); }
+@media (prefers-color-scheme: dark) {
+  :root { --wc-fg: var(--foreground, #e6edf3); --wc-muted: var(--muted-foreground, #9198a1); --wc-line: var(--border, #30363d); --wc-card: var(--card, #151b23);
+    --wc-bad: var(--destructive, #f85149); --wc-bad-bg: var(--destructive-surface, #2d1214); --wc-warn: var(--warning, #d29922); --wc-warn-bg: var(--warning-surface, #272115); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--wc-fg); font: 14px/1.5 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+.banner { padding: 12px 16px; border-radius: 8px; font-weight: 600; font-size: 16px; margin-bottom: 12px; background: var(--wc-bad-bg); color: var(--wc-bad); border: 1px solid var(--wc-bad); }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-bottom: 20px; }
+.facts span { color: var(--wc-muted); }
+section { background: var(--wc-card); border: 1px solid var(--wc-line); border-radius: 8px; padding: 16px; margin-bottom: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+section.now { background: var(--wc-warn-bg); border-color: var(--wc-warn); }
+h2 { margin: 0 0 8px; font-size: 15px; white-space: normal; }
+</style>
+</head>
+<body>
+<div class="banner">CRITICAL: {{TITLE}}</div>
+<div class="facts"><div><span>Since</span> {{SINCE}}</div><div><span>Reach</span> {{REACH}}</div></div>
+<section class="now"><h2>Do now</h2>{{DO_NOW}}</section>
+<section><h2>Feature flag</h2>{{FLAG}}</section>
+<section><h2>Rollback</h2>{{ROLLBACK}}</section>
+<section><h2>Fix</h2>{{FIX}}</section>
+<section><h2>Evidence</h2>{{EVIDENCE}}</section>
+<section><h2>Related work</h2>{{RELATED}}</section>
+</body>
+</html>

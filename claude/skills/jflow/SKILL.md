@@ -1,6 +1,6 @@
 ---
 name: jflow
-description: Pipeline for one task or a batch - implement (ends in a draft PR), investigate (ends in findings and ticket drafts for other people) or review (ends in drafted review comments). State lives in the jplan ledger, a human approves the plan and the evidence, jplan computes the review depth and refuses a gate without its evidence, loops stop after three rounds. Works for any project through a profile. Prototype mode builds an MVP end to end, local only, with no gates. Use for "/jflow", "run the flow on PROJ-123", "investigate X and create tasks", "take these tickets through the pipeline", "/jflow prototype X".
+description: Pipeline for one task or a batch - implement (ends in a draft PR), investigate (ends in findings and ticket drafts for other people) or review (ends in drafted review comments). State lives in the jplan ledger, a human approves the plan and the evidence, jplan computes the review depth and refuses a gate without its evidence, loops stop after three rounds. Works for any project through a profile. Prototype mode builds an MVP end to end, local only, with no gates. The watch track scans a project's production telemetry daily and ends in ticket drafts sorted CRITICAL, BAD and TO IMPROVE. Use for "/jflow", "run the flow on PROJ-123", "investigate X and create tasks", "take these tickets through the pipeline", "/jflow prototype X", "/jflow watch", "check the production logs".
 ---
 
 # jflow
@@ -46,6 +46,7 @@ You run the pipeline. You own the process and the ledger; subagents read and wri
 **Review** a colleague's PR: the `j-peer-review` skill.
 **Prototype** an MVP, local only, no gates: `cards/prototype.md`.
 **Improve**, weekly from the Mayor or by hand: `cards/improve.md`.
+**Watch** a project's production telemetry, daily: `cards/watch.md`.
 
 A batch runs intake and plan for every task first, then shows all plans at one gate. Input that is a list of findings rather than a task (scanner export, alert digest) follows the batch recipe in `cards/intake.md`.
 
