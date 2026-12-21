@@ -87,6 +87,46 @@
     "spaceKey": "ATO",
     "tool": "The ato-workflow:confluence-lookup skill, or confluence_search_site of the confluence-spiris server with space_key ATO."
   },
+  "release": {
+    "_note": "Read by jplan release. Every repo, workflow, workspace, role and channel name of the release track lives here.",
+    "org": "Visma-AO-Solutions-AdvisoryTools",
+    "envs": { "candidate": "stage", "target": "prod" },
+    "runTitle": "\\b(?P<env>int|stage|prod)\\b\\s+(?P<version>\\d{8}\\.\\d{6})\\s*$",
+    "versionTag": "{version}",
+    "tests": {
+      "repo": "playwright.uitests",
+      "workflow": "Playwright UI Tests",
+      "title": "Playwright UI Tests {env} | {tests} | {version}",
+      "log": { "passed": "\\spassed: (\\d+)", "failed": "\\sfailed: (\\d+)", "skipped": "\\sskipped: (\\d+)", "retried": "\\sfailed_tests: (.+)" }
+    },
+    "telemetry": {
+      "login": "az login --tenant c166b9c4-5053-4eec-9665-aba0782d0804 --scope \"https://api.loganalytics.io/.default\"",
+      "queries": [
+        { "name": "backend", "file": "ato.release.kql",
+          "workspace": { "stage": "d804b805-68db-40d6-af6b-25dda2a8d322", "prod": "bc66530a-b03f-4e1a-8799-0f40e7bedfc0" } }
+      ],
+      "baselineDays": 7, "ingestLagMin": 3, "minSoakMin": 20,
+      "thresholds": { "newMin": 3, "spikeMin": 10, "spikeFactor": 3, "totalFactor": 2 }
+    },
+    "alerts": { "subscription": { "prod": "d95310e5-714d-4c5e-a279-1ffcece3d28a" }, "alwaysCount": "(?i)smart detector" },
+    "watch": { "ticksMin": [10, 20, 30, 60] },
+    "links": {
+      "dashboard": "https://grafana-apy-prod.westeurope.cloudapp.azure.com/dashboards/f/TeEq3vXWz/?orgId=1",
+      "alertChannels": "Slack #spi-ato-exceptions (C08JHM8LXEH), #spi-ato-azure (CHQ6W3M4H)"
+    },
+    "apps": {
+      "core": { "repo": "core", "cd": ["CD ATO Core Container", "CD ATO Core"], "deployJob": "^Step 3 -? ?Deploy ", "roles": "(?i)core|vismaadvisorytools", "tests": "core",
+        "deployHow": "https://github.com/{org}/{repo}/actions/workflows/cd-core-container.yml > Run workflow: environment=prod, repo_specific_tag={version}",
+        "rollbackNote": "Images only: the database upgrade of the newer version stays. Check the removed commits for migrations first." },
+      "tna": { "repo": "tna", "cd": ["CD ATO TNA Container"], "deployJob": "^Step 3 -? ?Deploy ", "roles": "(?i)tna", "tests": "tna",
+        "deployHow": "https://github.com/{org}/{repo}/actions/workflows/cd-tna-container.yml > Run workflow: environment=prod, repo_specific_tag={version}",
+        "rollbackNote": "Images only: database migrations of the newer version stay." },
+      "recon": { "repo": "Recon", "cd": ["CD ATO Recon Container", "CD - Recon"], "deployJob": "^(Step 3 - )?Deploy R", "roles": "(?i)recon", "tests": "recon",
+        "deployHow": "https://github.com/{org}/{repo}/actions/workflows/cd-recon-container.yml > Run workflow: environment=prod, repo_specific_tag={version}" },
+      "taxation": { "repo": "taxation", "cd": ["CD ATO Taxation Container", "CD - Taxation"], "deployJob": "^Step 3 -? ?Deploy ", "roles": "(?i)tax", "tests": "taxation",
+        "deployHow": "https://github.com/{org}/{repo}/actions/workflows/cd-taxation-container.yml > Run workflow: environment=prod, repo_specific_tag={version}" }
+    }
+  },
   "sensitivePaths": ["auth", "secret", "crypto", "token", "tenant", "shard", "migration", "sql", "saga", "bicep"],
   "validationSlots": [
     {
