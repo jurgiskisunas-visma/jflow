@@ -308,7 +308,7 @@ func TestWatchFailedSourceKeepsItsPatternsAndCursorWhileTheOtherMoves(t *testing
 			}
 
 			w.at(1)
-			w.exit["a"], w.output["a"] = 0, "[]"
+			w.exit["a"], w.output["a"] = 0, rows(cell("x", 1, 1, 1))
 			w.scan()
 			if w.from("a") != dayAt(-3)+"T00:00:00Z" || w.from("b") != dayAt(-2)+"T00:00:00Z" {
 				t.Fatalf("a keeps its cursor, b moves: a from %s, b from %s", w.from("a"), w.from("b"))
@@ -379,16 +379,30 @@ func TestWatchControlTotalAboveTheCellsMakesCoveragePartial(t *testing.T) {
 	}
 }
 
-func TestWatchSourceWithNoRowsAfterItHadEventsMakesCoveragePartial(t *testing.T) {
+func TestWatchSourceWithNoRowsAfterItHadEventsFailsAndKeepsItsCellsVerdictAndCursor(t *testing.T) {
 	w := newWatchFixture(t)
+	id := watchID("a", "x")
 	w.at(-1)
-	w.output["a"] = rows(cell("x", -1, 5, 1))
+	w.output["a"] = rows(cell("x", -2, 5, 1), cell("x", -1, 5, 1))
 	w.scan()
+	w.set("watch", id)
+	kept := w.pattern(id)
+
 	w.at(0)
 	w.output["a"] = "[]"
 	out := w.scan()
-	if !strings.Contains(out, "Coverage: partial; sources ok 2/2;") || !strings.Contains(out, "not scanned: a returned no rows (it had events before)\n") {
-		t.Fatalf("an empty result is not a quiet day for a source that had events; b never had any:\n%s", out)
+	if !strings.Contains(out, "Coverage: partial; sources ok 1/2;") || !strings.Contains(out, "not scanned: a (failed)\n") ||
+		!strings.Contains(out, "- a: failed, from "+dayAt(-3)+", returned no rows (it had events before); rescanned next time\n") {
+		t.Fatalf("an empty result is not a quiet day for a source that had events:\n%s", out)
+	}
+	if got := w.pattern(id); got != kept || !strings.Contains(kept, `"verdict":"watch"`) {
+		t.Fatalf("the cells and the verdict stay: %q, was %q", got, kept)
+	}
+
+	w.at(1)
+	w.output["a"] = rows(cell("x", 1, 2, 1))
+	if out := w.scan(); w.from("a") != dayAt(-3)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete; sources ok 2/2;") {
+		t.Fatalf("the days of the empty result are read again: from %s\n%s", w.from("a"), out)
 	}
 }
 
@@ -425,7 +439,7 @@ func TestWatchUnjudgedRowNotSeenInTheScannedDaysIsStillARow(t *testing.T) {
 	w.output["a"] = rows(cell("x", -8, 5, 2))
 	w.scan()
 	w.at(0)
-	w.output["a"] = "[]"
+	w.output["a"] = rows(cell("y", 0, 1, 1))
 	if row := tableRow(w.scan(), watchID("a", "x")); !strings.Contains(row, "| new | a | Core | 0 | 0 | 0/7 | "+dayAt(-8)+" |") {
 		t.Fatalf("carried until judged: %q", row)
 	}
@@ -586,7 +600,7 @@ func TestWatchDropsOldCellsAndPatternsWithoutCellsButKeepsTicketsAndIgnores(t *t
 	w.set("ticket=TAC-3", watchID("a", "ticketed"))
 	w.set("watch", watchID("a", "watched"))
 	w.at(0)
-	w.output["a"] = "[]"
+	w.output["a"] = rows(cell("other", 0, 1, 1))
 	w.scan()
 	if w.pattern(watchID("a", "unjudged")) != "" || w.pattern(watchID("a", "watched")) != "" {
 		t.Fatalf("a pattern with no cells left goes:\n%s", w.patterns())

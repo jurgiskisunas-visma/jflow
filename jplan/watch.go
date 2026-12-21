@@ -243,7 +243,7 @@ func watchScan(root string, pos []string, kv map[string]string, out io.Writer) e
 	for _, s := range cfg.Sources {
 		from, gap := watchWindow(cfg, earlier, s.Name, utcDay(now()))
 		run, found := scanWatchSource(root, t, s, watchSourceRun{Name: s.Name, From: from.Format(dayLayout), Gap: gap})
-		line.Sources = append(line.Sources, run)
+		line.Sources = append(line.Sources, failWhenEmptyAfterEvents(earlier, run))
 		rows[s.Name] = found
 	}
 	patterns, err := storeWatchScan(root, dir, line, rows)
@@ -661,17 +661,21 @@ func hadWatchEvents(runs []watchRunLine, source string) bool {
 	return false
 }
 
-func notScanned(earlier []watchRunLine, run watchSourceRun) []string {
+// An empty result has no control total: a renamed role or stopped ingestion would pass as a quiet day and replace the stored cells.
+func failWhenEmptyAfterEvents(earlier []watchRunLine, run watchSourceRun) watchSourceRun {
+	if run.OK && run.Rows == 0 && hadWatchEvents(earlier, run.Name) {
+		run.OK, run.Error = false, "returned no rows (it had events before)"
+	}
+	return run
+}
+
+func notScanned(run watchSourceRun) []string {
 	if !run.OK {
 		return []string{run.Name + " (failed)"}
 	}
 	var missing []string
 	if run.Gap != "" {
 		missing = append(missing, fmt.Sprintf("%s %s (over capDays; scan again with cap=<days> to read it)", run.Name, run.Gap))
-	}
-	// An empty result has no control total: a renamed role or stopped ingestion would pass as a quiet day.
-	if run.Rows == 0 && hadWatchEvents(earlier, run.Name) {
-		missing = append(missing, run.Name+" returned no rows (it had events before)")
 	}
 	if run.Unattributed > 0 {
 		missing = append(missing, fmt.Sprintf("%s unattributed=%d", run.Name, run.Unattributed))
@@ -682,11 +686,11 @@ func notScanned(earlier []watchRunLine, run watchSourceRun) []string {
 	return missing
 }
 
-func coverageLine(earlier []watchRunLine, line watchRunLine, today string) string {
+func coverageLine(line watchRunLine, today string) string {
 	ok, first := 0, ""
 	var missing []string
 	for _, run := range line.Sources {
-		missing = append(missing, notScanned(earlier, run)...)
+		missing = append(missing, notScanned(run)...)
 		if !run.OK {
 			continue
 		}
@@ -736,7 +740,7 @@ func sourceLine(run watchSourceRun, affected string) string {
 func worklistHead(cfg watchConfig, earlier []watchRunLine, line watchRunLine) string {
 	today := utcDay(now())
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n", coverageLine(earlier, line, today.Format(dayLayout)), lastOKLine(cfg, earlier, today))
+	fmt.Fprintf(&b, "%s\n%s\n", coverageLine(line, today.Format(dayLayout)), lastOKLine(cfg, earlier, today))
 	for i, run := range line.Sources {
 		b.WriteString(sourceLine(run, cfg.Sources[i].Affected) + "\n")
 	}
