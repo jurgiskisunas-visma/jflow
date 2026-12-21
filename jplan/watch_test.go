@@ -331,6 +331,19 @@ func TestWatchControlTotalAboveTheCellsMakesCoveragePartial(t *testing.T) {
 	}
 }
 
+func TestWatchSourceWithNoRowsAfterItHadEventsMakesCoveragePartial(t *testing.T) {
+	w := newWatchFixture(t)
+	w.at(-1)
+	w.output["a"] = rows(cell("x", -1, 5, 1))
+	w.scan()
+	w.at(0)
+	w.output["a"] = "[]"
+	out := w.scan()
+	if !strings.Contains(out, "Coverage: partial; sources ok 2/2;") || !strings.Contains(out, "not scanned: a returned no rows (it had events before)\n") {
+		t.Fatalf("an empty result is not a quiet day for a source that had events; b never had any:\n%s", out)
+	}
+}
+
 func TestWatchTicketAndIgnoreStandUnderKnownWithTheNewCountNeverAsRows(t *testing.T) {
 	w := newWatchFixture(t)
 	ticketed, ignored, fresh := watchID("a", "x"), watchID("a", "y"), watchID("a", "z")
