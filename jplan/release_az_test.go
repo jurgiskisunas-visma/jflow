@@ -154,14 +154,10 @@ func TestReleaseTelemetryWindowEndsAtTheNextDeployOfTheCandidateEnvironment(t *t
 		t.Fatalf("the window of a replaced version ends at the next run:\n%s", query)
 	}
 
-	out, code := rel(root, "telemetry", "core", "version=20261215.083119")
-	wantRelease(t, out, code, 2, "candidate: ato/core 20261215.083119 on stage since 2026-12-15 09:32Z (run 49507623172)\n", "telemetry: pending - the window is 18.6 of 20 minutes\n",
-		"verdict: pending\n", "next: jplan release telemetry ato core version=20261215.083119 once the soak time has passed\n")
-
 	f.at("2026-12-18T15:53:17Z")
 	before := f.called("az ")
-	out, code = rel(root, "telemetry", "core")
-	wantRelease(t, out, code, 2, "telemetry: pending - the window is 7 of 20 minutes\n")
+	out, code := rel(root, "telemetry", "core")
+	wantRelease(t, out, code, 2, "telemetry: pending - the window is 7 of 20 minutes\n", "verdict: pending\n", "next: jplan release telemetry ato core once the soak time has passed\n")
 	if f.called("az ") != before {
 		t.Fatalf("a pending window asks Azure nothing: %v", f.calls)
 	}
@@ -172,6 +168,23 @@ func TestReleaseTelemetryWindowEndsAtTheNextDeployOfTheCandidateEnvironment(t *t
 	if query := rendered(t, root, "20261218.150239", "telemetry-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-21T08:21:33Z);") {
 		t.Fatalf("a run in progress on the candidate environment ends the window:\n%s", query)
 	}
+}
+
+func TestReleaseTelemetryJudgesAPinnedVersionWhoseWindowALaterRunClosedBeforeTheSoakTime(t *testing.T) {
+	root, f := releaseFixture(t)
+	version := "20261215.083119"
+	out, code := rel(root, "telemetry", "core", "version="+version)
+	wantRelease(t, out, code, 1, "candidate: ato/core 20261215.083119 on stage since 2026-12-15 09:32Z (run 49507623172)\n",
+		"error traces 23 (expected 23.5); short soak: 18.6 min\n", "verdict: unusual\n")
+
+	f.telemetry = `[{"part": "total", "id": "requests", "window": "0", "baseline": "1000"}]`
+	out, code = rel(root, "telemetry", "core", "version="+version)
+	wantRelease(t, out, code, 1, "telemetry: NO-DATA - 0 requests in the window, 1,000 in the baseline; short soak: 18.6 min\n", "verdict: no-data\n")
+
+	f.at("2026-12-18T16:30:00Z")
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000002, DisplayTitle: "CD ATO Core Container #391 - stage 20261218.160000", Status: "in_progress", CreatedAt: "2026-12-18T15:50:00Z"}, "")
+	out, code = rel(root, "telemetry", "core")
+	wantRelease(t, out, code, 2, "telemetry: pending - the window is 6.7 of 20 minutes\n", "verdict: pending\n")
 }
 
 func TestReleaseTelemetryWritesNoVerdictWhenAzureCannotBeRead(t *testing.T) {

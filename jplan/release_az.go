@@ -33,7 +33,10 @@ const (
 
 var totalNames = []struct{ id, name string }{{"serverFailures", "server failures"}, {"errorTraces", "error traces"}}
 
-type teleWindow struct{ from, to, baselineFrom time.Time }
+type teleWindow struct {
+	from, to, baselineFrom time.Time
+	closed                 bool
+}
 
 func (w teleWindow) minutes() float64 { return w.to.Sub(w.from).Minutes() }
 
@@ -263,7 +266,12 @@ func (r *release) measure(env, dir, prefix string, w teleWindow) (measurement, e
 		if err := azQuery(file, text, &rows, "monitor", "log-analytics", "query", "--workspace", q.Workspace[env], "--analytics-query", "@"+file, "-o", "json"); err != nil {
 			return m, err
 		}
-		j, err := judgeTelemetry(rows, r.cfg.Telemetry.Thresholds, w.minutes())
+		minutes := w.minutes()
+		if w.closed {
+			// A closed window is complete: the allowance for ingestion lag in a young window does not apply.
+			minutes = math.Max(minutes, noDataAfterMin)
+		}
+		j, err := judgeTelemetry(rows, r.cfg.Telemetry.Thresholds, minutes)
 		if err != nil {
 			return m, err
 		}
@@ -335,10 +343,10 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 }
 
 // windowEnd closes the window at the next run on the candidate environment: from then on another version answers.
-func (r *release) windowEnd(dr deployRuns, dep *deployState) (time.Time, error) {
-	end := r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
+func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
+	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
 	if dep.run.env != r.cfg.Envs.Candidate {
-		return end, nil
+		return end, false, nil
 	}
 	for i := len(dr.runs) - 1; i >= 0; i-- {
 		run := dr.runs[i]
@@ -347,23 +355,23 @@ func (r *release) windowEnd(dr deployRuns, dep *deployState) (time.Time, error) 
 		}
 		st, err := r.deployOf(run)
 		if err != nil {
-			return end, err
+			return end, false, err
 		}
 		if st.outcome == "no-deploy" {
 			continue
 		}
 		if started, err := time.Parse(time.RFC3339, run.CreatedAt); err == nil && started.Before(end) {
-			return started, nil
+			return started, true, nil
 		}
 		break
 	}
-	return end, nil
+	return end, false, nil
 }
 
 func (r *release) windowOf(dr deployRuns, dep *deployState) (teleWindow, error) {
-	end, err := r.windowEnd(dr, dep)
+	end, closed, err := r.windowEnd(dr, dep)
 	baseline := time.Duration(r.cfg.Telemetry.BaselineDays * 24 * float64(time.Hour))
-	return teleWindow{from: dep.t0, to: end, baselineFrom: dep.t0.Add(-baseline)}, err
+	return teleWindow{from: dep.t0, to: end, baselineFrom: dep.t0.Add(-baseline), closed: closed}, err
 }
 
 func (r *release) telemetryResult(dr deployRuns, cand *deployState, pin string) (stepResult, error) {
@@ -374,7 +382,10 @@ func (r *release) telemetryResult(dr deployRuns, cand *deployState, pin string) 
 	if err != nil {
 		return res, err
 	}
-	if soak := r.cfg.Telemetry.MinSoakMin; w.minutes() < soak {
+	soak := r.cfg.Telemetry.MinSoakMin
+	short := w.minutes() < soak
+	// A pinned version whose window a later run closed will never soak longer: it is judged on what there is.
+	if short && !(w.closed && pin != "") {
 		res.check = []string{fmt.Sprintf("telemetry: pending - the window is %s of %s minutes", num(math.Max(w.minutes(), 0)), num(soak))}
 		res.subject, res.next = concat(head, res.check), r.cmd("telemetry", pinArg(pin))+" once the soak time has passed"
 		return res, nil
@@ -385,6 +396,9 @@ func (r *release) telemetryResult(dr deployRuns, cand *deployState, pin string) 
 	m, err := r.measure(cand.run.env, r.dir(version), "telemetry", w)
 	if err != nil {
 		return res, err
+	}
+	if short {
+		m.check[0] += fmt.Sprintf("; short soak: %s min", num(math.Max(w.minutes(), 0)))
 	}
 	res.check, res.findings, res.detail, res.verdict = m.check, m.findings, m.detail, m.verdict
 	res.subject, res.code, res.next = concat(head, m.check), 0, r.cmd("candidate", pinArg(pin))
