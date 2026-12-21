@@ -1,6 +1,6 @@
 // ATO log watch, backend workspace. Adapted from ato-workflow:appinsights queries/exceptions.kql: change both together.
 // One row per signature and day, plus a *total row per day. No double quotes and no percent sign: az.cmd eats them.
-// The signature drops what moves between builds: the parameter list of OpenTelemetry rows and the compiler's state machine, closure and lambda names.
+// The signature drops what moves between builds: the parameter list of OpenTelemetry rows and the compiler's state machine, closure, lambda and local function names.
 let events = AppExceptions
 | where TimeGenerated >= datetime({from})
 | where AppRoleName matches regex @'(?i)advisor|core|recon|tna|tax|admintool|publicapi'
@@ -12,10 +12,10 @@ let events = AppExceptions
     role contains 'admintool', 'AdminTool',
     role contains 'tax', 'Taxation',
     'Core')
-| extend method = replace_regex(replace_regex(ProblemId, @'\(.*', ''), @'\+<(\w+)>d__\d+[^.]*\.MoveNext', @'.\1')
+| extend method = replace_regex(replace_regex(ProblemId, @'\(.*', ''), @'\+<([\w.]+)>d__\d+[^.]*\.MoveNext', @'.\1')
 | extend method = replace_regex(method, @'\+<>c(__DisplayClass\d+_\d+)?[^.+]*', '')
-| extend method = replace_regex(method, @'\+<<([^<>]+)>b__\d+(_\d+)?>d[^.]*\.MoveNext', @'.\1')
-| extend method = replace_regex(method, @'\.<([^<>]+)>b__\d+(_\d+)?', @'.\1')
+| extend method = replace_regex(method, @'\+<<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?>d[^.]*\.MoveNext', @'.\1')
+| extend method = replace_regex(method, @'\.<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?', @'.\1')
 | extend method = replace_regex(
     replace_regex(method, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
     @'\d{4,}', '{n}')
