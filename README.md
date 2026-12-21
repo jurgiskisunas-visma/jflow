@@ -86,7 +86,7 @@ Instructions in a prompt work most of the time, not every time. The rules a mode
 | Implementer stops | `jti-gate` hook | build, lint or tests are red, 0 tests ran, or the tree changed after the last green run |
 | Ready, reviewers, merge | `user-guard` hook | always asks you first |
 | A release candidate | `jplan release candidate` | the tests are not green and you have not accepted exactly that result |
-| Accept a test result, start a deploy | `user-guard` hook | always asks you first, on `jplan release accept` and on `gh workflow run` |
+| Accept a test result, start a deploy | `user-guard` hook | always asks you first, on `jplan release accept`, `gh workflow run` and `gh run rerun` |
 | A review round | `jflow-review` Workflow | a reviewer opened none of the changed files: its report is rejected |
 
 Every refusal says what is missing and names its override, `force="reason"`. An override is recorded in the ledger and read by Improve.

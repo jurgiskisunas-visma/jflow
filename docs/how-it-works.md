@@ -147,7 +147,7 @@ Acceptance over the next 10 runs:
 
 The owner deploys two apps to production several times a day. The checks before and after were the same each time and were done by hand or by a model reading prose: nothing computed them, nothing recorded them, and nothing stopped a model from letting a failed test run through or from starting a deploy.
 
-Built: `jplan release` (`tests`, `telemetry`, `accept`, `candidate`, `deploy`, `watch`, `rollback`, `status`), the `j-release` skill, two ask rules in `user-guard`, and a `release` section in the profile that holds every repo, workflow, workspace and role name.
+Built: `jplan release` (`tests`, `telemetry`, `accept`, `candidate`, `deploy`, `watch`, `rollback`, `status`), the `j-release` skill, three ask rules in `user-guard`, and a `release` section in the profile that holds every repo, workflow, workspace and role name.
 
 | Decision | Reason |
 |---|---|
@@ -160,7 +160,7 @@ Built: `jplan release` (`tests`, `telemetry`, `accept`, `candidate`, `deploy`, `
 | When the OpenTelemetry share of requests shifts, exceptions are judged by type | The deploy that changes a service's telemetry shape would otherwise make every problem id look new |
 | Fired alerts come from Azure Resource Graph | It is the source the alert channels are fed from, and it needs no chat read |
 | Ticks at 10, 20, 30 and 60 minutes, each over the whole window | Before 10 minutes ingestion lag leaves the window nearly empty, and a later tick contains every earlier one |
-| The code only reads; the test fake fails on any command outside a read-only allowlist | The owner starts every deploy. `user-guard` asks before `gh workflow run` in every project |
+| The code only reads; the test fake fails on any command outside a read-only allowlist | The owner starts every deploy. `user-guard` asks before `gh workflow run` and `gh run rerun` in every project: a rerun of a production run is a deploy too |
 | The query file is passed as `@file` | It removes the quoting problems of a query inside a shell string, and no call changes the active subscription |
 
 Not done, on purpose: browser telemetry (it needs its own noise calibration), CPU and memory trends (platform alerts cover the thresholds, the dashboard is a link), a check of who started the production run.

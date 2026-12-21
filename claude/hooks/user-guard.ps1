@@ -141,6 +141,7 @@ if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "
 # The executable may be quoted or called with &, and flags may sit between the words of one command.
 if ($cmd -match '(?i)\bjplan(?:\.exe)?["'']?\s[^|;&\r\n]*?(?<![\w.-])release\s[^|;&\r\n]*?(?<![\w.-])accept(?![\w.-])') { Ask "jplan release accept, a non-green test result is let through [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?["'']?\s[^|;&\r\n]*?(?<![\w.-])workflow\s[^|;&\r\n]*?(?<![\w.-])run(?![\w.-])') { Ask "gh workflow run [$short]" }
+if ($cmd -match '(?i)\bgh(?:\.exe)?["'']?\s[^|;&\r\n]*?(?<![\w.-])run\s[^|;&\r\n]*?(?<![\w.-])rerun(?![\w.-])') { Ask "gh run rerun, a deploy run starts again [$short]" }
 
 $ghApi = [regex]::Match($cmd, '(?i)\bgh(?:\.exe)?\s+api\b([^|;&\r\n]*)')
 if ($ghApi.Success) {

@@ -163,7 +163,7 @@ How it judges:
 
 Two gates:
 1. **Tests not green.** `candidate` refuses until you accepted exactly that result. The flow investigates first and shows you what failed and why; `jplan release accept` then records your reason, and the hook asks you before it runs. A new failed run needs a new acceptance.
-2. **The candidate.** The flow shows the candidate block and stops. You start the deploy by hand. The hook asks before any `gh workflow run`, and `deploy` prints `gate: NOT SHOWN` for a version that reached production without that block.
+2. **The candidate.** The flow shows the candidate block and stops. You start the deploy by hand. The hook asks before any `gh workflow run` and any `gh run rerun`, and `deploy` prints `gate: NOT SHOWN` for a version that reached production without that block.
 
 After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick is investigated and reported to you at once.
 
@@ -217,7 +217,7 @@ jplan clean                                # add apply to remove scratch of clos
 | Plan gate, evidence gate | The flow stops; status `waiting`, `next` names the decision |
 | Ready for review, adding reviewers, merge, PR comments, Jira, Slack | The outbound hook asks you before the call runs |
 | A release candidate | The flow shows the candidate block and stops; you start the deploy yourself |
-| `jplan release accept`, `gh workflow run` | The outbound hook asks you before the call runs |
+| `jplan release accept`, `gh workflow run`, `gh run rerun` | The outbound hook asks you before the call runs |
 | `git add -A`, `git add .` and their variants | Denied; paths are staged one by one |
 | A `jplan` step refuses | The flow supplies what is missing; `force="reason"` only for a reason you would accept, and it is recorded |
 | A check fails twice for the same reason | Stop and report |
