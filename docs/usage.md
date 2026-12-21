@@ -9,6 +9,7 @@ What you type, what happens, and where you are asked. For installation see the [
 /jflow PROJ-1 PROJ-2 PROJ-3         a batch: all plans first, one plan gate
 /jflow investigate <question>       answer a question, ends in findings and ticket drafts
 /jflow prototype <idea>             an MVP end to end on this machine, no gates, ends in a report
+/jflow watch [project]              scan production logs since the last run, ends in ticket drafts by severity
 /jpeerreview                        review the PRs that request your review, ends in drafted comments
 jplan ls                            what is open, and what each task waits for
 ```
@@ -129,6 +130,33 @@ The implement track runs with no gates and no questions, and nothing leaves the 
 
 The flow reads the PR in a detached worktree and runs the reviewers the diff earns, plus `/code-review` and your personal lens. It drops preference remarks, anything already raised by someone else, and anything it could not confirm on the actual lines. `review.md` holds at most seven comments, written as they would be posted. Nothing is posted until you pick them.
 
+## Watch production logs
+
+```text
+/jflow watch                 the only project whose profile has a watch entry
+/jflow watch shop            a named project
+```
+
+The daily check of a project's production telemetry. No code changes, and read-only against production.
+
+`jplan watch scan` does the exact part without a model. It runs the profile's sign-in check and prints the fix when that fails. Then it runs one query per source, each from the day of that source's last good scan minus an overlap of 2 days. The first scan reads 7 days. A window never starts more than 14 days back: the skipped days are named, and `cap=<days>` lifts the limit once. Counts are kept per signature and day in `_watch/<project>/patterns.jsonl`. A scanned day replaces what was stored, so the overlap, a rerun and a source that failed yesterday cannot count twice. Every scan is a line in `runs.jsonl`. The run is a ledger task, `watch-<date>`: it is created past the queue limit and reused until its gate is answered.
+
+`worklist.md` starts with a `Coverage:` line: how many sources ran, which days, and what was not scanned. Below it are the rows to judge:
+- `new`: a signature nobody judged yet. It stays a row until it gets a verdict.
+- `recurring`: seen on 3 of the last 7 days.
+- `spike`: a day count at 5 times the pattern's usual day and at least 20, also for a pattern that already has a ticket or is ignored.
+
+Patterns with a verdict are listed under `known` with their count and are not raised again. The numbers come from the profile.
+
+The session sorts the rows:
+- **CRITICAL**: users are stopped now or soon will be. You get a card at once: what happens, who is hit, since when, which change, which flag can be turned off, which version to roll back to. The flow never turns a flag off and never rolls back.
+- **BAD**: a real defect with limited reach. A ticket draft with evidence, a suggested fix, a proposed assignee and one attempt to reproduce. A row tied to recent work names that work's ticket and goes to its owner.
+- **TO IMPROVE**: only a recurring row with a visible cost. A draft without assignee.
+
+One gate per run shows the coverage line, the CRITICAL cards, at most 10 drafts and the proposed ignores. After your yes the flow creates the tickets and records every row with `jplan watch set`: a ticket key, `ignore` with a reason, or `watch`, which hides the row for 14 days and shows it again only if it still recurs. A run with nothing to report closes itself with one line.
+
+The profile's `watch` entry names the sources and the recipes (tracker search, recent work, flags, rollback, assignee). `_watch` in `_profiles/_template.json` shows the shape and the rows a source must return.
+
 ## The ledger
 
 ```text
@@ -137,6 +165,7 @@ The flow reads the PR in a detached worktree and runs the reviewers the diff ear
   _profiles/<project>.json     repos, checks, reviewers, sensitive paths, slots, PR reviewers
   _profiles/<project>.md       project notes the flow keeps: traps, what works
   _profiles/_template.json     the starter profile for a new project
+  _watch/<project>/            log watch: runs.jsonl (every scan), patterns.jsonl (counts per signature and day, verdicts)
   <project>/<key>/
     task.json                  status, stage, next, worktree, branch, PR, tier, events
     task.md, plan.md, decisions.md, handoff.md
@@ -159,6 +188,8 @@ jplan event PROJ-123 correction "plan missed the flag-off path"
 jplan stats detail                         # repeating problem classes
 jplan mine days=7                          # failed-then-fixed tool calls in your transcripts
 jplan idea "numbered validation slots"
+jplan watch scan shop                      # scan the log sources since the last good scan, write worklist.md
+jplan watch set shop ticket=PROJ-456 p-1a2b3c4d   # or ignore="reason", watch, clear
 jplan clean                                # add apply to remove scratch of closed tasks
 ```
 
