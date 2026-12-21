@@ -154,6 +154,8 @@ Built: `jplan release` (`tests`, `telemetry`, `accept`, `candidate`, `deploy`, `
 | Go subcommands that call `gh` and `az` themselves, not a Workflow or a prompt | A verdict has to be the same for the same input, and a model cannot hold a human gate or a 60-minute wait. Every command ends with a `next:` line, so the script carries the sequence |
 | State under `_release/<project>/<app>/<version>/`, no ledger task | A task per release would hit the queue limit within days |
 | "Deployed" means the deploy job succeeded | In the recorded history one run concluded `failure` and had deployed; another was green and had deployed nothing |
+| "Production now" is the deploy job that ended last, not the run created last | A rerun and a late approval keep the creation time of the run: 30 of the last 600 CD runs were reruns |
+| The steps after the gate follow one deploy run, by run id and deploy time, not the version | A rollback deploys a version a second time. Its ticks, the run `deploy` reports and its window are its own, and the watch ends when another deploy replaces it |
 | Test counts come from the run log | A green run with zero tests, or one whose counts cannot be read, is not green |
 | A failed run of a version needs the owner's acceptance, also after a green rerun | The acceptance is tied to a fingerprint of the result, so a new failed run asks again |
 | Telemetry is compared per request against the seven days before the deploy | The candidate environment is idle at night and bursts after every deploy; per-hour counts would show both as findings |

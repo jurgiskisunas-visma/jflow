@@ -152,7 +152,7 @@ No ledger task. `jplan release` reads the deploy runs, the test runs, the teleme
 Put the project before the app when more than one profile holds an app of that name. `version=<v>` pins a version, and the `next:` lines after the candidate block carry it, so `deploy` and `watch` never report another version; `at=<time>` replays a check at an earlier moment. Exit code 0 is ok, 2 means wait and run again, 1 needs attention. A lookup that fails prints `blocked:` and writes no verdict.
 
 How it judges:
-- A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window.
+- A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window. Production now is the deploy whose job ended last, also when its run is an older one that was rerun or approved late.
 - Tests are `mixed` when the newest run passed and an earlier one of the same version failed. A run whose counts cannot be read is `uncounted`, never green.
 - A run that concluded successfully is still `red` when no test passed or its failed count is above zero. An earlier run is held to the same rule: when its log shows a failed test, no passed test or no counts, a green run after it gives `mixed`.
 - An acceptance covers the verdict and the ids of every run that was not good. The newest run is one of them when it is red or uncounted, also when the run itself concluded successfully.
