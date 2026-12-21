@@ -87,7 +87,7 @@ func (r *release) azToken() error {
 
 // azQuery keeps the query in a file: passed as @file it needs no shell quoting.
 func azQuery(file, text string, v any, args ...string) error {
-	if err := writeAtomic(file, []byte(text)); err != nil {
+	if err := writeFileAtomic(file, []byte(text)); err != nil {
 		return err
 	}
 	data, err := execCmd("", queryLimit, "az", args...)
@@ -97,7 +97,7 @@ func azQuery(file, text string, v any, args ...string) error {
 	if json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), v) != nil {
 		return fmt.Errorf("az %s: the output is not the JSON expected", args[0])
 	}
-	return writeAtomic(strings.TrimSuffix(file, filepath.Ext(file))+".json", data)
+	return writeFileAtomic(strings.TrimSuffix(file, filepath.Ext(file))+".json", data)
 }
 
 func parseCounts(rows []teleRow) (map[string][]teleCount, error) {

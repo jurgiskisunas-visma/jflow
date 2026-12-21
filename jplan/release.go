@@ -383,18 +383,6 @@ func (r *release) dashboard() []string {
 	return nil
 }
 
-// writeAtomic goes through a temp file so a killed process never leaves half an evidence file.
-func writeAtomic(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
 func (r *release) write(res stepResult) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# release %s: %s/%s %s\n\n", strings.TrimSuffix(res.file, ".md"), r.project, r.app, res.version)
@@ -410,7 +398,7 @@ func (r *release) write(res stepResult) (string, error) {
 		b.WriteString("\n## Detail\n\n" + strings.Join(res.detail, "\n") + "\n")
 	}
 	path := filepath.Join(r.dir(res.version), res.file)
-	return path, writeAtomic(path, []byte(b.String()))
+	return path, writeFileAtomic(path, []byte(b.String()))
 }
 
 func (r *release) finish(res stepResult) (int, error) {

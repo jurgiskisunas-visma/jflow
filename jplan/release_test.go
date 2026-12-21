@@ -531,6 +531,19 @@ func TestReleaseCapsTheFindingsOnStdoutAndKeepsTheRestInTheFile(t *testing.T) {
 	}
 }
 
+func TestReleaseLeavesNoTempFileWhenTheEvidenceFileCannotBeReplaced(t *testing.T) {
+	root, _ := releaseFixture(t)
+	taken := releaseFile(root, "core", "20261218.150239", "tests.md")
+	if err := os.MkdirAll(taken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 1, "blocked: ")
+	if exists(taken + ".tmp") {
+		t.Fatal("the temp file of a write that failed stays in the release folder")
+	}
+}
+
 func TestReleaseOnlyReadsFromGitHubAndAzure(t *testing.T) {
 	root, f := releaseFixture(t)
 	for _, step := range [][]string{{"candidate", "core"}, {"deploy", "core"}, {"watch", "core", "at=2026-12-18T10:09:05Z"}, {"rollback", "core"}} {
