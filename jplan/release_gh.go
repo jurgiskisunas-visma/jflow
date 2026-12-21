@@ -243,8 +243,10 @@ func (r *release) countTests(run ghRun) (testCounts, error) {
 func (r *release) testRuns(env, version string, since time.Time) (string, []ghRun, error) {
 	title := strings.NewReplacer("{env}", env, "{tests}", r.def.Tests, "{version}", version).Replace(r.cfg.Tests.Title)
 	var page, runs []ghRun
-	err := r.gh(&page, "run", "list", "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--workflow", r.cfg.Tests.Workflow,
-		"--created", ">="+since.UTC().Format("2006-01-02"), "--limit", "1000", "--json", runFields)
+	if err := r.gh(&page, "run", "list", "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--workflow", r.cfg.Tests.Workflow,
+		"--created", ">="+since.UTC().Format("2006-01-02"), "--limit", "1000", "--json", runFields); err != nil {
+		return title, nil, err
+	}
 	until := r.clock().Format(time.RFC3339)
 	for _, run := range page {
 		if run.DisplayTitle == title && run.CreatedAt <= until {
@@ -252,7 +254,7 @@ func (r *release) testRuns(env, version string, since time.Time) (string, []ghRu
 		}
 	}
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].CreatedAt > runs[j].CreatedAt })
-	return title, runs, err
+	return title, runs, nil
 }
 
 type testsJudgement struct {

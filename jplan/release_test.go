@@ -222,6 +222,48 @@ func TestReleaseTakesTheProjectFromTheOnlyProfileThatHoldsTheApp(t *testing.T) {
 	wantRelease(t, out, code, 0, "candidate: second/core 20261218.150239", "next: jplan release candidate second core\n")
 }
 
+func TestReleaseWorksForAProfileWithOtherNames(t *testing.T) {
+	root, f := releaseFixture(t)
+	profile := `{"project": "shop", "release": {
+		"org": "acme", "envs": {"candidate": "staging", "target": "live"},
+		"runTitle": "^Ship (?P<version>v\\d+) to (?P<env>staging|live)$", "versionTag": "release/{version}",
+		"tests": {"repo": "e2e", "workflow": "Smoke", "title": "Smoke {tests} {version} on {env}", "log": {"passed": "(\\d+) ok", "failed": "(\\d+) broken"}},
+		"telemetry": {"login": "sign in", "queries": [{"name": "api", "file": "shop.kql", "workspace": {"staging": "w1", "live": "w2"}}],
+			"baselineDays": 7, "thresholds": {"newMin": 3, "spikeMin": 10, "spikeFactor": 3, "totalFactor": 2}},
+		"alerts": {"subscription": {"live": "s1"}}, "watch": {"ticksMin": [5]},
+		"apps": {"web": {"repo": "web", "cd": ["Ship"], "deployJob": "^rollout$", "roles": "web-api", "tests": "web-suite", "deployHow": "open {org}/{repo} and ship {version}"}}}}`
+	for name, text := range map[string]string{"shop.json": profile, "shop.kql": "requests | where role matches regex '{roles}' and at >= datetime({from})\n"} {
+		if err := os.WriteFile(filepath.Join(root, "_profiles", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ship := func(id int64, title, created string) ghRun {
+		f.jobs[fmt.Sprint(id)] = []ghJob{{Name: "rollout", Status: "completed", Conclusion: "success", CompletedAt: created[:14] + "05:00Z"}}
+		return ghRun{DatabaseID: id, DisplayTitle: title, Status: "completed", Conclusion: "success", CreatedAt: created}
+	}
+	f.runs = map[string][]ghRun{
+		"Ship":  {ship(12, "Ship v8 to staging", "2026-12-20T10:00:00Z"), ship(11, "Ship v7 to live", "2026-12-19T10:00:00Z"), ship(10, "Ship v6 to live", "2026-12-18T10:00:00Z")},
+		"Smoke": {{DatabaseID: 20, DisplayTitle: "Smoke web-suite v8 on staging", Status: "completed", Conclusion: "success", CreatedAt: "2026-12-20T10:10:00Z"}},
+	}
+	f.logs["20"] = "14 ok\n0 broken\n"
+	f.compare = map[string]json.RawMessage{"web/release/v6...release/v7": json.RawMessage(`{"total_commits": 3, "commits": []}`)}
+
+	out, code := rel(root, "tests", "web")
+	wantRelease(t, out, code, 0, "candidate: shop/web v8 on staging since 2026-12-20 10:05Z (run 12)\n", "live now: v7 since 2026-12-19 10:05Z (run 11)\n",
+		"tests: green - 14 passed, 0 failed (run 20)\n", "next: jplan release candidate shop web\n")
+
+	out, code = rel(root, "telemetry", "web")
+	wantRelease(t, out, code, 1, "verdict: unusual\n")
+	if query := readFile(t, filepath.Join(root, "_release", "shop", "web", "v8", "telemetry-api.kql")); f.called("az monitor log-analytics query --workspace w1 ") != 1 ||
+		query != "requests | where role matches regex 'web-api' and at >= datetime(2026-12-20T10:05:00Z)\n" {
+		t.Fatalf("calls %v, query %s", f.calls, query)
+	}
+
+	out, code = rel(root, "rollback", "web")
+	wantRelease(t, out, code, 0, "rollback: shop/web, live now: v7 since 2026-12-19 10:05Z (run 11)\n", "previous: v6, deployed 2026-12-18 10:05Z (run 10); 3 commits would be removed\n",
+		"deploy by hand: open acme/web and ship v6\n")
+}
+
 func TestReleaseNamesTheKeyAndTheFileOfABrokenProfile(t *testing.T) {
 	app := func(release map[string]any) map[string]any {
 		return release["apps"].(map[string]any)["core"].(map[string]any)
@@ -409,6 +451,17 @@ func TestReleaseStatusShowsTheNewestReleaseFolderAndWhatComesNext(t *testing.T) 
 	out, code = rel(root, "status", "core")
 	wantRelease(t, out, code, 0, "status: ato/core 20261218.150239 (", "  candidate.md: not-clean\n  telemetry.md: unusual\n  tests.md: green\n",
 		"next: the owner decides. After the owner starts the deploy: jplan release deploy ato core wait\n")
+
+	byHand := releaseFile(root, "core", "20261218.150239", "tests-investigation.md")
+	if err := os.WriteFile(byHand, []byte("verdict: "+strings.Repeat("x", 300)+"\nnext: "+strings.Repeat("y", 300)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = rel(root, "status", "core")
+	for _, line := range strings.Split(out, "\n") {
+		if utf8.RuneCountInString(line) > maxLine {
+			t.Errorf("a status line of %d characters:\n%s", utf8.RuneCountInString(line), line)
+		}
+	}
 }
 
 func TestReleaseStepsGiveTheSameEvidenceForTheSameInput(t *testing.T) {

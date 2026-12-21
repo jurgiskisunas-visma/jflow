@@ -508,14 +508,14 @@ func (r *release) stepStatus() (int, error) {
 	fmt.Fprintf(r.out, "status: %s/%s %s (%s)\n", r.project, r.app, filepath.Base(folder), folder)
 	for _, f := range files {
 		if filepath.Dir(f) == folder {
-			fmt.Fprintf(r.out, "  %s: %s\n", filepath.Base(f), noneIfEmpty(fileLine(f, "verdict: ")))
+			fmt.Fprintln(r.out, clip("  "+filepath.Base(f)+": "+noneIfEmpty(fileLine(f, "verdict: ")), maxLine))
 		}
 	}
 	next := fileLine(newest, "next: ")
 	if next == "" {
 		next = r.cmd("candidate")
 	}
-	fmt.Fprintln(r.out, "next:", next)
+	fmt.Fprintln(r.out, clip("next: "+next, maxLine))
 	return 0, nil
 }
 
