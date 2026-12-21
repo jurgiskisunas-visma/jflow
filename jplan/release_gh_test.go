@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -34,7 +35,7 @@ func (f *releaseFake) run(id int64) ghRun {
 
 func TestReleaseRunTitleGivesTheEnvironmentAndTheVersion(t *testing.T) {
 	root, f := releaseFixture(t)
-	good := ghRun{DatabaseID: 3, DisplayTitle: "CD ATO Core Container #3 - stage 20261218.150239", Status: "completed", CreatedAt: "2026-12-18T15:00:00Z"}
+	good := ghRun{DatabaseID: 3, DisplayTitle: "CD ATO Core Container #3 - stage 20261218.150239", Status: "completed", CreatedAt: "2026-12-18T15:00:00Z", StartedAt: "2026-12-18T15:00:00Z", UpdatedAt: "2026-12-18T15:10:00Z"}
 	noVersion := ghRun{DatabaseID: 2, DisplayTitle: "CD ATO Core Container #2 - stage", Status: "completed", CreatedAt: "2026-12-18T14:00:00Z"}
 	otherEnv := ghRun{DatabaseID: 1, DisplayTitle: "CD ATO Core Container #1 - dev 20261218.120000", Status: "completed", CreatedAt: "2026-12-18T13:00:00Z"}
 	f.runs = map[string][]ghRun{coreWorkflow: {good, noVersion, otherEnv}}
@@ -113,6 +114,35 @@ func TestReleaseNewestDeployMergesTheWorkflowsAndSkipsRunsThatDidNotDeploy(t *te
 	}
 	out, code := rel(root, "tests", "core")
 	wantRelease(t, out, code, 1, "blocked: no deploy on stage in the last 200 runs per workflow\n")
+}
+
+// rerun makes a recorded run deploy again: GitHub keeps its creation time and moves its start and its last update.
+func (f *releaseFake) rerun(id int64, started, deployed string) {
+	for _, runs := range f.runs {
+		for i := range runs {
+			if runs[i].DatabaseID == id {
+				runs[i].StartedAt, runs[i].UpdatedAt = started, deployed
+			}
+		}
+	}
+	jobs := f.jobs[fmt.Sprint(id)]
+	for i := range jobs {
+		if jobs[i].Conclusion == "success" {
+			jobs[i].CompletedAt = deployed
+		}
+	}
+}
+
+func TestReleaseProductionNowFollowsTheDeployTimeNotTheRunCreation(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.at("2026-12-17T17:00:00Z")
+	f.rerun(49502656436, "2026-12-17T16:30:00Z", "2026-12-17T16:40:00Z")
+	f.compare["core/20261217.102949...20261215.081213"] = json.RawMessage(`{"total_commits": 0, "commits": []}`)
+	out, code := rel(root, "rollback", "core")
+	wantRelease(t, out, code, 0, "rollback: ato/core, prod now: 20261215.081213 since 2026-12-17 16:40Z (run 49502656436)\n",
+		"previous: 20261217.102949, deployed 2026-12-17 15:47Z (run 50040263611); 0 commits would be removed\n")
+	out, code = rel(root, "tests", "core")
+	wantRelease(t, out, code, 1, "candidate: ato/core 20261217.102949 on stage since 2026-12-17 11:01Z (run 50036425311)\n", "prod now: 20261215.081213 since 2026-12-17 16:40Z (run 49502656436)\n")
 }
 
 func TestReleaseTestsVerdicts(t *testing.T) {
@@ -267,7 +297,7 @@ func TestReleaseDeployWaitPollsUntilTheRunEndsOrTheLimit(t *testing.T) {
 	f.slept = nil
 	f.onSleep = func() {
 		if len(f.slept) == 2 {
-			f.runs[coreWorkflow][0].Status, f.runs[coreWorkflow][0].Conclusion = "completed", "success"
+			f.runs[coreWorkflow][0].Status, f.runs[coreWorkflow][0].Conclusion, f.runs[coreWorkflow][0].UpdatedAt = "completed", "success", "2026-12-21T07:15:00Z"
 			f.jobs["50800000001"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T07:15:00Z"}}
 		}
 	}
@@ -283,7 +313,7 @@ func TestReleaseDeployOfAPinnedVersionWaitsForItsRunAndPinsTheWatch(t *testing.T
 	version := "20261218.150239"
 	f.onSleep = func() {
 		if len(f.slept) == 2 {
-			f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000001, DisplayTitle: "CD ATO Core Container #390 - prod " + version, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-21T06:51:00Z"}, "")
+			f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000001, DisplayTitle: "CD ATO Core Container #390 - prod " + version, Status: "completed", Conclusion: "success", CreatedAt: "2026-12-21T06:51:00Z", UpdatedAt: "2026-12-21T06:52:00Z"}, "")
 			f.jobs["50800000001"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T06:52:00Z"}}
 		}
 	}

@@ -70,7 +70,7 @@ type release struct {
 	def                             releaseApp
 	at                              time.Time
 	title, deployJob, always        *regexp.Regexp
-	jobs                            map[int64][]ghJob
+	jobs                            map[jobsKey][]ghJob
 	out                             io.Writer
 }
 
@@ -188,7 +188,7 @@ func loadRelease(root string, names []string) (*release, error) {
 	if key == "" {
 		return nil, fmt.Errorf("no app %q under release.apps in %s; apps: %s", app, p.path, strings.Join(appNames(cfg), ", "))
 	}
-	r := &release{root: root, project: project, app: key, profilePath: p.path, cfg: cfg, def: cfg.Apps[key], jobs: map[int64][]ghJob{}}
+	r := &release{root: root, project: project, app: key, profilePath: p.path, cfg: cfg, def: cfg.Apps[key], jobs: map[jobsKey][]ghJob{}}
 	r.title = regexp.MustCompile(cfg.RunTitle)
 	r.deployJob = regexp.MustCompile(r.def.DeployJob)
 	if cfg.Alerts.AlwaysCount != "" {

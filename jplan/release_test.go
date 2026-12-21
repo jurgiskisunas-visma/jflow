@@ -155,7 +155,12 @@ func (f *releaseFake) called(prefix string) int {
 	return n
 }
 
+// addRun lists a run that ran once: it started when it was created, and it was last updated then unless the run says later.
 func (f *releaseFake) addRun(workflow string, run ghRun, log string) {
+	run.StartedAt = run.CreatedAt
+	if run.UpdatedAt == "" {
+		run.UpdatedAt = run.CreatedAt
+	}
 	f.runs[workflow] = append([]ghRun{run}, f.runs[workflow]...)
 	if log != "" {
 		f.logs[fmt.Sprint(run.DatabaseID)] = log
@@ -239,7 +244,7 @@ func TestReleaseWorksForAProfileWithOtherNames(t *testing.T) {
 	}
 	ship := func(id int64, title, created string) ghRun {
 		f.jobs[fmt.Sprint(id)] = []ghJob{{Name: "rollout", Status: "completed", Conclusion: "success", CompletedAt: created[:14] + "05:00Z"}}
-		return ghRun{DatabaseID: id, DisplayTitle: title, Status: "completed", Conclusion: "success", CreatedAt: created}
+		return ghRun{DatabaseID: id, DisplayTitle: title, Status: "completed", Conclusion: "success", CreatedAt: created, StartedAt: created, UpdatedAt: created[:14] + "05:00Z"}
 	}
 	f.runs = map[string][]ghRun{
 		"Ship":  {ship(12, "Ship v8 to staging", "2026-12-20T10:00:00Z"), ship(11, "Ship v7 to live", "2026-12-19T10:00:00Z"), ship(10, "Ship v6 to live", "2026-12-18T10:00:00Z")},

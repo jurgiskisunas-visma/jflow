@@ -13,17 +13,24 @@ import (
 )
 
 const (
-	runFields   = "databaseId,displayTitle,status,conclusion,createdAt"
+	runFields   = "databaseId,displayTitle,status,conclusion,createdAt,startedAt,updatedAt"
 	runWindow   = 200
 	lookupLimit = 60 * time.Second
 	pollEvery   = time.Minute
 	maxWait     = 25 * time.Minute
 )
 
+// A rerun keeps CreatedAt and moves StartedAt; UpdatedAt is the last change of the run, at or after the end of each of its jobs.
 type ghRun struct {
 	DatabaseID                                  int64
 	DisplayTitle, Status, Conclusion, CreatedAt string
+	StartedAt, UpdatedAt                        string
 	workflow, env, version                      string
+}
+
+type jobsKey struct {
+	run     int64
+	updated string
 }
 
 type ghJob struct{ Name, Status, Conclusion, CompletedAt string }
@@ -65,7 +72,7 @@ func (r *release) gh(v any, args ...string) error {
 	return nil
 }
 
-// cdRuns lists the runs of every CD workflow of the app, newest first, as they stood at the clock.
+// cdRuns lists the runs of every CD workflow of the app, the one that started last first, as they stood at the clock.
 func (r *release) cdRuns() (deployRuns, error) {
 	var dr deployRuns
 	until := r.clock().Format(time.RFC3339)
@@ -93,7 +100,7 @@ func (r *release) cdRuns() (deployRuns, error) {
 			newest = false
 		}
 	}
-	sort.SliceStable(dr.runs, func(i, j int) bool { return dr.runs[i].CreatedAt > dr.runs[j].CreatedAt })
+	sort.SliceStable(dr.runs, func(i, j int) bool { return dr.runs[i].StartedAt > dr.runs[j].StartedAt })
 	return dr, nil
 }
 
@@ -103,14 +110,16 @@ func (r *release) deployOf(run ghRun) (deployState, error) {
 	if run.Status != "completed" {
 		return st, nil
 	}
-	jobs, seen := r.jobs[run.DatabaseID]
+	// A rerun gives the same run new jobs, so the jobs read before it are not reused.
+	key := jobsKey{run.DatabaseID, run.UpdatedAt}
+	jobs, seen := r.jobs[key]
 	if !seen {
 		var view struct{ Jobs []ghJob }
 		if err := r.gh(&view, "run", "view", strconv.FormatInt(run.DatabaseID, 10), "-R", r.repo(), "--json", "jobs"); err != nil {
 			return st, err
 		}
 		jobs = view.Jobs
-		r.jobs[run.DatabaseID] = jobs
+		r.jobs[key] = jobs
 	}
 	st.outcome = "no-deploy"
 	for _, j := range jobs {
@@ -136,20 +145,27 @@ func (r *release) deployOf(run ghRun) (deployState, error) {
 	return st, nil
 }
 
-func (r *release) newestDeploy(dr deployRuns, env, version string) (*deployState, error) {
+// latestDeploy returns, of the runs that match, the one whose deploy job ended last, at or before the limit.
+// A run can deploy long after it was created (a rerun, a late approval), but never before it started or after its last update.
+func (r *release) latestDeploy(dr deployRuns, limit time.Time, match func(ghRun) bool) (*deployState, error) {
+	var latest *deployState
 	for _, run := range dr.runs {
-		if run.env != env || (version != "" && run.version != version) {
+		if !match(run) || run.StartedAt > limit.Format(time.RFC3339) || (latest != nil && run.UpdatedAt <= latest.t0.Format(time.RFC3339)) {
 			continue
 		}
 		st, err := r.deployOf(run)
 		if err != nil {
 			return nil, err
 		}
-		if st.outcome == "deployed" && !st.t0.After(r.clock()) {
-			return &st, nil
+		if st.outcome == "deployed" && !st.t0.After(limit) && (latest == nil || st.t0.After(latest.t0)) {
+			latest = &st
 		}
 	}
-	return nil, nil
+	return latest, nil
+}
+
+func (r *release) newestDeploy(dr deployRuns, env, version string) (*deployState, error) {
+	return r.latestDeploy(dr, r.clock(), func(run ghRun) bool { return run.env == env && (version == "" || run.version == version) })
 }
 
 func noDeploy(env, pin string) error {
@@ -486,19 +502,9 @@ func (r *release) stepRollback() (int, error) {
 	if current == nil {
 		return 0, noDeploy(env, "")
 	}
-	var previous *deployState
-	for _, run := range dr.runs {
-		if run.env != env || run.version == current.run.version || run.CreatedAt >= current.run.CreatedAt {
-			continue
-		}
-		st, err := r.deployOf(run)
-		if err != nil {
-			return 0, err
-		}
-		if st.outcome == "deployed" {
-			previous = &st
-			break
-		}
+	previous, err := r.latestDeploy(dr, current.t0, func(run ghRun) bool { return run.env == env && run.version != current.run.version })
+	if err != nil {
+		return 0, err
 	}
 	res := stepResult{subject: append([]string{fmt.Sprintf("rollback: %s/%s, %s", r.project, r.app, r.targetLine(current))}, dr.notes...), verdict: "none", code: 1,
 		next: "the owner decides; the previous version is not in the runs read"}
