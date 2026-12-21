@@ -321,6 +321,23 @@ func TestReleaseWatchOfAPinnedVersionEndsWhenAnotherDeployReplacedIt(t *testing.
 	wantRelease(t, out, code, 0, "watch: ato/core 20261217.102949 on prod since 2026-12-18 09:25Z (run 50800000003), tick 1 of 4 (10 minutes)\n")
 }
 
+func TestReleaseWatchWindowStaysOpenWhileALaterRunOnTheTargetHasNotDeployed(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	version := "20261217.144153"
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000004, DisplayTitle: "CD ATO Core Container #363 - prod 20261217.102949", Status: "waiting", CreatedAt: "2026-12-18T09:12:00Z"}, "")
+	f.jobs["50800000004"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "waiting"}}
+
+	f.at("2026-12-18T09:30:00Z")
+	out, code := rel(root, "watch", "core", "version="+version)
+	wantRelease(t, out, code, 0, "(run 50261832263), tick 2 of 4 (20 minutes)\n", "verdict: ok\n")
+	query := rendered(t, root, version, "watch-2-backend.kql")
+	alerts := rendered(t, root, version, "watch-2-alerts.kql")
+	if !strings.Contains(query, "let wTo = datetime(2026-12-18T09:27:00Z);") || !strings.Contains(alerts, "fired < datetime(2026-12-18T09:27:00Z)") {
+		t.Fatalf("the version still serves while the later run waits, so its window runs to now:\nquery:\n%s\nalerts:\n%s", query, alerts)
+	}
+}
+
 func TestReleaseWatchWaitSeesADeployThatReplacedTheWatchedOneDuringTheSleep(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.telemetry = recorded(t, "telemetry-tna.json", nil)

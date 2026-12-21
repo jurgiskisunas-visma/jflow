@@ -342,10 +342,11 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 	return m, nil
 }
 
-// windowEnd closes the window where the next run on the environment started, when it is running or deployed: a failed run leaves the version in place.
+// windowEnd closes the window where the next run that deployed started. A run in progress closes it on the candidate environment only: on the target it can wait hours for approval while the version serves.
 func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
 	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
 	t0 := dep.t0.Format(time.RFC3339)
+	onTarget := dep.run.env == r.cfg.Envs.Target
 	for i := len(dr.runs) - 1; i >= 0; i-- {
 		run := dr.runs[i]
 		if run.env != dep.run.env || run.DatabaseID == dep.run.DatabaseID || run.UpdatedAt <= t0 {
@@ -355,7 +356,8 @@ func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, clo
 		if err != nil {
 			return end, false, err
 		}
-		if st.outcome != "running" && !(st.outcome == "deployed" && st.t0.After(dep.t0)) {
+		replaced := st.outcome == "deployed" && st.t0.After(dep.t0)
+		if !replaced && (onTarget || st.outcome != "running") {
 			continue
 		}
 		started, err := time.Parse(time.RFC3339, run.StartedAt)
