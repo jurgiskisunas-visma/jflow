@@ -182,6 +182,14 @@ func TestWatchRescanWithALaterFromKeepsTheNumbersAndTheOrderOfTheTable(t *testin
 	}
 }
 
+func TestWatchSourceLineTellsDayRowsFromPatterns(t *testing.T) {
+	w := newWatchFixture(t)
+	w.output["a"] = rows(cell("x", -2, 5, 2), cell("x", 0, 7, 3), cell("y", -1, 1, 0))
+	if out := w.scan(); !strings.Contains(out, "- a: ok, from "+dayAt(-7)+", 3 day rows, 2 patterns, 13 events, affected = companies, scratch/a-") {
+		t.Fatalf("a pattern seen on two days is two day rows:\n%s", out)
+	}
+}
+
 func (w *watchFixture) badNumbers(affected, count int) {
 	w.t.Helper()
 	w.profile("p", map[string]any{

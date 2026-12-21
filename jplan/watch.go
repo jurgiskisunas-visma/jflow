@@ -70,6 +70,7 @@ type watchSourceRun struct {
 	Skipped      int    `json:"skipped,omitempty"`
 	Out          string `json:"out,omitempty"`
 	Error        string `json:"error,omitempty"`
+	patterns     int
 }
 
 type watchRunLine struct {
@@ -395,10 +396,13 @@ func scanWatchSource(root string, t task, s watchSource, run watchSourceRun) (wa
 	}
 	run.OK, run.Rows, run.Skipped, run.Out = true, len(rows), skipped, "scratch/"+name
 	counted := map[string]int{}
+	sigs := map[string]bool{}
 	for _, r := range rows {
 		run.Events += r.count
 		counted[r.day] += r.count
+		sigs[r.sig] = true
 	}
+	run.patterns = len(sigs)
 	for day, total := range totals {
 		run.Unattributed += max(0, total-counted[day])
 	}
@@ -778,7 +782,7 @@ func sourceLine(run watchSourceRun, affected string) string {
 	if !run.OK {
 		return fmt.Sprintf("- %s: failed, from %s, %s; rescanned next time", run.Name, run.From, run.Error)
 	}
-	line := fmt.Sprintf("- %s: ok, from %s, %d rows, %d events", run.Name, run.From, run.Rows, run.Events)
+	line := fmt.Sprintf("- %s: ok, from %s, %d day rows, %d patterns, %d events", run.Name, run.From, run.Rows, run.patterns, run.Events)
 	if affected != "" {
 		line += ", affected = " + plainText(affected, 40)
 	}
