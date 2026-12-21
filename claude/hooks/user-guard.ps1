@@ -122,29 +122,67 @@ function Get-MergeFeedback([string]$command, [string]$cwd) {
 
 # 3d. Delta gate. hot-reload side PRs reached GitHub with no review: a push of a jflow task repo needs its HEAD reviewed.
 #     Returns @(exitCode, text): 0 allow, 1 refuse, anything else undecided.
+#     A push is git or gh at the start of a command (after ; && || | ( or env assignments), so `git commit -m "git push"` is not one.
+$cmdStart = '(?:^|[;&|(\r\n])\s*(?:(?:\$env:)?\w+\s*=\s*(?:"[^"]*"|''[^'']*''|[^\s;]+)[\s;]+)*(?:&\s*)?'
+function Get-ExePattern([string]$name) { "(?:""[^""]*[\\/]$name(?:\.exe)?""|'[^']*[\\/]$name(?:\.exe)?'|(?:[^\s""';&|]*[\\/])?$name(?:\.exe)?)" }
+$pushPattern = [regex]($cmdStart + (Get-ExePattern 'git') + '((?:\s+(?:-[cC]\s+(?:"[^"]*"|''[^'']*''|\S+)|--?[\w-]+(?:=(?:"[^"]*"|\S+))?))*)\s+push\b([^;&|\r\n]*)')
+$prCreatePattern = [regex]($cmdStart + (Get-ExePattern 'gh') + '\s+pr\s+create\b([^;&|\r\n]*)')
+
+function ConvertTo-GatePath([string]$raw, [string]$cwd) {
+    $p = $raw.Trim()
+    if ($p -match "^'(.*)'$") { $p = $Matches[1] -replace "''", "'" } elseif ($p -match '^"(.*)"$') { $p = $Matches[1] }
+    if ($p -match '^/([a-zA-Z])(/.*)?$') { $p = "$($Matches[1]):$($Matches[2])" }
+    if ($cwd -and -not [IO.Path]::IsPathRooted($p)) { $p = Join-Path $cwd $p }
+    return $p
+}
+
 function Get-PushGate([string]$command, [string]$cwd, [string]$session) {
     if ($env:JFLOW_PUSHGATE_STUB) { $parts = $env:JFLOW_PUSHGATE_STUB -split '\|', 2; return , @($parts[0], $parts[1]) }
     try {
+        $push = $pushPattern.Match($command)
+        $pr = $prCreatePattern.Match($command)
+        $m = if ($push.Success) { $push } else { $pr }
         $dir = $cwd
-        $c = [regex]::Match($command, '(?i)\bgit(?:\.exe)?\s+-C\s+("[^"]+"|''[^'']+''|\S+)')
-        $cd = [regex]::Match($command, '(?i)^\s*(?:cd|Set-Location|sl|pushd)\s+("[^"]+"|''[^'']+''|[^\s;&|]+)')
-        if ($c.Success) { $dir = $c.Groups[1].Value.Trim('"', "'") } elseif ($cd.Success) { $dir = $cd.Groups[1].Value.Trim('"', "'") }
-        if ($dir -and $cwd -and -not [IO.Path]::IsPathRooted($dir)) { $dir = Join-Path $cwd $dir }
+        $cds = [regex]::Matches($command.Substring(0, $m.Index + 1), '(?i)(?:^|[;&|(\r\n])\s*(?:cd|Set-Location|sl|pushd)\s+("[^"]+"|''(?:[^'']|'''')+''|[^\s;&|]+)')
+        if ($cds.Count) { $dir = ConvertTo-GatePath $cds[$cds.Count - 1].Groups[1].Value $cwd }
+        $refs = @()
+        $all = $false
+        if ($push.Success) {
+            $globals = $push.Groups[1].Value
+            if ($globals -match '--git-dir|--work-tree') { return , @('err', 'a push with --git-dir or --work-tree cannot be checked') }
+            $c = [regex]::Matches($globals, '-C\s+("[^"]*"|''(?:[^'']|'''')*''|\S+)')
+            if ($c.Count) { $dir = ConvertTo-GatePath $c[$c.Count - 1].Groups[1].Value $dir }
+            $tokens = @([regex]::Matches($push.Groups[2].Value, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value.Trim('"', "'") })
+            if ($tokens | Where-Object { $_ -match '^--(all|mirror|tags)$' }) { $all = $true }
+            $positional = @($tokens | Where-Object { $_ -notmatch '^-' })
+            foreach ($spec in ($positional | Select-Object -Skip 1)) {
+                $src = ($spec -split ':', 2)[0].TrimStart('+')
+                if ($src) { $refs += $src }
+            }
+        }
+        else {
+            $head = [regex]::Match($pr.Groups[1].Value, '(?:--head|-H)[\s=]+["'']?([^\s"'']+)')
+            if ($head.Success) { $refs += ($head.Groups[1].Value -split ':')[-1] }
+        }
         if (-not $dir) { return , @('err', 'no folder for the push') }
+        $gateArgs = @('push-gate', "dir=$dir", "session=$session", "refs=$($refs -join ',')") + $(if ($all) { @('all=1') } else { @() })
+        if ($env:JFLOW_PUSHGATE_ARGS_FILE) { Set-Content -LiteralPath $env:JFLOW_PUSHGATE_ARGS_FILE ($gateArgs -join "`n"); return , @('0', '') }
         $jplan = (Get-Command jplan -ErrorAction SilentlyContinue).Source
         if (-not $jplan) { $jplan = Join-Path $HOME ".claude/bin/$($IsWindows ? 'jplan.exe' : 'jplan')" }
         if (-not (Test-Path $jplan)) { return , @('err', 'jplan not found') }
-        $text = (& $jplan push-gate "dir=$dir" "session=$session" 2>&1 | Out-String)
+        $text = (& $jplan @gateArgs 2>&1 | Out-String)
         return , @("$LASTEXITCODE", $text)
     }
     catch { return , @('err', $_.Exception.Message) }
 }
 
-$isPush = $cmd -match '(?i)\bgit(?:\.exe)?(?:\s+-[cC]\s+(?:"[^"]*"|''[^'']*''|\S+))*\s+push\b' -or $cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+create\b'
+$isPush = $pushPattern.IsMatch($cmd) -or $prCreatePattern.IsMatch($cmd)
 if ($isPush) {
     $result = Get-PushGate $cmd ([string]$payload.cwd) ([string]$payload.session_id)
     $code, $text = [string]$result[0], ([string]$result[1]).Trim()
     $forced = $cmd -match 'JFLOW_FORCE_PUSH\s*='
+    # Exit 1 is a refusal only with the gate's own words: an old jplan without push-gate also exits 1.
+    if ($code -eq '1' -and $text -notmatch '^jflow delta gate:') { $code = 'err' }
     switch ($code) {
         '0' { }
         '1' {

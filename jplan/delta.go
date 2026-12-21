@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 // The delta gate: no commit of an implement task leaves the machine unreviewed.
-// task.json "reviewed" maps each repo of the task to its last reviewed HEAD; the push gate compares it with HEAD.
+// task.json "reviewed" maps each repo of the task to its last reviewed HEAD; the push gate compares the pushed refs with it.
+
+const gateRefusal = "jflow delta gate: "
 
 type deltaPlan struct {
 	unit, from, head string
@@ -83,7 +86,7 @@ func planDelta(t task, dir string, p profile) (deltaPlan, error) {
 	}
 	// The plan class is left out: on a hard task it would send every one-line fix to every reviewer.
 	d.tier = classify(numstat, "", "", "delta "+short(d.from)+".."+short(d.head), p)
-	d.tier.roles = append([]string{"code", "sceptic"}, without(d.tier.roles, "code", "sceptic")...)
+	d.tier.roles = staffed(p, append([]string{"code", "sceptic"}, without(d.tier.roles, "code", "sceptic")...))
 	return d, nil
 }
 
@@ -97,39 +100,58 @@ func without(list []string, drop ...string) []string {
 	return out
 }
 
-// quoted makes a path pasteable into Bash and PowerShell: a path can hold spaces and apostrophes, never a double quote on Windows.
-func quoted(path string) string { return `"` + path + `"` }
+// staffed drops roles nobody can run: a required report no agent can write would stall every loop.
+func staffed(p profile, roles []string) []string {
+	var out []string
+	for _, r := range roles {
+		if agentFor(p, r) != noAgent {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// quoted makes a path pasteable into Bash and PowerShell; single quotes when $ or a backtick would expand inside double ones.
+func quoted(path string) string {
+	if strings.ContainsAny(path, "$`") && !strings.Contains(path, "'") {
+		return "'" + path + "'"
+	}
+	return `"` + path + `"`
+}
 
 func deltaReport(d deltaPlan, role string) string {
 	return "evidence/delta-" + short(d.head) + "/" + role + ".md"
 }
 
-// cmdDelta: jplan delta <key> [dir] [done] [review=full].
+// cmdDelta: jplan delta <key> [dir] [done] [review=full head=<sha>].
 func cmdDelta(root string, pos []string, kv map[string]string, out io.Writer) error {
-	if len(pos) < 1 || len(pos) > 3 {
-		return errors.New("usage: jplan delta <key> [dir] [done] [review=full]")
-	}
-	done := pos[len(pos)-1] == "done"
+	usage := errors.New("usage: jplan delta <key> [dir] [done] [review=full head=<sha>]; quote a dir that holds spaces")
+	done := len(pos) > 1 && pos[len(pos)-1] == "done"
 	if done {
 		pos = pos[:len(pos)-1]
 	}
-	t, wt, err := taskWorktree(root, pos[0])
+	if len(pos) < 1 || len(pos) > 2 {
+		return usage
+	}
+	t, err := find(root, pos[0])
 	if err != nil {
 		return err
-	}
-	dir := wt
-	if len(pos) == 2 {
-		dir = pos[1]
 	}
 	p, err := loadProfile(root, t.s("project"))
 	if err != nil {
 		return err
 	}
-	if kv["review"] == "full" {
-		return markFullReview(t, wt)
-	}
 	if kv["review"] != "" {
-		return fmt.Errorf("review=%q; only review=full", kv["review"])
+		if kv["review"] != "full" || !done || len(pos) != 1 {
+			return usage
+		}
+		return markFullReview(t, p, kv["head"], out)
+	}
+	dir := ""
+	if len(pos) == 2 {
+		dir = pos[1]
+	} else if _, dir, err = taskWorktree(root, pos[0]); err != nil {
+		return err
 	}
 	d, err := planDelta(t, dir, p)
 	if err != nil {
@@ -154,9 +176,11 @@ func cmdDelta(root string, pos []string, kv map[string]string, out io.Writer) er
 				missing = append(missing, deltaReport(d, role)+" whose first line starts with Coverage:")
 			}
 		}
-		if u, _ := unitKey(wt); u == d.unit {
-			if name := "evidence/verify-" + short(d.head) + ".md"; !hasLine(filepath.Join(t.dir, name), "result: pass", false) {
-				missing = append(missing, name+" with result: pass")
+		if wt := t.s("worktree"); wt != "" {
+			if u, _ := unitKey(wt); u == d.unit {
+				if name := "evidence/verify-" + short(d.head) + ".md"; !hasLine(filepath.Join(t.dir, name), "result: pass", false) {
+					missing = append(missing, name+" with result: pass")
+				}
 			}
 		}
 	}
@@ -168,73 +192,144 @@ func cmdDelta(root string, pos []string, kv map[string]string, out io.Writer) er
 	return save(t)
 }
 
-// markFullReview records the task worktree HEAD after a clean jflow-review of the whole branch.
-func markFullReview(t task, wt string) error {
-	if err := reviewGate(t, map[string]string{}); err != nil {
+// markFullReview records the worktree HEAD after a clean jflow-review: head= is the commit its last round reviewed,
+// and the reports must be the ones of this tier run, not of an earlier one.
+func markFullReview(t task, p profile, head string, out io.Writer) error {
+	wt := t.s("worktree")
+	if wt == "" {
+		return fmt.Errorf("%s has no worktree", taskKey(t))
+	}
+	cur, err := headSHA(wt)
+	if err != nil {
 		return err
+	}
+	if head == "" || !strings.HasPrefix(cur, strings.ToLower(head)) || len(head) < 7 {
+		return fmt.Errorf("review=full needs head=<the commit the review's last round read>; the worktree HEAD is %s", short(cur))
+	}
+	tierHead := t.s("tierHead")
+	if tierHead == "" {
+		return fmt.Errorf("no computed tier (run jplan tier %s)", taskKey(t))
+	}
+	if _, err := gitOut(wt, "merge-base", "--is-ancestor", tierHead, cur); err != nil {
+		return fmt.Errorf("the tier was computed at %s, which is not in HEAD's history; run jplan tier %s and review again", short(tierHead), taskKey(t))
+	}
+	ct, err := gitOut(wt, "show", "-s", "--format=%ct", "HEAD")
+	if err != nil {
+		return err
+	}
+	var committed int64
+	fmt.Sscan(strings.TrimSpace(ct), &committed)
+	var missing []string
+	if name := "evidence/verify-" + short(cur) + ".md"; !hasLine(filepath.Join(t.dir, name), "result: pass", false) {
+		missing = append(missing, name+" with result: pass")
+	}
+	for _, role := range staffed(p, stringList(t.m["reviewers"])) {
+		name := "evidence/review-" + short(tierHead) + "/" + role + ".md"
+		path := filepath.Join(t.dir, filepath.FromSlash(name))
+		// Fix rounds rewrite the same report, so a report older than HEAD's commit never read HEAD.
+		if st, err := os.Stat(path); err != nil || !hasLine(path, "Coverage:", true) || st.ModTime().Unix() < committed {
+			missing = append(missing, name+" written after "+short(cur)+" was committed, first line Coverage:")
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("review=full needs %s", strings.Join(missing, "; "))
 	}
 	unit, err := unitKey(wt)
 	if err != nil {
 		return err
 	}
-	head, err := headSHA(wt)
-	if err != nil {
-		return err
-	}
-	asMap(t.m, "reviewed")[unit] = head
+	asMap(t.m, "reviewed")[unit] = cur
+	fmt.Fprintf(out, "reviewed %s at %s\n", unit, short(cur))
 	return save(t)
 }
 
-// cmdPushGate is the push hook's check: exit 0 allows, 1 refuses, 3 means it could not decide.
+func gatedTask(t task) bool {
+	return openStatus(t) && t.s("type") != "review" && t.s("type") != "investigate"
+}
+
+// cmdPushGate is the push hook's check: exit 0 allows, 1 refuses (message starts with gateRefusal), 3 means it could not decide.
+// refs= lists the pushed sources (comma separated); empty means HEAD. all=1 is a push of every branch.
 func cmdPushGate(root string, kv map[string]string, out io.Writer) error {
 	undecided := func(err error) error { return exitError{code: 3, msg: "jplan push-gate: " + err.Error()} }
+	refuse := func(msg string) error { return exitError{code: 1, msg: gateRefusal + msg} }
 	dir := kv["dir"]
 	if dir == "" {
 		dir, _ = os.Getwd()
 	}
+	tasks, err := loadAll(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return undecided(err)
+	}
 	unit, err := unitKey(dir)
 	if err != nil {
-		return undecided(err)
+		// Nothing to push from outside a work tree (gh pr create -R): the branch went through this gate when it was pushed.
+		return nil
 	}
-	tasks, err := loadAll(root)
-	if err != nil {
-		return undecided(err)
-	}
-	var match *task
-	var mine []task
-	for i, t := range tasks {
-		if !openStatus(t) || t.s("type") == "review" || t.s("type") == "investigate" {
+	var matches, mine []task
+	for _, t := range tasks {
+		if !gatedTask(t) {
 			continue
 		}
-		if _, ok := asMap(t.m, "reviewed")[unit]; ok {
-			match = &tasks[i]
-		} else if wt := t.s("worktree"); wt != "" {
-			if u, err := unitKey(wt); err == nil && u == unit {
-				match = &tasks[i]
-			}
+		_, known := asMap(t.m, "reviewed")[unit]
+		if wt := t.s("worktree"); !known && wt != "" {
+			u, err := unitKey(wt)
+			known = err == nil && u == unit
 		}
-		if match != nil {
-			break
-		}
-		if owns(t, kv["session"]) {
+		if known {
+			matches = append(matches, t)
+		} else if owns(t, kv["session"]) {
 			mine = append(mine, t)
 		}
 	}
-	if match == nil {
-		if len(mine) == 1 {
-			k := taskKey(mine[0])
-			return exitError{code: 1, msg: fmt.Sprintf("jflow delta gate: %s is not a repo of %s yet, and this session owns that task. A side change gets the same loop: implementer, then review. Run `jplan delta %s %s`, run its reviewers, then `jplan delta %s %s done`.", unit, k, k, quoted(dir), k, quoted(dir))}
+	if len(matches) == 0 {
+		if len(mine) == 0 {
+			return nil
 		}
-		return nil
+		var keys []string
+		for _, t := range mine {
+			keys = append(keys, taskKey(t))
+		}
+		k := keys[0]
+		return refuse(fmt.Sprintf("%s is not a repo of any task yet, and this session owns %s. A side change gets the same loop: implementer, then review. Run `jplan delta %s %s`, run its reviewers, then `jplan delta %s %s done`.", unit, strings.Join(keys, ", "), k, quoted(dir), k, quoted(dir)))
 	}
-	head, err := headSHA(dir)
-	if err != nil {
-		return undecided(err)
+	if kv["all"] == "1" {
+		return undecided(errors.New("a push of every branch or tag cannot be checked; push the task branch by name"))
 	}
-	if reviewed, _ := asMap(match.m, "reviewed")[unit].(string); reviewed == head {
-		fmt.Fprintf(out, "reviewed at %s\n", short(head))
-		return nil
+	refs := nameList(strings.ReplaceAll(kv["refs"], ",", "\n"))
+	if len(refs) == 0 {
+		refs = []string{"HEAD"}
 	}
-	k := taskKey(*match)
-	return exitError{code: 1, msg: fmt.Sprintf("jflow delta gate: HEAD %s of %s is not reviewed for %s. Run `jplan delta %s %s`, run every reviewer it lists (sceptic and code at least), then `jplan delta %s %s done`, then push.", short(head), unit, k, k, quoted(dir), k, quoted(dir))}
+	for _, ref := range refs {
+		res, err := gitOut(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err != nil {
+			return undecided(fmt.Errorf("cannot resolve %q in %s", ref, unit))
+		}
+		sha := strings.TrimSpace(res)
+		if !reviewedByAny(dir, unit, sha, matches) {
+			k := taskKey(matches[0])
+			return refuse(fmt.Sprintf("%s (%s) of %s is not reviewed for %s. Run `jplan delta %s %s`, run every reviewer it lists (sceptic and code at least), then `jplan delta %s %s done`, then push.", ref, short(sha), unit, k, k, quoted(dir), k, quoted(dir)))
+		}
+	}
+	fmt.Fprintln(out, "reviewed")
+	return nil
+}
+
+// A pushed commit is reviewed when some task recorded it, or a descendant of it, for this repo.
+func reviewedByAny(dir, unit, sha string, tasks []task) bool {
+	for _, t := range tasks {
+		rev, _ := asMap(t.m, "reviewed")[unit].(string)
+		if rev == "" {
+			continue
+		}
+		if rev == sha {
+			return true
+		}
+		if _, err := gitOut(dir, "merge-base", "--is-ancestor", sha, rev); err == nil {
+			return true
+		}
+	}
+	return false
 }

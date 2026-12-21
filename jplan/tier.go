@@ -103,8 +103,10 @@ func agentFor(p profile, role string) string {
 	if a := defaultReviewers[role]; a != "" {
 		return a
 	}
-	return "(none in profile)"
+	return noAgent
 }
+
+const noAgent = "(none in profile)"
 
 func computeTier(t task, wt string, p profile) (tierResult, error) {
 	base, err := baseRef(wt)

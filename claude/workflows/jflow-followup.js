@@ -29,7 +29,7 @@ const DELTA = {
     },
     error: { type: 'string' },
   },
-  required: ['files', 'roles'],
+  required: ['range', 'files', 'roles'],
 }
 
 const deltaReviewerPrompt = (r, d, context) => {
@@ -207,7 +207,7 @@ if (fixes.length) {
   // Every delta: sceptic and code at least; jplan delta adds reviewers for a bigger or riskier delta.
   for (let round = 1; round <= DELTA_ROUNDS; round++) {
     const d = await agent(
-      `In ${worktree}: run \`jplan delta ${key} ${worktree}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: range, files (empty when it says nothing to review), tier, effort, and each role=agent -> report line. If it failed, put its message in error.`,
+      `In ${worktree}: run \`jplan delta ${key} "${worktree}"\` with the folder quoted exactly so (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report what it printed: range, files (empty when it says nothing to review), tier, effort, and each role=agent -> report line. If it failed, put its message in error.`,
       { label: `delta r${round}`, phase: 'Review', model: 'haiku', effort: 'low', schema: DELTA },
     )
     if (!d || d.error) return { error: (d && d.error) || 'jplan delta failed', stop: true, triage: triage.items }
@@ -230,7 +230,7 @@ if (fixes.length) {
     head = fixed.head
   }
   const marked = await agent(
-    `In ${worktree}: run \`jplan delta ${key} ${worktree} done\` and report its output. If it refused, put its message in error.`,
+    `In ${worktree}: run \`jplan delta ${key} "${worktree}" done\` with the folder quoted exactly so, and report its output. If it refused, put its message in error.`,
     { label: 'delta done', phase: 'Review', model: 'haiku', effort: 'low', schema: { type: 'object', properties: { output: { type: 'string' }, error: { type: 'string' } }, required: ['output'] } },
   )
   if (!marked || marked.error) return { error: (marked && marked.error) || 'jplan delta done failed', stop: true, triage: triage.items }

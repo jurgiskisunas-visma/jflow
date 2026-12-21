@@ -39,12 +39,14 @@ const usage = `jplan - task ledger
                                                     (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
   jplan tier <key>                                  review tier, reasons, /code-review effort and reviewer roles from the diff;
                                                     stored in task.json; set tier= below it needs force="reason"
-  jplan delta <key> [dir] [done] [review=full]      the unreviewed range of a task repo (dir: default the worktree; a new repo
+  jplan delta <key> [dir] [done]                    the unreviewed range of a task repo (dir: default the worktree; a new repo
                                                     starts at its merge base), files in scope, tier, roles (sceptic and code
                                                     always) and report paths; done checks the reports and records HEAD as
-                                                    reviewed; review=full records the worktree HEAD after a clean jflow-review
-  jplan push-gate dir=<dir> [session=<id>]          push hook: exit 0 when the repo's HEAD is reviewed or belongs to no task,
-                                                    1 when it is not, 3 when it cannot decide
+                                                    reviewed
+  jplan delta <key> done review=full head=<sha>     after a clean jflow-review: records the worktree HEAD, which must be head=
+  jplan push-gate dir=<dir> [session=<id>] [refs=<a,b>] [all=1]
+                                                    push hook: exit 0 when every pushed ref (default HEAD) is reviewed or the
+                                                    repo belongs to no task, 1 when not, 3 when it cannot decide
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
   jplan feedback <key|pr-url> [json=1] [html=<path>]

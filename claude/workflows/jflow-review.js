@@ -163,10 +163,13 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   dismissed.push(...coord.dismissed)
   open = coord.kept
   log(`round ${round}: ${open.length} kept, ${coord.dismissed.length} dismissed`)
+  if (!open.length && missing.length) {
+    return { error: `round ${round} is clean only because ${missing.join(', ')} gave no usable report`, tier: tier.tier, rounds, open, dismissed, missing, head, stop: true }
+  }
   if (!open.length) {
     // The push gate only lets a reviewed HEAD leave the machine.
     const marked = await agent(
-      `In ${worktree}: run \`jplan delta ${key} done review=full\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report its output. If it refused, put its message in error.`,
+      `In ${worktree}: run \`jplan delta ${key} done review=full head=${head}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report its output. If it refused, put its message in error.`,
       { label: 'mark reviewed', model: 'haiku', effort: 'low', schema: { type: 'object', properties: { output: { type: 'string' }, error: { type: 'string' } }, required: ['output'] } },
     )
     if (!marked || marked.error) return { error: `clean, but jplan delta done review=full refused: ${(marked && marked.error) || 'no answer'}`, tier: tier.tier, rounds, open: [], dismissed, missing, head, stop: true }

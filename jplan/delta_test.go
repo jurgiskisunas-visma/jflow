@@ -64,7 +64,7 @@ func TestDeltaAddsReviewersForABiggerOrSensitiveDelta(t *testing.T) {
 	root, wt := repoFixture(t, nil)
 	tierProfile(t, root)
 	commitFile(t, wt, "main.go", lines(120))
-	if out := pp(t, root, "delta", "a"); !strings.Contains(out, "tier: standard\n") || !strings.Contains(out, "testCoverage=") || !strings.Contains(out, "sceptic=") {
+	if out := pp(t, root, "delta", "a"); !strings.Contains(out, "tier: standard\n") || !strings.Contains(out, "lean=") || !strings.Contains(out, "sceptic=") {
 		t.Fatalf("120 lines:\n%s", out)
 	}
 	commitFile(t, wt, "src/Auth/Login.cs", lines(2))
@@ -128,15 +128,129 @@ func TestDeltaReviewFullRecordsTheHeadOnlyWhenTheReviewGatePasses(t *testing.T) 
 	head := commitFile(t, wt, "main.go", lines(3))
 	putEvidence(t, root, "verify-"+head[:7]+".md", "result: pass\n")
 	pp(t, root, "tier", "a")
-	if _, err := runErr(root, "delta", "a", "done", "review=full"); err == nil {
+	if _, err := runErr(root, "delta", "a", "done", "review=full", "head="+head[:7]); err == nil {
 		t.Fatal("review=full without reports was accepted")
 	}
 	for _, r := range []string{"code", "sceptic", "lens"} {
 		putEvidence(t, root, "review-"+head[:7]+"/"+r+".md", "Coverage: complete\n")
 	}
-	pp(t, root, "delta", "a", "done", "review=full")
+	if _, err := runErr(root, "delta", "a", "done", "review=full"); err == nil {
+		t.Fatal("review=full without head= was accepted")
+	}
+	pp(t, root, "delta", "a", "done", "review=full", "head="+head[:7])
 	if code := gateCode(t, root, "dir="+wt); code != 0 {
 		t.Fatalf("after full review: exit %d", code)
+	}
+}
+
+func TestDeltaReviewFullRefusesReportsWrittenBeforeANewerCommit(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	tierProfile(t, root)
+	old := commitFile(t, wt, "main.go", lines(3))
+	pp(t, root, "tier", "a")
+	for _, r := range []string{"code", "sceptic", "lens"} {
+		putEvidence(t, root, "review-"+old[:7]+"/"+r+".md", "Coverage: complete\n")
+	}
+	t.Setenv("GIT_COMMITTER_DATE", "@4102444800 +0000")
+	head := commitFile(t, wt, "main.go", lines(4))
+	putEvidence(t, root, "verify-"+head[:7]+".md", "result: pass\n")
+	if _, err := runErr(root, "delta", "a", "done", "review=full", "head="+head[:7]); err == nil || !strings.Contains(err.Error(), "written after "+head[:7]) {
+		t.Fatalf("stale reports were accepted: %v", err)
+	}
+}
+
+func TestDeltaRestartsAtTheMergeBaseAfterARewrite(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	tierProfile(t, root)
+	head := commitFile(t, wt, "main.go", lines(3))
+	deltaEvidence(t, root, head, "code", "sceptic", "lens")
+	putEvidence(t, root, "verify-"+head[:7]+".md", "result: pass\n")
+	pp(t, root, "delta", "a", "done")
+	gitT(t, wt, "reset", "-q", "--hard", "HEAD~1")
+	commitFile(t, wt, "other.go", lines(2))
+	base := gitT(t, wt, "merge-base", "origin/HEAD", "HEAD")
+	if out := pp(t, root, "delta", "a"); !strings.Contains(out, "range: "+base[:7]+"..") || !strings.Contains(out, "files: other.go\n") {
+		t.Fatalf("rewritten branch:\n%s", out)
+	}
+}
+
+func TestDeltaRejectsAnUnquotedFolderSplitInTwo(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	if _, err := runErr(root, "delta", "a", wt, "extra"); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("three positional args: %v", err)
+	}
+}
+
+func TestPushGateChecksEveryPushedRefNotOnlyHead(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	tierProfile(t, root)
+	head := commitFile(t, wt, "main.go", lines(3))
+	deltaEvidence(t, root, head, "code", "sceptic", "lens")
+	putEvidence(t, root, "verify-"+head[:7]+".md", "result: pass\n")
+	pp(t, root, "delta", "a", "done")
+	gitT(t, wt, "checkout", "-q", "-b", "other")
+	commitFile(t, wt, "x.go", lines(2))
+	gitT(t, wt, "checkout", "-q", "feat")
+	if code := gateCode(t, root, "dir="+wt); code != 0 {
+		t.Fatalf("HEAD is reviewed: exit %d", code)
+	}
+	if code := gateCode(t, root, "dir="+wt, "refs=feat,other"); code != 1 {
+		t.Fatalf("an unreviewed branch pushed by name: exit %d", code)
+	}
+	if code := gateCode(t, root, "dir="+wt, "refs=HEAD~1"); code != 0 {
+		t.Fatalf("an ancestor of a reviewed commit: exit %d", code)
+	}
+	if code := gateCode(t, root, "dir="+wt, "all=1"); code != 3 {
+		t.Fatalf("--all: exit %d", code)
+	}
+}
+
+func TestPushGateAllowsWhenAnyTaskOfTheRepoReviewedIt(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	tierProfile(t, root)
+	head := commitFile(t, wt, "main.go", lines(3))
+	unit, _ := unitKey(wt)
+	putTask(t, root, "old", map[string]any{"status": "waiting", "reviewed": map[string]any{unit: "0000000000000000000000000000000000000000"}})
+	putTask(t, root, "b", map[string]any{"status": "active", "reviewed": map[string]any{unit: head}})
+	if code := gateCode(t, root, "dir="+wt); code != 0 {
+		t.Fatalf("another open task recorded HEAD: exit %d", code)
+	}
+}
+
+func TestPushGateAllowsOutsideALedgerOrAWorkTree(t *testing.T) {
+	_, wt := repoFixture(t, nil)
+	if code := gateCode(t, filepath.Join(t.TempDir(), "missing"), "dir="+wt); code != 0 {
+		t.Fatalf("no ledger: exit %d", code)
+	}
+	root, _ := repoFixture(t, nil)
+	if code := gateCode(t, root, "dir="+t.TempDir()); code != 0 {
+		t.Fatalf("not a work tree: exit %d", code)
+	}
+}
+
+func TestDeltaOfASideRepoWorksAfterTheTaskWorktreeIsGone(t *testing.T) {
+	root, _ := repoFixture(t, map[string]any{"worktree": filepath.Join(t.TempDir(), "deleted")})
+	tierProfile(t, root)
+	side := filepath.Join(t.TempDir(), "it's side")
+	originClone(t, side, map[string]string{"README.md": "seed\n"})
+	gitT(t, side, "checkout", "-q", "-b", "fix")
+	head := commitFile(t, side, "a.ps1", "x\n")
+	if out := pp(t, root, "delta", "a", side); !strings.Contains(out, "files: a.ps1\n") {
+		t.Fatalf("side delta:\n%s", out)
+	}
+	deltaEvidence(t, root, head, "code", "sceptic", "lens")
+	pp(t, root, "delta", "a", side, "done")
+	if code := gateCode(t, root, "dir="+side); code != 0 {
+		t.Fatalf("reviewed side repo: exit %d", code)
+	}
+}
+
+func TestDeltaLeavesOutRolesNoAgentCanRun(t *testing.T) {
+	root, wt := repoFixture(t, nil)
+	tierProfile(t, root)
+	commitFile(t, wt, "main.go", lines(120))
+	if out := pp(t, root, "delta", "a"); strings.Contains(out, noAgent) || !strings.Contains(out, "lean=") {
+		t.Fatalf("roles without an agent:\n%s", out)
 	}
 }
 
