@@ -180,8 +180,8 @@ func (r *release) latestDeploy(dr deployRuns, limit time.Time, match func(ghRun)
 	var latest *deployState
 	until := limit.Format(time.RFC3339)
 	for _, run := range dr.runs {
-		// No run deploys before it started or after its last update: those are not opened.
-		if !match(run) || run.StartedAt > until || (latest != nil && run.UpdatedAt <= latest.t0.Format(time.RFC3339)) {
+		// No run deploys before it was created or after its last update: those are not opened. Its start is no bound: a rerun of some jobs moves it past the deploy.
+		if !match(run) || run.CreatedAt > until || (latest != nil && run.UpdatedAt <= latest.t0.Format(time.RFC3339)) {
 			continue
 		}
 		st, err := r.deployOf(run)

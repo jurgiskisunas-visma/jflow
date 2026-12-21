@@ -183,6 +183,16 @@ func TestReleaseProductionNowFollowsTheDeployTimeNotTheRunCreation(t *testing.T)
 	wantRelease(t, out, code, 1, "candidate: ato/core 20261217.102949 on stage since 2026-12-17 11:01Z (run 50036425311)\n", "prod now: 20261215.081213 since 2026-12-17 16:40Z (run 49502656436)\n")
 }
 
+func TestReleaseRollbackCountsThePreviousDeployOfARunThatWasRerunInPartSince(t *testing.T) {
+	root, f := releaseFixture(t)
+	// A rerun of some jobs moves the start of the run past the end of its deploy job.
+	f.edit(50040263611, func(run *ghRun) {
+		run.Attempt, run.StartedAt, run.UpdatedAt = 4, "2026-12-19T10:00:00Z", "2026-12-19T10:01:00Z"
+	})
+	out, code := rel(root, "rollback", "core")
+	wantRelease(t, out, code, 0, "previous: 20261217.102949, deployed 2026-12-17 15:47Z (run 50040263611); 2 commits would be removed\n")
+}
+
 func TestReleaseTestsVerdicts(t *testing.T) {
 	stage := func(app, version string) string { return "Playwright UI Tests stage | " + app + " | " + version }
 	counted := func(passed, failed int) string {
