@@ -433,7 +433,11 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		res := r.deployResult(dr, st, pin)
+		current, err := r.newestDeploy(dr, r.cfg.Envs.Target, "")
+		if err != nil {
+			return 0, err
+		}
+		res := r.deployResult(dr, st, current, pin)
 		if res.code != 2 || !wait || poll > int(maxWait/pollEvery) {
 			return r.finish(res)
 		}
@@ -442,11 +446,24 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 	}
 }
 
-func (r *release) deployResult(dr deployRuns, st *deployState, pin string) stepResult {
+// notStarted gives the line for a run that is not listed yet, "" when st is the run to report.
+// A rollback target has an earlier deploy that another version replaced: that one is not the deploy the owner just started.
+func (r *release) notStarted(st, current *deployState, pin string) string {
+	env := r.cfg.Envs.Target
+	switch {
+	case st == nil:
+		return strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))
+	case pin != "" && st.outcome == "deployed" && current != nil && current.run.version != pin && current.t0.After(st.t0):
+		return fmt.Sprintf("deploy: %s/%s %s has no run on %s since %s was deployed %s (run %d)", r.project, r.app, pin, env, current.run.version, hm(current.t0), current.run.DatabaseID)
+	}
+	return ""
+}
+
+func (r *release) deployResult(dr deployRuns, st, current *deployState, pin string) stepResult {
 	env := r.cfg.Envs.Target
 	res := stepResult{file: "deploy.md", version: pin, verdict: "not-started", code: 2, next: r.cmd("deploy", "wait", pinArg(pin))}
-	if st == nil {
-		res.subject = append([]string{strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))}, dr.notes...)
+	if line := r.notStarted(st, current, pin); line != "" {
+		res.subject = append([]string{line}, dr.notes...)
 		return res
 	}
 	run := st.run

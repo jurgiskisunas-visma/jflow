@@ -325,6 +325,27 @@ func TestReleaseDeployOfAPinnedVersionWaitsForItsRunAndPinsTheWatch(t *testing.T
 	}
 }
 
+func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasReplaced(t *testing.T) {
+	root, f := releaseFixture(t)
+	version := "20261217.102949"
+	rel(root, "rollback", "core")
+	out, code := rel(root, "deploy", "core", "version="+version)
+	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since 20261217.144153 was deployed 2026-12-18 09:09Z (run 50261832263)\n",
+		"verdict: not-started\n", "next: jplan release deploy ato core wait version=20261217.102949\n")
+
+	f.onSleep = func() {
+		if len(f.slept) == 2 {
+			f.rerun(50040263611, "2026-12-21T06:51:00Z", "2026-12-21T06:52:00Z")
+		}
+	}
+	out, code = rel(root, "deploy", "core", "wait", "version="+version)
+	wantRelease(t, out, code, 0, "poll 2: deploy: ato/core 20261217.102949 has no run on prod since ", "run 50040263611 is completed success\n",
+		"deployed 2026-12-21T06:52:00Z by job Step 3 - Deploy Core DB + containers\n", "verdict: deployed\n", "next: jplan release watch ato core wait version="+version+"\n")
+	if strings.Contains(out, "poll 3") || strings.Contains(out, "gate:") {
+		t.Fatalf("the rerun of the old run is the deploy, and rollback.md showed it:\n%s", out)
+	}
+}
+
 func TestReleaseRollbackShowsThePreviousVersionThatReallyDeployed(t *testing.T) {
 	root, f := releaseFixture(t)
 	out, code := rel(root, "rollback", "core")
