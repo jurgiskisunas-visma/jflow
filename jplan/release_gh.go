@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -468,7 +469,10 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		res := r.deployResult(dr, st, current, pin)
+		res, err := r.deployResult(dr, st, current, pin)
+		if err != nil {
+			return 0, err
+		}
 		if res.code != 2 || !wait || poll > int(maxWait/pollEvery) {
 			return r.finish(res)
 		}
@@ -504,12 +508,12 @@ func (r *release) afterNoDeploy(current *deployState) string {
 		env, current.run.version, current.run.DatabaseID, r.cmd("rollback"))
 }
 
-func (r *release) deployResult(dr deployRuns, st, current *deployState, pin string) stepResult {
+func (r *release) deployResult(dr deployRuns, st, current *deployState, pin string) (stepResult, error) {
 	env := r.cfg.Envs.Target
 	res := stepResult{file: "deploy.md", version: pin, verdict: "not-started", code: 2, next: r.cmd("deploy", "wait", pinArg(pin))}
 	if line := r.notStarted(st, current, pin); line != "" {
 		res.subject = append([]string{line}, dr.notes...)
-		return res
+		return res, nil
 	}
 	run := st.run
 	res.version = run.version
@@ -528,28 +532,41 @@ func (r *release) deployResult(dr deployRuns, st, current *deployState, pin stri
 		res.verdict, res.code, res.next = "no-deploy", 1, check
 		res.subject = append(res.subject, "no deploy job succeeded in this run: nothing was deployed")
 	default:
-		res.verdict, res.code, res.next = "deployed", 0, r.cmd("watch", "wait", pinArg(run.version))
-		res.subject = append(res.subject, fmt.Sprintf("deployed %s by job %s", st.t0.Format(time.RFC3339), st.job))
-		if run.Conclusion != "success" {
-			res.verdict, res.code = "deployed-with-failures", 1
-			res.subject = append(res.subject, "other jobs did not succeed: "+noneIfEmpty(strings.Join(st.failedJobs, ", ")))
-		}
-		if !r.gateShown(run.version) {
-			res.code = 1
-			res.extra = []string{"gate: NOT SHOWN - no candidate.md or rollback.md for " + run.version + ": this version was deployed without the candidate block"}
-		}
+		return r.deployedResult(dr, st, res)
 	}
-	return res
+	return res, nil
 }
 
-// gateShown reports whether the owner was shown this version before it was deployed.
-func (r *release) gateShown(version string) bool {
+func (r *release) deployedResult(dr deployRuns, st *deployState, res stepResult) (stepResult, error) {
+	run := st.run
+	res.verdict, res.code, res.next = "deployed", 0, r.cmd("watch", "wait", pinArg(run.version))
+	res.subject = append(res.subject, fmt.Sprintf("deployed %s by job %s", st.t0.Format(time.RFC3339), st.job))
+	if run.Conclusion != "success" {
+		res.verdict, res.code = "deployed-with-failures", 1
+		res.subject = append(res.subject, "other jobs did not succeed: "+noneIfEmpty(strings.Join(st.failedJobs, ", ")))
+	}
+	shown, err := r.gateShown(dr, st)
+	if err == nil && !shown {
+		res.code = 1
+		res.extra = []string{"gate: NOT SHOWN - no candidate.md or rollback.md for " + run.version + " newer than the deploy it replaced: this deploy went out without the candidate block"}
+	}
+	return res, err
+}
+
+// gateShown reports whether the owner was shown this version since the deploy it replaced: the version folder also keeps the receipts of an earlier deploy of that version.
+func (r *release) gateShown(dr deployRuns, st *deployState) (bool, error) {
+	replaced, err := r.latestDeploy(dr, st.t0, func(run ghRun) bool { return run.env == st.run.env && run.DatabaseID != st.run.DatabaseID })
+	if err != nil {
+		return false, err
+	}
 	for _, name := range []string{"candidate.md", "rollback.md"} {
-		if fileLine(filepath.Join(r.dir(version), name), "verdict: ") != "" {
-			return true
+		file := filepath.Join(r.dir(st.run.version), name)
+		info, statErr := os.Stat(file)
+		if statErr == nil && fileLine(file, "verdict: ") != "" && (replaced == nil || info.ModTime().After(replaced.t0)) {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (r *release) stepRollback() (int, error) {

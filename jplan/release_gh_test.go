@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -398,6 +399,46 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 	if strings.Contains(out, "poll 3") || strings.Contains(out, "gate:") {
 		t.Fatalf("the rerun of the old run is the deploy, and rollback.md showed it:\n%s", out)
 	}
+}
+
+func TestReleaseDeployGateCountsOnlyAReceiptWrittenSinceTheDeployThatWasReplaced(t *testing.T) {
+	root, f := releaseFixture(t)
+	version := "20261217.102949"
+	receipt := releaseFile(root, "core", version, "candidate.md")
+	os.MkdirAll(filepath.Dir(receipt), 0o755)
+	if err := os.WriteFile(receipt, []byte("verdict: clean\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	written := func(at string) {
+		t.Helper()
+		when, err := time.Parse(time.RFC3339, at)
+		if err == nil {
+			err = os.Chtimes(receipt, when, when)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.rerun(50040263611, "2026-12-21T06:40:00Z", "2026-12-21T06:45:00Z")
+
+	written("2026-12-17T11:10:00Z")
+	out, code := rel(root, "deploy", "core", "version="+version)
+	wantRelease(t, out, code, 1, "deployed 2026-12-21T06:45:00Z by job ", "verdict: deployed\ngate: NOT SHOWN - no candidate.md or rollback.md for 20261217.102949 newer than the deploy it replaced")
+
+	written("2026-12-18T09:10:00Z")
+	out, code = rel(root, "deploy", "core", "version="+version)
+	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: ")
+	if strings.Contains(out, "gate:") {
+		t.Fatalf("a receipt written after 20261217.144153 went to prod shows this deploy:\n%s", out)
+	}
+
+	f.at("2026-12-11T09:00:00Z")
+	receipt = releaseFile(root, "tna", "20261210.150601", "candidate.md")
+	os.MkdirAll(filepath.Dir(receipt), 0o755)
+	os.WriteFile(receipt, []byte("verdict: clean\n"), 0o644)
+	written("2026-12-01T00:00:00Z")
+	out, code = rel(root, "deploy", "tna")
+	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: ")
 }
 
 func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDeploy(t *testing.T) {
