@@ -257,13 +257,10 @@ func TestReleaseDeployVerdicts(t *testing.T) {
 		t.Fatalf("a version that was shown raises no gate line:\n%s", out)
 	}
 
-	out, code = rel(root, "deploy", "core", "version=20261214.123844")
-	wantRelease(t, out, code, 1, "run 49307282338 is completed failure\n", "deploy job Step 3 - Deploy Core DB + containers did not succeed; what runs on prod now is not known from here\n",
-		"verdict: failed\n", "next: the owner checks the run; the last deploy that succeeded on prod is 20261217.144153 (run 50261832263), jplan release rollback ato core shows the version before it\n")
-
 	f.at("2026-12-14T15:00:00Z")
 	out, code = rel(root, "deploy", "core", "version=20261214.123844")
-	wantRelease(t, out, code, 1, "verdict: failed\n", "next: the owner checks the run; the last deploy that succeeded on prod is 20261214.100109 (run 49275473390), jplan release rollback ato core shows the version before it\n")
+	wantRelease(t, out, code, 1, "run 49307282338 is completed failure\n", "deploy job Step 3 - Deploy Core DB + containers did not succeed; what runs on prod now is not known from here\n",
+		"verdict: failed\n", "next: the owner checks the run; the last deploy that succeeded on prod is 20261214.100109 (run 49275473390), jplan release rollback ato core shows the version before it\n")
 	f.at("2026-12-21T06:50:00Z")
 
 	out, code = rel(root, "deploy", "core", "version=20991231.000000")
@@ -349,6 +346,24 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 		"deployed 2026-12-21T06:52:00Z by job Step 3 - Deploy Core DB + containers\n", "verdict: deployed\n", "next: jplan release watch ato core wait version="+version+"\n")
 	if strings.Contains(out, "poll 3") || strings.Contains(out, "gate:") {
 		t.Fatalf("the rerun of the old run is the deploy, and rollback.md showed it:\n%s", out)
+	}
+}
+
+func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDeploy(t *testing.T) {
+	version := "20261217.102949"
+	for conclusion, jobs := range map[string][]ghJob{
+		"cancelled": {},
+		"failure":   {{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-17T16:39:00Z"}},
+	} {
+		root, f := releaseFixture(t)
+		f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000008, DisplayTitle: "CD ATO Core Container #360 - prod " + version, Status: "completed", Conclusion: conclusion,
+			CreatedAt: "2026-12-17T16:30:00Z", UpdatedAt: "2026-12-17T16:39:00Z"}, "")
+		f.jobs["50800000008"] = jobs
+		out, code := rel(root, "deploy", "core", "wait", "version="+version)
+		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since 20261217.144153 was deployed 2026-12-18 09:09Z (run 50261832263)\n", "verdict: not-started\n")
+		if strings.Contains(out, "50800000008") {
+			t.Fatalf("%s: a run that ended before the current deploy is not the owner's new run:\n%s", conclusion, out)
+		}
 	}
 }
 

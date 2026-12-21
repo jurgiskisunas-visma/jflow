@@ -447,13 +447,18 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 	}
 }
 
-// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a deploy that another version replaced since.
+// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a run from before another version was deployed.
 func (r *release) notStarted(st, current *deployState, pin string) string {
 	env := r.cfg.Envs.Target
 	switch {
 	case st == nil:
 		return strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))
-	case pin != "" && st.outcome == "deployed" && current != nil && current.run.version != pin && current.t0.After(st.t0):
+	case pin == "" || current == nil || current.run.version == pin:
+		return ""
+	}
+	replaced := st.outcome == "deployed" && current.t0.After(st.t0)
+	ended := st.run.Status == "completed" && st.run.UpdatedAt <= current.t0.Format(time.RFC3339)
+	if replaced || ended {
 		return fmt.Sprintf("deploy: %s/%s %s has no run on %s since %s was deployed %s (run %d)", r.project, r.app, pin, env, current.run.version, hm(current.t0), current.run.DatabaseID)
 	}
 	return ""
