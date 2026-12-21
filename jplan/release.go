@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	releaseUsage = `usage: jplan release tests|telemetry|candidate|deploy|watch|rollback|status [<project>] <app> [wait] [version=<v>] [at=<time>]
+	releaseUsage = `usage: jplan release tests|telemetry|candidate|deploy|watch [<project>] <app> [wait] [version=<v>] [at=<time>]
+       jplan release rollback|status [<project>] <app> [at=<time>]
        jplan release accept [<project>] <app> <version> reason="..."`
 	maxFindings = 5
 	maxLine     = 200
@@ -23,6 +24,8 @@ const (
 
 var (
 	releaseSteps = []string{"tests", "telemetry", "accept", "candidate", "deploy", "watch", "rollback", "status"}
+	// These choose the version themselves or take it as a word.
+	unpinnedSteps = []string{"rollback", "status", "accept"}
 	// A version and a project become folder names and URL parts.
 	safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
@@ -93,8 +96,9 @@ func cmdRelease(root string, pos []string, kv map[string]string, out io.Writer) 
 	}
 	step, names := pos[0], pos[1:]
 	for k := range kv {
-		if k != "version" && k != "at" && k != "reason" {
-			return fmt.Errorf("release does not know %s=\n%s", k, releaseUsage)
+		read := k == "at" || (k == "version" && !contains(unpinnedSteps, step)) || (k == "reason" && step == "accept")
+		if !read {
+			return fmt.Errorf("release %s does not read %s=\n%s", step, k, releaseUsage)
 		}
 	}
 	wait := false

@@ -311,7 +311,9 @@ func TestReleaseNamesTheKeyAndTheFileOfABrokenProfile(t *testing.T) {
 func TestReleaseRefusesArgumentsItDoesNotKnow(t *testing.T) {
 	root, f := releaseFixture(t)
 	for _, args := range [][]string{{}, {"publish", "core"}, {"tests"}, {"tests", "a", "b", "c"}, {"tests", "core", "versoin=1"}, {"tests", "core", "version=../x"},
-		{"tests", "core", "at=yesterday"}, {"accept", "core"}, {"tests", "../ato", "core"}} {
+		{"tests", "core", "at=yesterday"}, {"accept", "core"}, {"tests", "../ato", "core"},
+		{"rollback", "core", "version=20261214.100109"}, {"status", "core", "version=20261218.150239"}, {"accept", "core", "20261215.092554", "version=20261218.150239", "reason=x"},
+		{"tests", "core", "reason=x"}, {"deploy", "core", "reason=x"}} {
 		if out, code := rel(root, args...); code != -1 || len(f.calls) != 0 {
 			t.Fatalf("%v: exit %d, %d calls:\n%s", args, code, len(f.calls), out)
 		}
