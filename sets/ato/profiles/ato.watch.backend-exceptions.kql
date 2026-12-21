@@ -19,6 +19,10 @@ let events = AppExceptions
 | extend method = replace_regex(
     replace_regex(method, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
     @'\d{4,}', '{n}')
+// The sample gets the same guid and number masks: a draft may quote it.
+| extend scrubbed = replace_regex(
+    replace_regex(OuterMessage, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
+    @'\d{4,}', '{n}')
 | extend sig = strcat('be|', service, '|', method)
 | extend day = startofday(TimeGenerated);
 union
@@ -27,7 +31,7 @@ union
       count     = sum(ItemCount),
       affected  = dcountif(CompanyId, isnotempty(CompanyId)),
       title     = any(method),
-      sample    = any(OuterMessage),
+      sample    = any(scrubbed),
       type      = any(ExceptionType),
       problemId = any(ProblemId),
       role      = any(AppRoleName),

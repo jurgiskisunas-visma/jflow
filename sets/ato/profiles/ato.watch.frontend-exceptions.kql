@@ -2,6 +2,7 @@
 // queries/exceptions-frontend.kql, same attribution ladder (its header says why the route comes last): change both together.
 // One row per signature and day, plus a *total row per day. No double quotes and no percent sign: az.cmd eats them.
 // The signature is the message, never a frame: minified frames change with every build.
+// The sample is the masked message too: a draft may quote it.
 let events = AppExceptions
 | where TimeGenerated >= datetime({from})
 | extend CompanyId = tostring(Properties.companyId)
@@ -35,9 +36,10 @@ let events = AppExceptions
     AssetHost != '', AssetHost,
     RouteApp  != '', RouteApp,
     'Unknown')
-| extend message = substring(replace_regex(
+| extend scrubbed = replace_regex(
     replace_regex(OuterMessage, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
-    @'\d{4,}', '{n}'), 0, 300)
+    @'\d{4,}', '{n}')
+| extend message = substring(scrubbed, 0, 300)
 | extend sig = strcat('fe|', service, '|', message)
 | extend day = startofday(TimeGenerated);
 union
@@ -47,7 +49,7 @@ union
       affected  = dcountif(UserId, isnotempty(UserId)),
       companies = dcountif(CompanyId, isnotempty(CompanyId)),
       title     = any(substring(message, 0, 120)),
-      sample    = any(OuterMessage),
+      sample    = any(scrubbed),
       type      = any(ExceptionType),
       problemId = any(ProblemId),
       route     = any(RouteState),
