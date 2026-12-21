@@ -144,7 +144,7 @@ No ledger task. `jplan release` reads the deploy runs, the test runs, the teleme
 | `jplan release tests <app>` | The test runs of that version | green, mixed, red, missing, uncounted, pending |
 | `jplan release telemetry <app>` | The time since the deploy against the seven days before it | ok, unusual, no-data, pending |
 | `jplan release accept <app> <version> reason="..."` | Records that you let a non-green test result through | - |
-| `jplan release deploy <app> wait version=<v>` | The production deploy run of that version, polled until it ends; `not-started` while no run of it exists, or only a deploy that another version has replaced since (a rollback target) | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
+| `jplan release deploy <app> wait version=<v>` | The production deploy run of that version, polled until it ends; `not-started` while no run of it exists, or only a run of it that ended before another version was deployed (a rollback target) | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
 | `jplan release watch <app> wait version=<v>` | One tick after the deploy: telemetry, fired alerts, the tests on production | ok, unusual, no-data, pending, complete |
 | `jplan release rollback <app>` | The previous version that really deployed, the commits that would go, how to deploy it | target, none |
 | `jplan release status <app>` | Where the newest release stands and what comes next | - |
@@ -152,7 +152,7 @@ No ledger task. `jplan release` reads the deploy runs, the test runs, the teleme
 Put the project before the app when more than one profile holds an app of that name. `version=<v>` pins a version, and the `next:` lines after the candidate block carry it, so `deploy` and `watch` never report another version; `at=<time>` replays a check at an earlier moment. Exit code 0 is ok, 2 means wait and run again, 1 needs attention. A lookup that fails prints `blocked:` and writes no verdict.
 
 How it judges:
-- A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window. Production now is the deploy whose job ended last, also when its run is an older one that was rerun or approved late.
+- A deploy is a run in which the deploy job succeeded, whatever the run itself concluded. That job's end is the start of the telemetry window. Production now is the deploy whose job ended last, also when its run is an older one that was rerun or approved late, and while that run is being rerun. `deploy` says `running` until the run has ended.
 - Tests are `mixed` when the newest run passed and an earlier one of the same version failed. A run whose counts cannot be read is `uncounted`, never green.
 - A run that concluded successfully is still `red` when no test passed or its failed count is above zero. An earlier run is held to the same rule: when its log shows a failed test, no passed test or no counts, a green run after it gives `mixed`.
 - An acceptance covers the verdict and the ids of every run that was not good. The newest run is one of them when it is red or uncounted, also when the run itself concluded successfully.
@@ -164,9 +164,9 @@ How it judges:
 
 Two gates:
 1. **Tests not green.** `candidate` refuses until you accepted exactly that result. The flow investigates first and shows you what failed and why; `jplan release accept` then records your reason, and the hook asks you before it runs. A new failed run needs a new acceptance.
-2. **The candidate.** The flow shows the candidate block and stops. You start the deploy by hand. The hook asks before any `gh workflow run` and any `gh run rerun`, and `deploy` prints `gate: NOT SHOWN` for a version that reached production without that block.
+2. **The candidate.** The flow shows the candidate block and stops. You start the deploy by hand. The hook asks before any `gh workflow run` and any `gh run rerun`, and `deploy` prints `gate: NOT SHOWN` for a deploy that reached production without that block. A block shown before the deploy that this one replaced does not count: a version that is deployed a second time is shown again.
 
-After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick is investigated and reported to you at once. The ticks belong to one deploy run: a version that is deployed again, as after a rollback, is watched again. A tick's window stops where the next run on production started, and once another deploy has replaced the watched one the watch is `complete` with a `replaced` line; its `next:` line names the watch of the deploy that took over.
+After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick is investigated and reported to you at once. The ticks belong to one deploy run: a version that is deployed again, as after a rollback, is watched again, and `status` lists the ticks of the deploy watched last. A tick's window runs to now while the watched deploy serves: a later run on production that waits for approval or has not deployed does not close it. Once another deploy has replaced the watched one the watch is `complete` with a `replaced` line; its `next:` line names the watch of the deploy that took over.
 
 The profile's `release` section holds every name the track uses: `org`, `envs`, `runTitle`, `versionTag`, `tests`, `telemetry` (login text, query files, baseline, thresholds), `alerts`, `watch.ticksMin`, `links`, and per app `repo`, `cd`, `deployJob`, `roles`, `tests`, `deployHow`, `rollbackNote`. The starter profile carries a disabled `_release` block to copy from.
 
