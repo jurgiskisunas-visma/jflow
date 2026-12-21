@@ -12,7 +12,7 @@ let events = AppExceptions
     role contains 'admintool', 'AdminTool',
     role contains 'tax', 'Taxation',
     'Core')
-| extend method = replace_regex(replace_regex(ProblemId, @'\(.*', ''), @'\+<([\w.]+)>d__\d+[^.]*\.MoveNext', @'.\1')
+| extend method = replace_regex(replace_regex(ProblemId, @'\(.*', ''), @'\+<([^+]+)>d__\d+[^.]*\.MoveNext', @'.\1')
 | extend method = replace_regex(method, @'\+<>c(__DisplayClass\d+_\d+)?[^.+]*', '')
 | extend method = replace_regex(method, @'\+<<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?>d[^.]*\.MoveNext', @'.\1')
 | extend method = replace_regex(method, @'\.<([^<>]+)>[bg]__\w*\|?\d+(_\d+)?', @'.\1')
