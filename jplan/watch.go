@@ -684,6 +684,10 @@ func notScanned(run watchSourceRun) []string {
 	if run.Gap != "" {
 		missing = append(missing, fmt.Sprintf("%s %s (over capDays; scan again with cap=<days> to read it)", run.Name, run.Gap))
 	}
+	// An ok run with no rows never had events: a role filter or workspace that matches nothing must not pass as complete.
+	if run.Rows == 0 {
+		missing = append(missing, run.Name+" returned no rows (it never has)")
+	}
 	if run.Unattributed > 0 {
 		missing = append(missing, fmt.Sprintf("%s unattributed=%d", run.Name, run.Unattributed))
 	}

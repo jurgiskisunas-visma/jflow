@@ -25,7 +25,8 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	t.Helper()
 	isolate(t)
 	homeConfig(t, "")
-	w := &watchFixture{t: t, root: t.TempDir(), output: map[string]string{"a": "[]", "b": "[]"}, exit: map[string]int{}}
+	usual := rows(cell("usual", 0, 1, 1))
+	w := &watchFixture{t: t, root: t.TempDir(), output: map[string]string{"a": usual, "b": usual}, exit: map[string]int{}}
 	w.profile("p", map[string]any{
 		"preflight": map[string]any{"run": "preflight", "fix": "sign in again"},
 		"sources": []any{
@@ -437,6 +438,22 @@ func TestWatchSourceWithNoRowsAfterItHadEventsFailsAndKeepsItsCellsVerdictAndCur
 	w.output["a"] = rows(cell("x", 1, 2, 1))
 	if out := w.scan(); w.from("a") != dayAt(-3)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete; sources ok 2/2;") {
 		t.Fatalf("the days of the empty result are read again: from %s\n%s", w.from("a"), out)
+	}
+}
+
+func TestWatchSourceThatNeverReturnedARowMakesCoveragePartialUntilItDoes(t *testing.T) {
+	w := newWatchFixture(t)
+	w.output["a"], w.output["b"] = "[]", "[]"
+	for day := 0; day <= 1; day++ {
+		w.at(day)
+		if out := w.scan(); !strings.Contains(out, "Coverage: partial; sources ok 2/2;") ||
+			!strings.Contains(out, "not scanned: a returned no rows (it never has); b returned no rows (it never has)\n") {
+			t.Fatalf("day %d: a filter that matches nothing is not a quiet day:\n%s", day, out)
+		}
+	}
+	w.output["a"] = rows(cell("x", 1, 1, 1))
+	if out := w.scan(); w.from("a") != dayAt(-1)+"T00:00:00Z" || !strings.Contains(out, "not scanned: b returned no rows (it never has)\n") {
+		t.Fatalf("the scan was ok and moved the cursor, and a source that returned a row is no longer named: from %s\n%s", w.from("a"), out)
 	}
 }
 
