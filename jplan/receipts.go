@@ -25,6 +25,7 @@ type profile struct {
 	Reviewers      map[string]string          `json:"reviewers"`
 	SensitivePaths []string                   `json:"sensitivePaths"`
 	Checks         map[string]json.RawMessage `json:"checks"`
+	Release        json.RawMessage            `json:"release"`
 }
 
 type check struct {

@@ -1,0 +1,488 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	runFields   = "databaseId,displayTitle,status,conclusion,createdAt"
+	runWindow   = 200
+	lookupLimit = 60 * time.Second
+	pollEvery   = time.Minute
+	maxWait     = 25 * time.Minute
+)
+
+type ghRun struct {
+	DatabaseID                                  int64
+	DisplayTitle, Status, Conclusion, CreatedAt string
+	workflow, env, version                      string
+}
+
+type ghJob struct{ Name, Status, Conclusion, CompletedAt string }
+
+type deployRuns struct {
+	runs  []ghRun
+	notes []string
+	full  bool
+}
+
+type deployState struct {
+	run          ghRun
+	outcome, job string
+	t0           time.Time
+	failedJobs   []string
+}
+
+type commitList struct {
+	TotalCommits int `json:"total_commits"`
+	Commits      []struct{ SHA, Message string }
+}
+
+type testsOutcome struct {
+	stepResult
+	fingerprint string
+}
+
+func (r *release) repo() string { return r.cfg.Org + "/" + r.def.Repo }
+
+func (r *release) gh(v any, args ...string) error {
+	data, err := execCmd("", lookupLimit, "gh", args...)
+	if err == nil && json.Unmarshal(data, v) != nil {
+		err = errors.New("the output is not JSON")
+	}
+	if err != nil {
+		return fmt.Errorf("gh %s %s: %s", args[0], args[1], plainText(err.Error(), 140))
+	}
+	return nil
+}
+
+// cdRuns lists the runs of every CD workflow of the app, newest first, as they stood at the clock.
+func (r *release) cdRuns() (deployRuns, error) {
+	var dr deployRuns
+	until := r.clock().Format(time.RFC3339)
+	env, version := r.title.SubexpIndex("env"), r.title.SubexpIndex("version")
+	for _, workflow := range r.def.CD {
+		var page []ghRun
+		if err := r.gh(&page, "run", "list", "-R", r.repo(), "--workflow", workflow, "--limit", strconv.Itoa(runWindow), "--json", runFields); err != nil {
+			return dr, err
+		}
+		dr.full = dr.full || len(page) >= runWindow
+		newest := true
+		for _, run := range page {
+			if run.CreatedAt > until {
+				continue
+			}
+			m := r.title.FindStringSubmatch(run.DisplayTitle)
+			if m == nil || !safeName.MatchString(m[version]) {
+				if newest {
+					dr.notes = append(dr.notes, fmt.Sprintf("note: the newest run of %s has a title that does not parse: run %d, %s", workflow, run.DatabaseID, plainText(run.DisplayTitle, 80)))
+				}
+			} else {
+				run.workflow, run.env, run.version = workflow, m[env], m[version]
+				dr.runs = append(dr.runs, run)
+			}
+			newest = false
+		}
+	}
+	sort.SliceStable(dr.runs, func(i, j int) bool { return dr.runs[i].CreatedAt > dr.runs[j].CreatedAt })
+	return dr, nil
+}
+
+// deployOf judges a run by its deploy job: a green run can skip it and a red run can have deployed.
+func (r *release) deployOf(run ghRun) (deployState, error) {
+	st := deployState{run: run, outcome: "running"}
+	if run.Status != "completed" {
+		return st, nil
+	}
+	jobs, seen := r.jobs[run.DatabaseID]
+	if !seen {
+		var view struct{ Jobs []ghJob }
+		if err := r.gh(&view, "run", "view", strconv.FormatInt(run.DatabaseID, 10), "-R", r.repo(), "--json", "jobs"); err != nil {
+			return st, err
+		}
+		jobs = view.Jobs
+		r.jobs[run.DatabaseID] = jobs
+	}
+	st.outcome = "no-deploy"
+	for _, j := range jobs {
+		name := plainText(j.Name, 80)
+		ran := j.Conclusion != "skipped" && j.Conclusion != ""
+		switch {
+		case !r.deployJob.MatchString(j.Name):
+			if ran && j.Conclusion != "success" {
+				st.failedJobs = append(st.failedJobs, name)
+			}
+		case j.Conclusion == "success":
+			done, err := time.Parse(time.RFC3339, j.CompletedAt)
+			if err != nil {
+				return st, fmt.Errorf("run %d: deploy job %s has no completion time", run.DatabaseID, name)
+			}
+			if st.outcome != "deployed" || done.After(st.t0) {
+				st.outcome, st.job, st.t0 = "deployed", name, done
+			}
+		case ran && st.outcome == "no-deploy":
+			st.outcome, st.job = "failed", name
+		}
+	}
+	return st, nil
+}
+
+func (r *release) newestDeploy(dr deployRuns, env, version string) (*deployState, error) {
+	for _, run := range dr.runs {
+		if run.env != env || (version != "" && run.version != version) {
+			continue
+		}
+		st, err := r.deployOf(run)
+		if err != nil {
+			return nil, err
+		}
+		if st.outcome == "deployed" && !st.t0.After(r.clock()) {
+			return &st, nil
+		}
+	}
+	return nil, nil
+}
+
+func noDeploy(env, pin string) error {
+	of := ""
+	if pin != "" {
+		of = " of " + pin
+	}
+	return fmt.Errorf("no deploy%s on %s in the last %d runs per workflow", of, env, runWindow)
+}
+
+func (r *release) candidate(dr deployRuns, pin string) (*deployState, error) {
+	cand, err := r.newestDeploy(dr, r.cfg.Envs.Candidate, pin)
+	if err == nil && cand == nil {
+		err = noDeploy(r.cfg.Envs.Candidate, pin)
+	}
+	return cand, err
+}
+
+func (r *release) candidateLine(cand *deployState) string {
+	return fmt.Sprintf("candidate: %s/%s %s on %s since %s (run %d)", r.project, r.app, cand.run.version, cand.run.env, hm(cand.t0), cand.run.DatabaseID)
+}
+
+func (r *release) targetLine(target *deployState) string {
+	if target == nil {
+		return fmt.Sprintf("%s now: no deploy in the last %d runs per workflow", r.cfg.Envs.Target, runWindow)
+	}
+	return fmt.Sprintf("%s now: %s since %s (run %d)", r.cfg.Envs.Target, target.run.version, hm(target.t0), target.run.DatabaseID)
+}
+
+func (r *release) commitsBetween(from, to string) (commitList, error) {
+	var list commitList
+	tag := func(version string) string { return strings.ReplaceAll(r.cfg.VersionTag, "{version}", version) }
+	err := r.gh(&list, "api", "repos/"+r.repo()+"/compare/"+tag(from)+"..."+tag(to), "--jq", "{total_commits, commits: [.commits[] | {sha, message: .commit.message}]}")
+	return list, err
+}
+
+func (c commitList) lines() []string {
+	var lines []string
+	for _, commit := range c.Commits {
+		subject, _, _ := strings.Cut(commit.Message, "\n")
+		lines = append(lines, "- "+short(plainText(commit.SHA, 40))+" "+plainText(subject, 100))
+	}
+	if more := c.TotalCommits - len(c.Commits); more > 0 {
+		lines = append(lines, fmt.Sprintf("- and %d more", more))
+	}
+	return lines
+}
+
+func lastNumber(expr string, log []byte) (int, bool) {
+	if expr == "" {
+		return 0, false
+	}
+	all := regexp.MustCompile(expr).FindAllSubmatch(log, -1)
+	if len(all) == 0 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(string(all[len(all)-1][1]))
+	return n, err == nil
+}
+
+type testCounts struct {
+	text           string
+	passed, failed int
+	counted        bool
+}
+
+// countTests reads the counts from the run log: a green run that ran no test must not pass.
+func (r *release) countTests(run ghRun) (testCounts, error) {
+	log, err := execCmd("", lookupLimit, "gh", "run", "view", strconv.FormatInt(run.DatabaseID, 10), "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--log")
+	if err != nil {
+		return testCounts{}, fmt.Errorf("gh run view --log: %s", plainText(err.Error(), 140))
+	}
+	patterns := r.cfg.Tests.Log
+	passed, okPassed := lastNumber(patterns.Passed, log)
+	failed, okFailed := lastNumber(patterns.Failed, log)
+	if !okPassed || !okFailed {
+		return testCounts{}, nil
+	}
+	text := fmt.Sprintf("%d passed, %d failed", passed, failed)
+	if skipped, ok := lastNumber(patterns.Skipped, log); ok {
+		text += fmt.Sprintf(", %d skipped", skipped)
+	}
+	text += fmt.Sprintf(" (run %d)", run.DatabaseID)
+	if patterns.Retried != "" && failed == 0 {
+		if all := regexp.MustCompile(patterns.Retried).FindAllSubmatch(log, -1); len(all) > 0 {
+			text += fmt.Sprintf("; %d passed on retry", len(strings.Split(string(all[len(all)-1][1]), "|")))
+		}
+	}
+	return testCounts{text, passed, failed, true}, nil
+}
+
+func (r *release) testRuns(env, version string, since time.Time) (string, []ghRun, error) {
+	title := strings.NewReplacer("{env}", env, "{tests}", r.def.Tests, "{version}", version).Replace(r.cfg.Tests.Title)
+	var page, runs []ghRun
+	err := r.gh(&page, "run", "list", "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--workflow", r.cfg.Tests.Workflow,
+		"--created", ">="+since.UTC().Format("2006-01-02"), "--limit", "1000", "--json", runFields)
+	until := r.clock().Format(time.RFC3339)
+	for _, run := range page {
+		if run.DisplayTitle == title && run.CreatedAt <= until {
+			runs = append(runs, run)
+		}
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].CreatedAt > runs[j].CreatedAt })
+	return title, runs, err
+}
+
+type testsJudgement struct {
+	verdict, line, fingerprint string
+	detail                     []string
+}
+
+// judgeNewest judges the newest completed run; failedEarlier holds the ids of older runs that did not succeed.
+func (r *release) judgeNewest(newest ghRun, failedEarlier []string) (verdict, line string, notGood []string, err error) {
+	id := strconv.FormatInt(newest.DatabaseID, 10)
+	counts, err := r.countTests(newest)
+	if err != nil {
+		return "", "", nil, err
+	}
+	withNewest := append([]string{id}, failedEarlier...)
+	switch {
+	case newest.Conclusion != "success" && counts.counted:
+		return "red", counts.text, withNewest, nil
+	case newest.Conclusion != "success":
+		return "red", "run " + id + " concluded " + plainText(newest.Conclusion, 30), withNewest, nil
+	case !counts.counted:
+		return "uncounted", "run " + id + " succeeded but its log has no count lines", withNewest, nil
+	case counts.passed == 0 || counts.failed > 0:
+		return "red", counts.text, withNewest, nil
+	case len(failedEarlier) > 0:
+		return "mixed", counts.text, failedEarlier, nil
+	}
+	return "green", counts.text, nil, nil
+}
+
+// judgeTests gives the verdict, the line to show and the fingerprint an owner acceptance is tied to.
+func (r *release) judgeTests(env, version string, since time.Time) (testsJudgement, error) {
+	title, runs, err := r.testRuns(env, version, since)
+	if err != nil {
+		return testsJudgement{}, err
+	}
+	day := since.UTC().Format("2006-01-02")
+	j := testsJudgement{detail: []string{"title: " + title, "since: " + day}}
+	var notGood []string
+	for i, run := range runs {
+		j.detail = append(j.detail, fmt.Sprintf("run %d: %s %s, created %s", run.DatabaseID, plainText(run.Status, 30), plainText(run.Conclusion, 30), plainText(run.CreatedAt, 30)))
+		if i > 0 && run.Status == "completed" && run.Conclusion != "success" {
+			notGood = append(notGood, strconv.FormatInt(run.DatabaseID, 10))
+		}
+	}
+	switch {
+	case len(runs) == 0:
+		j.verdict, j.line = "missing", "no run titled "+title+" since "+day
+	case runs[0].Status != "completed":
+		j.verdict, j.line = "pending", fmt.Sprintf("run %d is %s", runs[0].DatabaseID, plainText(runs[0].Status, 30))
+	default:
+		earlier := ""
+		if len(notGood) > 0 {
+			earlier = "; failed earlier: run " + strings.Join(notGood, ", run ")
+		}
+		if j.verdict, j.line, notGood, err = r.judgeNewest(runs[0], notGood); err != nil {
+			return j, err
+		}
+		j.line += earlier
+	}
+	j.fingerprint = j.verdict + ":" + strings.Join(notGood, ",")
+	j.line = upper(j.verdict, "green", "pending") + " - " + j.line
+	j.detail = append(j.detail, "fingerprint: "+j.fingerprint)
+	return j, nil
+}
+
+func (r *release) testsResult(dr deployRuns, cand, target *deployState, pin string) (testsOutcome, error) {
+	version := cand.run.version
+	j, err := r.judgeTests(cand.run.env, version, cand.t0)
+	if err != nil {
+		return testsOutcome{}, err
+	}
+	verdict, fingerprint := j.verdict, j.fingerprint
+	res := stepResult{file: "tests.md", version: version, check: []string{"tests: " + j.line}, verdict: verdict, detail: j.detail, code: 1}
+	res.subject = concat([]string{r.candidateLine(cand), r.targetLine(target)}, dr.notes, res.check)
+	switch verdict {
+	case "green":
+		res.code, res.next = 0, r.cmd("candidate", pinArg(pin))
+	case "pending":
+		res.code, res.next = 2, r.cmd("tests", pinArg(pin))+" in a few minutes"
+	default:
+		res.next = "investigate, write tests-investigation.md beside the evidence file, show the owner; only on the owner's yes: " + r.cmd("accept", version, `reason="..."`)
+	}
+	return testsOutcome{res, fingerprint}, nil
+}
+
+func (r *release) stepTests(pin string) (int, error) {
+	dr, err := r.cdRuns()
+	if err != nil {
+		return 0, err
+	}
+	cand, err := r.candidate(dr, pin)
+	if err != nil {
+		return 0, err
+	}
+	target, err := r.newestDeploy(dr, r.cfg.Envs.Target, "")
+	if err != nil {
+		return 0, err
+	}
+	tests, err := r.testsResult(dr, cand, target, pin)
+	if err != nil {
+		return 0, err
+	}
+	return r.finish(tests.stepResult)
+}
+
+func (r *release) newestRun(dr deployRuns, env, pin string) (*deployState, error) {
+	for _, run := range dr.runs {
+		if run.env == env && (pin == "" || run.version == pin) {
+			st, err := r.deployOf(run)
+			return &st, err
+		}
+	}
+	return nil, nil
+}
+
+func (r *release) stepDeploy(pin string, wait bool) (int, error) {
+	for poll := 1; ; poll++ {
+		dr, err := r.cdRuns()
+		if err != nil {
+			return 0, err
+		}
+		st, err := r.newestRun(dr, r.cfg.Envs.Target, pin)
+		if err != nil {
+			return 0, err
+		}
+		res := r.deployResult(dr, st, pin)
+		if res.code != 2 || !wait || poll > int(maxWait/pollEvery) {
+			return r.finish(res)
+		}
+		fmt.Fprintf(r.out, "poll %d: %s\n", poll, clip(res.subject[0], maxLine-10))
+		sleep(pollEvery)
+	}
+}
+
+func (r *release) deployResult(dr deployRuns, st *deployState, pin string) stepResult {
+	env := r.cfg.Envs.Target
+	res := stepResult{file: "deploy.md", version: pin, verdict: "not-started", code: 2, next: r.cmd("deploy", "wait", pinArg(pin))}
+	if st == nil {
+		res.subject = append([]string{strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))}, dr.notes...)
+		return res
+	}
+	run := st.run
+	res.version = run.version
+	state := strings.TrimSpace(plainText(run.Status, 30) + " " + plainText(run.Conclusion, 30))
+	res.subject = append([]string{fmt.Sprintf("deploy: %s/%s %s on %s, run %d is %s", r.project, r.app, run.version, env, run.DatabaseID, state)}, dr.notes...)
+	res.detail = []string{fmt.Sprintf("run: https://github.com/%s/actions/runs/%d", r.repo(), run.DatabaseID), "workflow: " + run.workflow}
+	check := "the owner checks the run; " + r.cmd("rollback") + " shows the previous version"
+	switch st.outcome {
+	case "running":
+		res.verdict = "running"
+	case "failed":
+		res.verdict, res.code, res.next = "failed", 1, check
+		res.subject = append(res.subject, fmt.Sprintf("deploy job %s did not succeed; what runs on %s now is not known from here", st.job, env))
+	case "no-deploy":
+		res.verdict, res.code, res.next = "no-deploy", 1, check
+		res.subject = append(res.subject, "no deploy job succeeded in this run: nothing was deployed")
+	default:
+		res.verdict, res.code, res.next = "deployed", 0, r.cmd("watch", "wait", pinArg(pin))
+		res.subject = append(res.subject, fmt.Sprintf("deployed %s by job %s", st.t0.Format(time.RFC3339), st.job))
+		if run.Conclusion != "success" {
+			res.verdict, res.code = "deployed-with-failures", 1
+			res.subject = append(res.subject, "other jobs did not succeed: "+noneIfEmpty(strings.Join(st.failedJobs, ", ")))
+		}
+		if !r.gateShown(run.version) {
+			res.code = 1
+			res.extra = []string{"gate: NOT SHOWN - no candidate.md or rollback.md for " + run.version + ": this version was deployed without the candidate block"}
+		}
+	}
+	return res
+}
+
+// gateShown reports whether the owner was shown this version before it was deployed.
+func (r *release) gateShown(version string) bool {
+	for _, name := range []string{"candidate.md", "rollback.md"} {
+		if fileLine(filepath.Join(r.dir(version), name), "verdict: ") != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *release) stepRollback() (int, error) {
+	dr, err := r.cdRuns()
+	if err != nil {
+		return 0, err
+	}
+	env := r.cfg.Envs.Target
+	current, err := r.newestDeploy(dr, env, "")
+	if err != nil {
+		return 0, err
+	}
+	if current == nil {
+		return 0, noDeploy(env, "")
+	}
+	var previous *deployState
+	for _, run := range dr.runs {
+		if run.env != env || run.version == current.run.version || run.CreatedAt >= current.run.CreatedAt {
+			continue
+		}
+		st, err := r.deployOf(run)
+		if err != nil {
+			return 0, err
+		}
+		if st.outcome == "deployed" {
+			previous = &st
+			break
+		}
+	}
+	res := stepResult{subject: append([]string{fmt.Sprintf("rollback: %s/%s, %s", r.project, r.app, r.targetLine(current))}, dr.notes...), verdict: "none", code: 1,
+		next: "the owner decides; the previous version is not in the runs read"}
+	if previous == nil {
+		reason := "no earlier deploy of another version on " + env
+		if dr.full {
+			reason = fmt.Sprintf("the previous deploy on %s is older than the last %d runs per workflow", env, runWindow)
+		}
+		res.subject = append(res.subject, reason)
+		return r.finish(res)
+	}
+	commits, err := r.commitsBetween(previous.run.version, current.run.version)
+	if err != nil {
+		return 0, err
+	}
+	res.file, res.version, res.verdict, res.code = "rollback.md", previous.run.version, "target", 0
+	res.subject = append(res.subject, fmt.Sprintf("previous: %s, deployed %s (run %d); %d commits would be removed", previous.run.version, hm(previous.t0), previous.run.DatabaseID, commits.TotalCommits))
+	if r.def.RollbackNote != "" {
+		res.subject = append(res.subject, "note: "+r.def.RollbackNote)
+	}
+	res.extra = []string{"deploy by hand: " + r.fill(r.def.DeployHow, previous.run.version)}
+	res.detail = append([]string{"commits that would be removed:"}, commits.lines()...)
+	res.next = "the owner deploys. After the owner starts the deploy: " + r.cmd("deploy", "wait")
+	return r.finish(res)
+}
