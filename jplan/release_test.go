@@ -21,7 +21,7 @@ const (
 
 var (
 	releaseNow  = time.Date(2026, 12, 21, 6, 50, 0, 0, time.UTC)
-	fakeRunList = regexp.MustCompile(`^gh run list -R (\S+) --workflow (.+?)(?: --created >=(\d{4}-\d\d-\d\d) --limit 1000| --limit 200) --json ` + runFields + `$`)
+	fakeRunList = regexp.MustCompile(`^gh run list -R (\S+) --workflow (.+?) --all(?: --created >=(\d{4}-\d\d-\d\d) --limit 1000| --limit 200) --json ` + runFields + `$`)
 	fakeRunView = regexp.MustCompile(`^gh run view (\d+) -R \S+ --(json jobs|log)$`)
 	fakeCompare = regexp.MustCompile(`^gh api repos/[^/ ]+/([^/ ]+)/compare/(\S+) --jq \{total_commits, commits: \[\.commits\[\] \| \{sha, message: \.commit\.message\}\]\}$`)
 	fakeToken   = regexp.MustCompile(`^az account get-access-token --resource https://api\.loganalytics\.io -o none$`)

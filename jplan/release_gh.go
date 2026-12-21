@@ -71,7 +71,7 @@ func (r *release) cdRuns() (deployRuns, error) {
 	env, version := r.title.SubexpIndex("env"), r.title.SubexpIndex("version")
 	for _, workflow := range r.def.CD {
 		var page []ghRun
-		if err := r.gh(&page, "run", "list", "-R", r.repo(), "--workflow", workflow, "--limit", strconv.Itoa(runWindow), "--json", runFields); err != nil {
+		if err := r.gh(&page, "run", "list", "-R", r.repo(), "--workflow", workflow, "--all", "--limit", strconv.Itoa(runWindow), "--json", runFields); err != nil {
 			return dr, err
 		}
 		dr.full = dr.full || len(page) >= runWindow
@@ -243,7 +243,7 @@ func (r *release) countTests(run ghRun) (testCounts, error) {
 func (r *release) testRuns(env, version string, since time.Time) (string, []ghRun, error) {
 	title := strings.NewReplacer("{env}", env, "{tests}", r.def.Tests, "{version}", version).Replace(r.cfg.Tests.Title)
 	var page, runs []ghRun
-	if err := r.gh(&page, "run", "list", "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--workflow", r.cfg.Tests.Workflow,
+	if err := r.gh(&page, "run", "list", "-R", r.cfg.Org+"/"+r.cfg.Tests.Repo, "--workflow", r.cfg.Tests.Workflow, "--all",
 		"--created", ">="+since.UTC().Format("2006-01-02"), "--limit", "1000", "--json", runFields); err != nil {
 		return title, nil, err
 	}

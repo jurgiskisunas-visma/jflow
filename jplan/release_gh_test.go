@@ -166,7 +166,7 @@ func TestReleaseTestsStepReadsTheRunsFromTheDayOfTheDeployAndWritesNothingWhenAL
 	wantRelease(t, out, code, 0, "candidate: ato/core 20261218.150239 on stage since 2026-12-18 15:43Z (run 50328524595)\n", "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n",
 		"tests: green - 26 passed, 0 failed, 1 skipped (run 50330697844); 2 passed on retry\n", "verdict: green\n",
 		"evidence: "+releaseFile(root, "core", "20261218.150239", "tests.md")+"\n", "next: jplan release candidate ato core\n")
-	if f.called("gh run list -R Visma-AO-Solutions-AdvisoryTools/playwright.uitests --workflow Playwright UI Tests --created >=2026-12-18 --limit 1000") != 1 {
+	if f.called("gh run list -R Visma-AO-Solutions-AdvisoryTools/playwright.uitests --workflow Playwright UI Tests --all --created >=2026-12-18 --limit 1000") != 1 {
 		t.Fatalf("calls: %v", f.calls)
 	}
 	file := readFile(t, releaseFile(root, "core", "20261218.150239", "tests.md"))
@@ -184,6 +184,24 @@ func TestReleaseTestsStepReadsTheRunsFromTheDayOfTheDeployAndWritesNothingWhenAL
 		if strings.Contains(out, "verdict:") || exists(releaseFile(root, "core", "20261218.150239", "tests.md")) {
 			t.Fatalf("%s failed, yet a verdict was given:\n%s", prefix, out)
 		}
+	}
+}
+
+func TestReleaseListsTheRunsOfDisabledWorkflowsToo(t *testing.T) {
+	root, f := releaseFixture(t)
+	rel(root, "tests", "core")
+	listings := 0
+	for _, call := range f.calls {
+		if !strings.HasPrefix(call, "gh run list ") {
+			continue
+		}
+		listings++
+		if !strings.Contains(call, " --all ") {
+			t.Errorf("gh resolves no disabled workflow without --all: %s", call)
+		}
+	}
+	if listings < 2 {
+		t.Fatalf("the CD and the test listing were expected, calls: %v", f.calls)
 	}
 }
 
