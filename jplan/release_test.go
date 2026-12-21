@@ -23,7 +23,7 @@ var (
 	releaseNow  = time.Date(2026, 12, 21, 6, 50, 0, 0, time.UTC)
 	fakeRunList = regexp.MustCompile(`^gh run list -R (\S+) --workflow (.+?) --all(?: --created >=(\d{4}-\d\d-\d\d) --limit 1000| --limit 200) --json ` + runFields + `$`)
 	fakeRunView = regexp.MustCompile(`^gh run view (\d+) -R \S+ --(json jobs|log)$`)
-	fakeCompare = regexp.MustCompile(`^gh api repos/[^/ ]+/([^/ ]+)/compare/(\S+) --jq \{total_commits, commits: \[\.commits\[\] \| \{sha, message: \.commit\.message\}\]\}$`)
+	fakeCompare = regexp.MustCompile(`^gh api repos/[^/ ]+/([^/ ]+)/compare/(\S+) --jq \{total_commits, behind_by, commits: \[\.commits\[\] \| \{sha, message: \.commit\.message\}\]\}$`)
 	fakeToken   = regexp.MustCompile(`^az account get-access-token --resource https://api\.loganalytics\.io -o none$`)
 	fakeLogs    = regexp.MustCompile(`^az monitor log-analytics query --workspace (\S+) --analytics-query @(.+\.kql) -o json$`)
 	fakeGraph   = regexp.MustCompile(`^az graph query -q @(.+\.kql) --subscriptions (\S+) --first 200$`)
@@ -407,6 +407,18 @@ func TestReleaseNonGreenTestsReachTheCandidateOnlyWithTheOwnersAcceptanceOfThatR
 	f.addRun(testsWorkflow, ghRun{DatabaseID: 49520000001, DisplayTitle: "Playwright UI Tests stage | core | " + version, Status: "completed", Conclusion: "failure", CreatedAt: "2026-12-15T11:00:00Z"}, "  passed: 20\n  failed: 8\n")
 	out, code = rel(root, pinned...)
 	wantRelease(t, out, code, 1, "refused: the tests are not green and the owner has not accepted this result (red:49520000001,49514322992)\n")
+}
+
+func TestReleaseCandidateOlderThanProductionShowsTheCommitsItWouldRemove(t *testing.T) {
+	root, _ := releaseFixture(t)
+	version := "20261215.092554"
+	rel(root, "tests", "core", "version="+version)
+	rel(root, "accept", "core", version, "reason=known")
+	out, code := rel(root, "candidate", "core", "version="+version)
+	wantRelease(t, out, code, 1, "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263); 0 commits behind, 28 commits ahead: the deploy would remove them\n")
+	if file := readFile(t, releaseFile(root, "core", version, "candidate.md")); !strings.Contains(file, "commits that would be removed:\n- 9999999 Change Y #8995\n- aaaaaaa Change Z #8996\n- and 26 more\n") {
+		t.Fatalf("candidate.md:\n%s", file)
+	}
 }
 
 func TestReleaseAcceptRefusesWithoutANonGreenResultOrAReason(t *testing.T) {

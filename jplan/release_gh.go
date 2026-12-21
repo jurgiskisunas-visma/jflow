@@ -43,6 +43,7 @@ type deployState struct {
 
 type commitList struct {
 	TotalCommits int `json:"total_commits"`
+	BehindBy     int `json:"behind_by"`
 	Commits      []struct{ SHA, Message string }
 }
 
@@ -181,8 +182,27 @@ func (r *release) targetLine(target *deployState) string {
 func (r *release) commitsBetween(from, to string) (commitList, error) {
 	var list commitList
 	tag := func(version string) string { return strings.ReplaceAll(r.cfg.VersionTag, "{version}", version) }
-	err := r.gh(&list, "api", "repos/"+r.repo()+"/compare/"+tag(from)+"..."+tag(to), "--jq", "{total_commits, commits: [.commits[] | {sha, message: .commit.message}]}")
+	err := r.gh(&list, "api", "repos/"+r.repo()+"/compare/"+tag(from)+"..."+tag(to), "--jq", "{total_commits, behind_by, commits: [.commits[] | {sha, message: .commit.message}]}")
 	return list, err
+}
+
+// commitsOfDeploy says how far the running version is behind the one to deploy, and what the deploy would remove when that one is older.
+func (r *release) commitsOfDeploy(running, version string) (summary string, detail []string, err error) {
+	added, err := r.commitsBetween(running, version)
+	if err != nil {
+		return "", nil, err
+	}
+	summary = fmt.Sprintf("; %d commits behind", added.TotalCommits)
+	detail = concat([]string{"commits since " + running + ":"}, added.lines())
+	if added.BehindBy == 0 {
+		return summary, detail, nil
+	}
+	removed, err := r.commitsBetween(version, running)
+	if err != nil {
+		return "", nil, err
+	}
+	summary += fmt.Sprintf(", %d commits ahead: the deploy would remove them", added.BehindBy)
+	return summary, concat(detail, []string{"commits that would be removed:"}, removed.lines()), nil
 }
 
 func (c commitList) lines() []string {

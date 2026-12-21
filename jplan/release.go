@@ -573,12 +573,10 @@ func (r *release) showCandidate(cand, target *deployState, tests testsOutcome, t
 		next:  "the owner decides. After the owner starts the deploy: " + r.cmd("deploy", "wait", pinArg(version))}
 	behind := ""
 	if target != nil {
-		commits, err := r.commitsBetween(target.run.version, version)
-		if err != nil {
+		var err error
+		if behind, res.detail, err = r.commitsOfDeploy(target.run.version, version); err != nil {
 			return 0, err
 		}
-		behind = fmt.Sprintf("; %d commits behind", commits.TotalCommits)
-		res.detail = concat([]string{"commits since " + target.run.version + ":"}, commits.lines())
 	}
 	res.subject = concat(head, []string{r.targetLine(target) + behind}, tests.check)
 	if accepted != "" {

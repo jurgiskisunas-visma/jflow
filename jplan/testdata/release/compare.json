@@ -13,7 +13,11 @@
     {"sha":"80ad26a0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6","message":"Change eleven (#9009)"},
     {"sha":"bc94ac01f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7","message":"Change twelve (#9010)"}
   ]},
-  "core/20261217.144153...20261215.092554": {"total_commits":0,"commits":[]},
+  "core/20261217.144153...20261215.092554": {"total_commits":0,"behind_by":28,"commits":[]},
+  "core/20261215.092554...20261217.144153": {"total_commits":28,"behind_by":0,"commits":[
+    {"sha":"9999999a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change Y (#8995)"},
+    {"sha":"aaaaaaaa0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change Z (#8996)"}
+  ]},
   "core/20261217.102949...20261217.144153": {"total_commits":2,"commits":[
     {"sha":"1111111a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change A (#8990)"},
     {"sha":"2222222a0f0e4d5b8a1c2d3e4f5a6b7c8d9e0f10","message":"Change B (#8991)"}
