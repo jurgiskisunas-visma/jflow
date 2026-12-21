@@ -42,6 +42,7 @@ type watchConfig struct {
 	OverlapDays  int           `json:"overlapDays"`
 	CapDays      int           `json:"capDays"`
 	WatchDays    int           `json:"watchDays"`
+	capLifted    bool
 	Classes      struct {
 		Improve struct {
 			MinDays    int `json:"minDays"`
@@ -206,7 +207,7 @@ func watchCap(kv map[string]string, cfg *watchConfig) error {
 	if err != nil || n < 1 {
 		return fmt.Errorf("cap=%q is not a positive number of days", v)
 	}
-	cfg.CapDays = n
+	cfg.CapDays, cfg.capLifted = n, true
 	return nil
 }
 
@@ -325,22 +326,27 @@ func appendWatchRun(dir string, run watchRunLine) error {
 	return err
 }
 
-func lastOKScan(runs []watchRunLine, source string) (time.Time, bool) {
+func lastOKScan(runs []watchRunLine, source string) (at time.Time, run watchSourceRun, ok bool) {
 	for i := len(runs) - 1; i >= 0; i-- {
 		for _, s := range runs[i].Sources {
 			if at, ok := parseTime(runs[i].At); ok && s.Name == source && s.OK {
-				return at, true
+				return at, s, true
 			}
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, watchSourceRun{}, false
 }
 
 // A scanned day overwrites its cells, so the overlap is read again without counting twice.
 func watchWindow(cfg watchConfig, runs []watchRunLine, source string, today time.Time) (from time.Time, gap string) {
 	from = today.AddDate(0, 0, -cfg.FirstRunDays)
-	if last, ok := lastOKScan(runs, source); ok {
+	if last, run, ok := lastOKScan(runs, source); ok {
 		from = utcDay(last).AddDate(0, 0, -cfg.OverlapDays)
+		// A capped scan is itself ok and moves the cursor: cap= goes back to the days it left out.
+		skippedFrom, _, _ := strings.Cut(run.Gap, "..")
+		if start, err := time.Parse(dayLayout, skippedFrom); cfg.capLifted && err == nil {
+			from = start
+		}
 	}
 	if floor := today.AddDate(0, 0, -cfg.CapDays); from.Before(floor) {
 		gap = from.Format(dayLayout) + ".." + floor.AddDate(0, 0, -1).Format(dayLayout)
@@ -658,7 +664,7 @@ func notScanned(earlier []watchRunLine, run watchSourceRun) []string {
 	}
 	var missing []string
 	if run.Gap != "" {
-		missing = append(missing, fmt.Sprintf("%s %s (over capDays; cap=<days> lifts it once)", run.Name, run.Gap))
+		missing = append(missing, fmt.Sprintf("%s %s (over capDays; scan again with cap=<days> to read it)", run.Name, run.Gap))
 	}
 	// An empty result has no control total: a renamed role or stopped ingestion would pass as a quiet day.
 	if run.Rows == 0 && hadWatchEvents(earlier, run.Name) {
@@ -699,7 +705,7 @@ func coverageLine(earlier []watchRunLine, line watchRunLine, today string) strin
 func lastOKLine(cfg watchConfig, earlier []watchRunLine, today time.Time) string {
 	var oldest time.Time
 	for _, s := range cfg.Sources {
-		last, ok := lastOKScan(earlier, s.Name)
+		last, _, ok := lastOKScan(earlier, s.Name)
 		if !ok {
 			return "last ok scan: never (for at least one source)"
 		}

@@ -206,6 +206,25 @@ func TestWatchWindowStartsAtTheLastOkDayMinusTheOverlap(t *testing.T) {
 	}
 }
 
+func TestWatchCapOnTheNextScanReadsTheGapTheLastScanNamed(t *testing.T) {
+	w := newWatchFixture(t)
+	w.at(-20)
+	w.scan()
+	w.at(0)
+	if out := w.scan(); !strings.Contains(out, "not scanned: a "+dayAt(-22)+".."+dayAt(-15)+" (over capDays; ") {
+		t.Fatalf("the capped scan names its gap:\n%s", out)
+	}
+	if out := w.scan("cap=18"); w.from("a") != dayAt(-18)+"T00:00:00Z" || !strings.Contains(out, "not scanned: a "+dayAt(-22)+".."+dayAt(-19)+" (over capDays; ") {
+		t.Fatalf("a cap that is still too short reads what it can and names the rest: from %s\n%s", w.from("a"), out)
+	}
+	if out := w.scan("cap=30"); w.from("a") != dayAt(-22)+"T00:00:00Z" || !strings.Contains(out, "Coverage: complete") {
+		t.Fatalf("cap= starts at the gap of the last ok scan: from %s\n%s", w.from("a"), out)
+	}
+	if w.scan("cap=30"); w.from("a") != dayAt(-2)+"T00:00:00Z" {
+		t.Fatalf("a gap that was read is not read again: from %s", w.from("a"))
+	}
+}
+
 func TestWatchScanTwiceLeavesThePatternFileByteIdentical(t *testing.T) {
 	w := newWatchFixture(t)
 	w.output["a"] = rows(cell("x", -2, 5, 2), cell("x", 0, 7, 3), cell("y", -1, 1, 0), total(-2, 5), total(-1, 1), total(0, 7))
