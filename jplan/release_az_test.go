@@ -47,8 +47,8 @@ func TestJudgeTelemetryComparesPerRequestAgainstTheBaseline(t *testing.T) {
 		{name: "few server failures", rows: append([]string{"total", "serverFailures", "9", "0"}, sameLoad...), verdict: "ok"},
 		{name: "error traces above the total factor", rows: append([]string{"total", "errorTraces", "21", "10"}, sameLoad...), verdict: "unusual", totals: 1},
 		{name: "no requests in the baseline", rows: []string{"total", "requests", "50", "0", "problem", "A", "9", "0"}, verdict: "no-data"},
-		{name: "no requests in a window of ten minutes", minutes: 10, rows: []string{"total", "requests", "0", "1000"}, verdict: "no-data"},
-		{name: "no requests in a shorter window", minutes: 9.9, rows: []string{"total", "requests", "0", "1000"}, verdict: "ok"},
+		{name: "no requests ten minutes after the deploy", minutes: 10, rows: []string{"total", "requests", "0", "1000"}, verdict: "no-data"},
+		{name: "no requests sooner after the deploy", minutes: 9.9, rows: []string{"total", "requests", "0", "1000"}, verdict: "ok"},
 	} {
 		if c.minutes == 0 {
 			c.minutes = 120
@@ -254,6 +254,14 @@ func TestReleaseWatchRunsEachTickOnceAndCollapsesMissedTicks(t *testing.T) {
 	wantRelease(t, out, code, 0, "tick 4 of 4 (60 minutes)\n", "verdict: ok\n")
 	out, code = rel(root, "watch", "core")
 	wantRelease(t, out, code, 0, "all 4 ticks are done\n", "verdict: complete\n", "dashboard: https://grafana-apy-prod.westeurope.cloudapp.azure.com/dashboards/f/TeEq3vXWz/?orgId=1\n")
+}
+
+func TestReleaseWatchFirstTickIsNoDataWhenNothingIsServedSinceTheDeploy(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = `[{"part": "total", "id": "requests", "window": "0", "baseline": "640227"}]`
+	f.at("2026-12-18T09:19:05Z")
+	out, code := rel(root, "watch", "core")
+	wantRelease(t, out, code, 1, "tick 1 of 4 (10 minutes)\n", "telemetry: NO-DATA - 0 requests in the window, 640,227 in the baseline\n", "verdict: no-data\n")
 }
 
 func TestReleaseWatchWaitSleepsUntilTheTickIsDueButNeverLongerThanTheLimit(t *testing.T) {

@@ -159,6 +159,7 @@ How it judges:
 - In a watch tick, tests on production that are red, mixed or uncounted make the tick `unusual`. Pending or missing tests are shown and do not change the verdict.
 - Telemetry waits for the profile's soak time (`pending`). A pinned version that a later run replaced before that is judged on its closed window, and the line says `short soak: <n> min`; no requests in a closed window is `no-data`.
 - Telemetry is compared per request, so a quiet night and a burst after a deploy do not distort it. `unusual` means a problem that was not there before, a problem that grew past the profile's factor, or more server failures or error traces than expected.
+- `no-data` means the baseline has no requests, or no request was served although the deploy is ten minutes old. The first watch tick can already say it.
 - An alert counts when its rule did not fire in the baseline days, or when the profile says its monitor service always counts.
 
 Two gates:

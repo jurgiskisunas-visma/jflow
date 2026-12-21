@@ -138,7 +138,7 @@ func share(part, whole float64) float64 {
 }
 
 // judgeTelemetry compares the window with the baseline per request, so an idle night and a burst after a deploy do not count.
-func judgeTelemetry(rows []teleRow, th thresholds, windowMinutes float64) (teleJudgement, error) {
+func judgeTelemetry(rows []teleRow, th thresholds, minutesSinceDeploy float64) (teleJudgement, error) {
 	parts, err := parseCounts(rows)
 	if err != nil {
 		return teleJudgement{}, err
@@ -149,7 +149,7 @@ func judgeTelemetry(rows []teleRow, th thresholds, windowMinutes float64) (teleJ
 		return j, errors.New("the query result has no total named requests")
 	}
 	j.requests = requests
-	if requests.baseline == 0 || (requests.window == 0 && windowMinutes >= noDataAfterMin) {
+	if requests.baseline == 0 || (requests.window == 0 && minutesSinceDeploy >= noDataAfterMin) {
 		j.verdict = "no-data"
 		return j, nil
 	}
@@ -266,12 +266,13 @@ func (r *release) measure(env, dir, prefix string, w teleWindow) (measurement, e
 		if err := azQuery(file, text, &rows, "monitor", "log-analytics", "query", "--workspace", q.Workspace[env], "--analytics-query", "@"+file, "-o", "json"); err != nil {
 			return m, err
 		}
-		minutes := w.minutes()
+		// An open window ends ingestLagMin before now, so the first tick is younger than the minutes it runs at.
+		sinceDeploy := w.minutes() + r.cfg.Telemetry.IngestLagMin
 		if w.closed {
-			// A closed window is complete: the allowance for ingestion lag in a young window does not apply.
-			minutes = math.Max(minutes, noDataAfterMin)
+			// A closed window is complete: the allowance for a young window does not apply.
+			sinceDeploy = noDataAfterMin
 		}
-		j, err := judgeTelemetry(rows, r.cfg.Telemetry.Thresholds, minutes)
+		j, err := judgeTelemetry(rows, r.cfg.Telemetry.Thresholds, sinceDeploy)
 		if err != nil {
 			return m, err
 		}
