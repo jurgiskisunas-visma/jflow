@@ -1,0 +1,31 @@
+// ATO log watch, backend workspace, severity 3 traces. Adapted from ato-workflow:appinsights queries/error-traces.kql: change both together.
+// One row per signature and day, plus a *total row per day. No double quotes and no percent sign: az.cmd eats them.
+// Every number is masked, not only long ones: a duration in the text would make one signature per event.
+let events = AppTraces
+| where TimeGenerated >= datetime({from})
+| where SeverityLevel == 3
+| where AppRoleName matches regex @'(?i)advisor|core|recon|tna|tax|admintool|publicapi'
+| extend CompanyId = tostring(Properties.CompanyId)
+| extend role = tolower(AppRoleName)
+| extend service = case(
+    role contains 'recon', 'Recon',
+    role contains 'tna', 'TNA',
+    role contains 'admintool', 'AdminTool',
+    role contains 'tax', 'Taxation',
+    'Core')
+| extend template = substring(replace_regex(
+    replace_regex(Message, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
+    @'\d+', '{n}'), 0, 300)
+| extend sig = strcat('tr|', service, '|', template)
+| extend day = startofday(TimeGenerated);
+union
+  (events
+  | summarize
+      count     = sum(ItemCount),
+      affected  = dcountif(CompanyId, isnotempty(CompanyId)),
+      title     = any(substring(template, 0, 120)),
+      sample    = any(Message),
+      role      = any(AppRoleName),
+      operation = any(OperationName)
+    by sig, service, day),
+  (events | summarize count = sum(ItemCount) by day | extend sig = '*total')

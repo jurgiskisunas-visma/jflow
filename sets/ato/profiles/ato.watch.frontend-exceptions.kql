@@ -1,0 +1,57 @@
+// ATO log watch, frontend workspace (browser rows have no AppRoleName). Adapted from ato-workflow:appinsights
+// queries/exceptions-frontend.kql, same attribution ladder (its header says why the route comes last): change both together.
+// One row per signature and day, plus a *total row per day. No double quotes and no percent sign: az.cmd eats them.
+// The signature is the message, never a frame: minified frames change with every build.
+let events = AppExceptions
+| where TimeGenerated >= datetime({from})
+| extend CompanyId = tostring(Properties.companyId)
+| extend RouteState = tolower(tostring(Properties.routestate))
+| extend Msg = tolower(OuterMessage)
+| extend TopFrame = tolower(tostring(todynamic(Details)[0].parsedStack[0].fileName))
+| extend IsLoadFailure =
+    Msg has 'loading chunk' or Msg has 'dynamically imported module'
+    or Msg has 'error loading' or Msg has 'chunk load'
+| extend AssetHost = case(
+    Msg has 'vismarecon'     or Msg has 'recon-ng'    or Msg has 'from recon', 'Recon',
+    Msg has 'vismataxation'  or Msg has 'taxation-ng',                         'Taxation',
+    Msg has 'vismatna'       or Msg has 'tna-ng'      or Msg has 'from tna',   'TNA',
+    Msg has 'vismaadvisorytools',                                             'Core',
+    '')
+| extend FrameApp = case(
+    TopFrame has 'vismarecon'    or TopFrame has 'recon-ng',    'Recon',
+    TopFrame has 'vismataxation' or TopFrame has 'taxation-ng', 'Taxation',
+    TopFrame has 'vismatna'      or TopFrame has 'tna-ng',      'TNA',
+    TopFrame has 'vismaadvisorytools',                          'Core',
+    '')
+| extend RouteApp = case(
+    RouteState has 'angularrecon', 'Recon',
+    RouteState has 'taxation',     'Taxation',
+    RouteState has 'angulartna',   'TNA',
+    RouteState != '',              'Core',
+    '')
+| extend service = case(
+    IsLoadFailure and AssetHost != '', AssetHost,
+    FrameApp  != '', FrameApp,
+    AssetHost != '', AssetHost,
+    RouteApp  != '', RouteApp,
+    'Unknown')
+| extend message = substring(replace_regex(
+    replace_regex(OuterMessage, @'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', '{guid}'),
+    @'\d{4,}', '{n}'), 0, 300)
+| extend sig = strcat('fe|', service, '|', message)
+| extend day = startofday(TimeGenerated);
+union
+  (events
+  | summarize
+      count     = sum(ItemCount),
+      affected  = dcountif(UserId, isnotempty(UserId)),
+      companies = dcountif(CompanyId, isnotempty(CompanyId)),
+      title     = any(substring(message, 0, 120)),
+      sample    = any(OuterMessage),
+      type      = any(ExceptionType),
+      problemId = any(ProblemId),
+      route     = any(RouteState),
+      topFrame  = any(TopFrame),
+      stack     = any(tostring(Details))
+    by sig, service, day),
+  (events | summarize count = sum(ItemCount) by day | extend sig = '*total')
