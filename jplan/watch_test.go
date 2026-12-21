@@ -469,6 +469,22 @@ func TestWatchVerdictHidesUntilItsDateThenShowsOnlyWhenRecurring(t *testing.T) {
 	}
 }
 
+func TestWatchBareVerdictLastsTheProfilesWatchDays(t *testing.T) {
+	w := newWatchFixture(t)
+	id := watchID("a", "x")
+	w.output["a"] = rows(cell("x", 0, 1, 1))
+	w.scan()
+	w.set("watch", id)
+	if p := w.pattern(id); !strings.Contains(p, `"verdict":"watch","until":"`+dayAt(14)+`"`) {
+		t.Fatalf("no watchDays in the profile: 14 days: %s", p)
+	}
+	w.profile("p", map[string]any{"watchDays": 5, "sources": []any{map[string]any{"name": "a", "run": "a"}}})
+	w.set("watch", id)
+	if p := w.pattern(id); !strings.Contains(p, `"verdict":"watch","until":"`+dayAt(5)+`"`) {
+		t.Fatalf("the profile's watchDays: %s", p)
+	}
+}
+
 func TestWatchRecurringNeedsMinDaysWithinTheWindow(t *testing.T) {
 	for _, c := range []struct {
 		name  string
