@@ -343,13 +343,10 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 	return m, nil
 }
 
-// windowEnd closes the window at the start of the next run on the candidate environment that is running or deployed after it:
+// windowEnd closes the window at the start of the next run on the same environment that is running or deployed after it:
 // from then on another version answers. A run that failed in its deploy job or deployed nothing leaves the version in place.
 func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
 	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
-	if dep.run.env != r.cfg.Envs.Candidate {
-		return end, false, nil
-	}
 	t0 := dep.t0.Format(time.RFC3339)
 	for i := len(dr.runs) - 1; i >= 0; i-- {
 		run := dr.runs[i]
@@ -458,31 +455,57 @@ func (r *release) tickDone(dep *deployState, tick int) bool {
 	return fileLine(file, r.watchHead(dep)+", tick ") != ""
 }
 
-func (r *release) stepWatch(pin string, wait bool) (int, error) {
-	dr, err := r.cdRuns()
-	if err != nil {
-		return 0, err
+type watched struct {
+	dr              deployRuns
+	dep, replacedBy *deployState
+}
+
+// watchedDeploy reads the deploy to watch as it stands now, and the deploy that has replaced it on the target since.
+func (r *release) watchedDeploy(pin string) (watched, error) {
+	var w watched
+	var err error
+	if w.dr, err = r.cdRuns(); err != nil {
+		return w, err
 	}
 	env := r.cfg.Envs.Target
-	dep, err := r.newestDeploy(dr, env, pin)
+	if w.dep, err = r.newestDeploy(w.dr, env, pin); err != nil {
+		return w, err
+	}
+	if w.dep == nil {
+		return w, noDeploy(env, pin)
+	}
+	current, err := r.newestDeploy(w.dr, env, "")
+	if err == nil && current.t0.After(w.dep.t0) {
+		w.replacedBy = current
+	}
+	return w, err
+}
+
+func (r *release) stepWatch(pin string, wait bool) (int, error) {
+	w, err := r.watchedDeploy(pin)
 	if err != nil {
 		return 0, err
 	}
-	if dep == nil {
-		return 0, noDeploy(env, pin)
-	}
-	tick, nextDue := r.tickDue(dep)
-	if tick == 0 && wait && !nextDue.IsZero() {
+	tick, nextDue := r.tickDue(w.dep)
+	if tick == 0 && wait && !nextDue.IsZero() && w.replacedBy == nil {
 		// One call stays below the 30 minutes a background command gets.
 		sleep(min(nextDue.Sub(r.clock()), maxWait))
-		tick, nextDue = r.tickDue(dep)
+		// Another deploy can have replaced this one during the sleep.
+		if w, err = r.watchedDeploy(pin); err != nil {
+			return 0, err
+		}
+		tick, nextDue = r.tickDue(w.dep)
 	}
 	ticks := len(r.cfg.Watch.TicksMin)
-	head := r.watchHead(dep)
+	head := r.watchHead(w.dep)
 	again := r.cmd("watch", "wait", pinArg(pin))
 	switch {
+	case w.replacedBy != nil:
+		by := w.replacedBy
+		return r.finish(stepResult{subject: []string{head, fmt.Sprintf("replaced on %s by %s since %s (run %d)", by.run.env, by.run.version, hm(by.t0), by.run.DatabaseID)}, verdict: "complete",
+			next: "the watch of " + w.dep.run.version + " is over; " + r.cmd("watch", "wait", pinArg(by.run.version))})
 	case tick > 0:
-		return r.runTick(dr, dep, tick, head, again)
+		return r.runTick(w.dr, w.dep, tick, head, again)
 	case nextDue.IsZero():
 		return r.finish(stepResult{subject: []string{head, fmt.Sprintf("all %d ticks are done", ticks)}, verdict: "complete", extra: r.dashboard(),
 			next: "the watch is over; " + r.cmd("status") + " lists the ticks"})

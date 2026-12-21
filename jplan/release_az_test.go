@@ -293,6 +293,52 @@ func TestReleaseWatchOfASecondDeployOfTheSameVersionRunsItsOwnTicks(t *testing.T
 	wantRelease(t, out, code, 0, "all 4 ticks are done\n", "verdict: complete\n")
 }
 
+func TestReleaseWatchOfAPinnedVersionEndsWhenAnotherDeployReplacedIt(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	version := "20261217.144153"
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000003, DisplayTitle: "CD ATO Core Container #363 - prod 20261217.102949", Status: "completed", Conclusion: "success",
+		CreatedAt: "2026-12-18T09:18:00Z", UpdatedAt: "2026-12-18T09:27:00Z"}, "")
+	f.jobs["50800000003"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-18T09:25:00Z"}}
+
+	f.at("2026-12-18T09:22:00Z")
+	out, code := rel(root, "watch", "core", "version="+version)
+	wantRelease(t, out, code, 0, "(run 50261832263), tick 1 of 4 (10 minutes)\n")
+	if query := rendered(t, root, version, "watch-1-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-18T09:18:00Z);") {
+		t.Fatalf("the window ends where the next run on the target started:\n%s", query)
+	}
+
+	f.at("2026-12-18T09:40:00Z")
+	before := f.called("az ")
+	out, code = rel(root, "watch", "core", "version="+version)
+	wantRelease(t, out, code, 0, "watch: ato/core 20261217.144153 on prod since 2026-12-18 09:09Z (run 50261832263)\n", "replaced on prod by 20261217.102949 since 2026-12-18 09:25Z (run 50800000003)\n",
+		"verdict: complete\n", "next: the watch of 20261217.144153 is over; jplan release watch ato core wait version=20261217.102949\n")
+	if f.called("az ") != before || exists(releaseFile(root, "core", version, "watch-3.md")) {
+		t.Fatalf("no tick judges another version's traffic under this name: %v", f.calls)
+	}
+
+	out, code = rel(root, "watch", "core")
+	wantRelease(t, out, code, 0, "watch: ato/core 20261217.102949 on prod since 2026-12-18 09:25Z (run 50800000003), tick 1 of 4 (10 minutes)\n")
+}
+
+func TestReleaseWatchWaitSeesADeployThatReplacedTheWatchedOneDuringTheSleep(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	f.at("2026-12-18T09:21:00Z")
+	rel(root, "watch", "core", "version=20261217.144153")
+	ticked := f.called("az ")
+	f.onSleep = func() {
+		f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000003, DisplayTitle: "CD ATO Core Container #363 - prod 20261217.102949", Status: "completed", Conclusion: "success",
+			CreatedAt: "2026-12-18T09:22:00Z", UpdatedAt: "2026-12-18T09:28:00Z"}, "")
+		f.jobs["50800000003"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-18T09:27:00Z"}}
+	}
+	out, code := rel(root, "watch", "core", "wait", "version=20261217.144153")
+	wantRelease(t, out, code, 0, "replaced on prod by 20261217.102949 since 2026-12-18 09:27Z (run 50800000003)\n", "verdict: complete\n")
+	if len(f.slept) != 1 || f.slept[0] != 8*time.Minute+5*time.Second || f.called("az ") != ticked {
+		t.Fatalf("slept %v, calls %v", f.slept, f.calls)
+	}
+}
+
 func TestReleaseWatchFirstTickIsNoDataWhenNothingIsServedSinceTheDeploy(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.telemetry = `[{"part": "total", "id": "requests", "window": "0", "baseline": "640227"}]`
