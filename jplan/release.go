@@ -483,23 +483,37 @@ func acceptance(dir, fingerprint string) string {
 	return found
 }
 
-func (r *release) stepStatus() (int, error) {
-	files, _ := filepath.Glob(filepath.Join(r.root, "_release", r.project, r.app, "*", "*.md"))
+func newestFile(files []string) string {
 	var newest string
-	var newestTime time.Time
+	var written time.Time
 	for _, f := range files {
-		if info, err := os.Stat(f); err == nil && info.ModTime().After(newestTime) {
-			newest, newestTime = f, info.ModTime()
+		if info, err := os.Stat(f); err == nil && info.ModTime().After(written) {
+			newest, written = f, info.ModTime()
 		}
 	}
+	return newest
+}
+
+// tickDeploy returns the deploy a tick file names in its first line.
+func tickDeploy(file string) string {
+	deploy, _, _ := strings.Cut(fileLine(file, "watch: "), ", tick ")
+	return deploy
+}
+
+func (r *release) stepStatus() (int, error) {
+	files, _ := filepath.Glob(filepath.Join(r.root, "_release", r.project, r.app, "*", "*.md"))
+	newest := newestFile(files)
 	if newest == "" {
 		fmt.Fprintf(r.out, "status: %s/%s has no release folder yet\nnext: %s\n", r.project, r.app, r.cmd("candidate"))
 		return 0, nil
 	}
 	folder := filepath.Dir(newest)
 	fmt.Fprintf(r.out, "status: %s/%s %s (%s)\n", r.project, r.app, filepath.Base(folder), folder)
+	ticks, _ := filepath.Glob(filepath.Join(folder, "watch-[0-9]*.md"))
+	watched := tickDeploy(newestFile(ticks))
 	for _, f := range files {
-		if filepath.Dir(f) == folder {
+		// The version folder also keeps the ticks of an earlier deploy of that version: only those of the deploy watched last are listed.
+		if filepath.Dir(f) == folder && !(contains(ticks, f) && tickDeploy(f) != watched) {
 			fmt.Fprintln(r.out, clip("  "+filepath.Base(f)+": "+noneIfEmpty(fileLine(f, "verdict: ")), maxLine))
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -283,6 +284,13 @@ func TestReleaseWatchOfASecondDeployOfTheSameVersionRunsItsOwnTicks(t *testing.T
 	before := f.called("az monitor")
 	out, code := rel(root, watch...)
 	wantRelease(t, out, code, 0, "watch: ato/tna 20261214.084939 on prod since 2026-12-14 11:18Z (run 49272739387), tick 1 of 4 (10 minutes)\n", "verdict: ok\n")
+	earlier := time.Now().Add(-time.Hour)
+	os.Chtimes(releaseFile(root, "tna", "20261214.084939", "watch-4.md"), earlier, earlier)
+	out, code = rel(root, "status", "tna")
+	wantRelease(t, out, code, 0, "  watch-1.md: ok\n", "next: jplan release watch ato tna wait version=20261214.084939\n")
+	if strings.Contains(out, "watch-4.md") {
+		t.Fatalf("status lists a tick of the first deploy under the second:\n%s", out)
+	}
 	f.at("2026-12-14T12:19:00Z")
 	out, code = rel(root, watch...)
 	wantRelease(t, out, code, 0, "(run 49272739387), tick 4 of 4 (60 minutes)\n", "verdict: ok\n")
