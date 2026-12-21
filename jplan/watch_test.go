@@ -681,6 +681,31 @@ func TestWatchSpikeThatGrowsOnTheDayOfItsVerdictIsRaisedAgain(t *testing.T) {
 	}
 }
 
+func TestWatchVerdictRecordedTheDayAfterTheScanAcknowledgesOnlyWhatTheScanStored(t *testing.T) {
+	w := newWatchFixture(t)
+	id := watchID("a", "x")
+	w.at(-5)
+	w.output["a"] = rows(cell("x", -9, 4, 1), cell("x", -8, 4, 1))
+	w.scan()
+	w.set("ticket=TAC-7", id)
+
+	w.at(0)
+	w.output["a"] = rows(cell("x", 0, 25, 1))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 |") {
+		t.Fatalf("the spike is a row on its day:\n%s", out)
+	}
+
+	w.at(1)
+	w.set("ticket=TAC-7", id)
+	if p := w.pattern(id); !strings.Contains(p, `"judged":"`+dayAt(0)+`","judgedCount":25`) {
+		t.Fatalf("the verdict keeps the newest stored day and its count, not the day it was recorded on: %s", p)
+	}
+	w.output["a"] = rows(cell("x", 0, 5000, 300))
+	if out := w.scan(); !strings.Contains(tableRow(out, id), "| spike, ticket TAC-7 | a | Core | 5000 | 300 |") {
+		t.Fatalf("the verdict saw 25 events of a day that ended with 5000:\n%s", out)
+	}
+}
+
 func TestWatchDropsOldCellsAndPatternsWithoutCellsButKeepsTicketsAndIgnores(t *testing.T) {
 	w := newWatchFixture(t)
 	w.at(-40)
@@ -696,6 +721,10 @@ func TestWatchDropsOldCellsAndPatternsWithoutCellsButKeepsTicketsAndIgnores(t *t
 	}
 	if p := w.pattern(watchID("a", "ticketed")); !strings.Contains(p, `"days":{},"verdict":"ticket","ticket":"TAC-3"`) {
 		t.Fatalf("a ticket outlives its cells: %q", p)
+	}
+	w.set("ticket=TAC-3", watchID("a", "ticketed"))
+	if p := w.pattern(watchID("a", "ticketed")); !strings.Contains(p, `"judged":"`+dayAt(0)+`"}`) {
+		t.Fatalf("a verdict on a pattern with no cells is dated today: %q", p)
 	}
 }
 
