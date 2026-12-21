@@ -22,7 +22,7 @@ const (
 var (
 	releaseNow  = time.Date(2026, 12, 21, 6, 50, 0, 0, time.UTC)
 	fakeRunList = regexp.MustCompile(`^gh run list -R (\S+) --workflow (.+?) --all(?: --created >=(\d{4}-\d\d-\d\d) --limit 1000| --limit 200) --json ` + runFields + `$`)
-	fakeRunView = regexp.MustCompile(`^gh run view (\d+) -R \S+ --(json jobs|log)$`)
+	fakeRunView = regexp.MustCompile(`^gh run view (\d+) -R \S+( --attempt \d+)? --(json jobs|log)$`)
 	fakeCompare = regexp.MustCompile(`^gh api repos/[^/ ]+/([^/ ]+)/compare/(\S+) --jq \{total_commits, behind_by, commits: \[\.commits\[\] \| \{sha, message: \.commit\.message\}\]\}$`)
 	fakeToken   = regexp.MustCompile(`^az account get-access-token --resource https://api\.loganalytics\.io -o none$`)
 	fakeLogs    = regexp.MustCompile(`^az monitor log-analytics query --workspace (\S+) --analytics-query @(.+\.kql) -o json$`)
@@ -109,12 +109,12 @@ func (f *releaseFake) exec(_ string, _ time.Duration, name string, args ...strin
 		return json.Marshal(rows)
 	}
 	if m := fakeRunView.FindStringSubmatch(line); m != nil {
-		if m[2] == "log" {
+		if m[3] == "log" {
 			return []byte(f.logs[m[1]]), nil
 		}
-		jobs, ok := f.jobs[m[1]]
+		jobs, ok := f.jobs[m[1]+m[2]]
 		if !ok {
-			f.t.Errorf("no jobs recorded for run %s", m[1])
+			f.t.Errorf("no jobs recorded for run %s", m[1]+m[2])
 		}
 		return json.Marshal(map[string]any{"jobs": jobs})
 	}
@@ -155,11 +155,14 @@ func (f *releaseFake) called(prefix string) int {
 	return n
 }
 
-// addRun lists a run that ran once: it started when it was created, and it was last updated then unless the run says later.
+// addRun lists a run that ran once: it started when it was created, and it was last updated then unless the run says later. A run that has not ended is in its first job.
 func (f *releaseFake) addRun(workflow string, run ghRun, log string) {
 	run.StartedAt = run.CreatedAt
 	if run.UpdatedAt == "" {
 		run.UpdatedAt = run.CreatedAt
+	}
+	if run.Status != "completed" {
+		f.jobs[fmt.Sprint(run.DatabaseID)] = []ghJob{{Name: "Step 1 - Determine Environment", Status: "in_progress"}}
 	}
 	f.runs[workflow] = append([]ghRun{run}, f.runs[workflow]...)
 	if log != "" {

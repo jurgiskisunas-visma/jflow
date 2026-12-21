@@ -77,9 +77,47 @@ func TestReleaseDeployIsJudgedByTheDeployJobNotByTheRunConclusion(t *testing.T) 
 			t.Errorf("run %d (%s %s): outcome %s, job %q, t0 %s, err %v", c.run, run.Status, run.Conclusion, st.outcome, st.job, t0, err)
 		}
 	}
-	if f.called("gh run view 50759266385") != 0 {
-		t.Fatal("a run that is not completed is not looked into")
+}
+
+func (f *releaseFake) edit(id int64, change func(run *ghRun)) {
+	f.t.Helper()
+	for _, runs := range f.runs {
+		for i := range runs {
+			if runs[i].DatabaseID == id {
+				change(&runs[i])
+				return
+			}
+		}
 	}
+	f.t.Fatalf("no run %d in the fixtures", id)
+}
+
+func TestReleaseProductionNowCountsTheDeployOfARunThatIsBeingRerun(t *testing.T) {
+	root, f := releaseFixture(t)
+	prodNow := "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n"
+	// A rerun of some jobs lists the others again as they ended.
+	f.edit(50261832263, func(run *ghRun) {
+		run.Status, run.Conclusion, run.Attempt, run.StartedAt, run.UpdatedAt = "in_progress", "", 2, "2026-12-21T06:45:00Z", "2026-12-21T06:45:10Z"
+	})
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, prodNow)
+	out, code = rel(root, "deploy", "core")
+	wantRelease(t, out, code, 2, "run 50261832263 is in_progress\n", "verdict: running\n")
+
+	// A rerun of every job lists only the new ones.
+	f.jobs["50261832263 --attempt 1"] = f.jobs["50261832263"]
+	f.jobs["50261832263"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "in_progress"}}
+	out, code = rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, prodNow)
+
+	f.jobs["50261832263"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T06:49:00Z"}}
+	out, code = rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, "prod now: 20261217.144153 since 2026-12-21 06:49Z (run 50261832263)\n")
+
+	f.jobs["50261832263 --attempt 1"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-18T09:09:05Z"}}
+	f.jobs["50261832263"] = []ghJob{}
+	out, code = rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, "prod now: 20261217.102949 since 2026-12-17 15:47Z (run 50040263611)\n")
 }
 
 func TestReleaseNewestDeployMergesTheWorkflowsAndSkipsRunsThatDidNotDeploy(t *testing.T) {
@@ -293,8 +331,11 @@ func TestReleaseDeployWaitPollsUntilTheRunEndsOrTheLimit(t *testing.T) {
 
 	out, code = rel(root, "deploy", "core", "wait")
 	wantRelease(t, out, code, 2, "poll 1: deploy: ato/core 20261218.150239 on prod, run 50800000001 is in_progress\n", "poll 25: ", "verdict: running\n")
-	if len(f.slept) != 25 || f.slept[0] != time.Minute || strings.Contains(out, "poll 26") || f.called("gh run view 50800000001") != 0 {
+	if len(f.slept) != 25 || f.slept[0] != time.Minute || strings.Contains(out, "poll 26") {
 		t.Fatalf("slept %v:\n%s", f.slept, out)
+	}
+	if listings, views := f.called("gh run list -R Visma-AO-Solutions-AdvisoryTools/core --workflow "+coreWorkflow+" "), f.called("gh run view 50800000001 "); views != listings {
+		t.Fatalf("the jobs of a run in progress are read once with every listing: %d listings, %d views", listings, views)
 	}
 
 	f.slept = nil

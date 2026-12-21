@@ -108,5 +108,9 @@
   ],
   "48742847977": [
     {"completedAt":"2026-12-11T08:21:09Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "50759266385": [
+    {"completedAt":"2026-12-21T08:21:46Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"0001-01-01T00:00:00Z","conclusion":"","name":"Step 2 - Determine Image Version","status":"in_progress"}
   ]
 }

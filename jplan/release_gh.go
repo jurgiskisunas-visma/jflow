@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	runFields   = "databaseId,displayTitle,status,conclusion,createdAt,startedAt,updatedAt"
+	runFields   = "databaseId,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,attempt"
 	runWindow   = 200
 	lookupLimit = 60 * time.Second
 	pollEvery   = time.Minute
@@ -25,12 +25,15 @@ type ghRun struct {
 	DatabaseID                                  int64
 	DisplayTitle, Status, Conclusion, CreatedAt string
 	StartedAt, UpdatedAt                        string
+	Attempt                                     int
 	workflow, env, version                      string
 }
 
+// attempt 0 is the newest one, whose jobs change with the run; an earlier attempt keeps its jobs.
 type jobsKey struct {
 	run     int64
 	updated string
+	attempt int
 }
 
 type ghJob struct{ Name, Status, Conclusion, CompletedAt string }
@@ -88,6 +91,10 @@ func (r *release) cdRuns() (deployRuns, error) {
 			if run.CreatedAt > until {
 				continue
 			}
+			if run.Status != "completed" {
+				// Its jobs can change while UpdatedAt stays: every listing reads them again.
+				delete(r.jobs, jobsKey{run: run.DatabaseID, updated: run.UpdatedAt})
+			}
 			m := r.title.FindStringSubmatch(run.DisplayTitle)
 			if m == nil || !safeName.MatchString(m[version]) {
 				if newest {
@@ -104,24 +111,47 @@ func (r *release) cdRuns() (deployRuns, error) {
 	return dr, nil
 }
 
+// jobsOf reads the jobs of the newest attempt of a run (attempt 0) or of an earlier one.
+func (r *release) jobsOf(run ghRun, attempt int) ([]ghJob, error) {
+	// A rerun gives the same run new jobs, so the jobs read before it are not reused.
+	key := jobsKey{run: run.DatabaseID, updated: run.UpdatedAt}
+	args := []string{"run", "view", strconv.FormatInt(run.DatabaseID, 10), "-R", r.repo()}
+	if attempt > 0 {
+		key = jobsKey{run: run.DatabaseID, attempt: attempt}
+		args = append(args, "--attempt", strconv.Itoa(attempt))
+	}
+	if jobs, seen := r.jobs[key]; seen {
+		return jobs, nil
+	}
+	var view struct{ Jobs []ghJob }
+	if err := r.gh(&view, append(args, "--json", "jobs")...); err != nil {
+		return nil, err
+	}
+	r.jobs[key] = view.Jobs
+	return view.Jobs, nil
+}
+
 // deployOf judges a run by its deploy job: a green run can skip it and a red run can have deployed.
 func (r *release) deployOf(run ghRun) (deployState, error) {
-	st := deployState{run: run, outcome: "running"}
-	if run.Status != "completed" {
-		return st, nil
+	st, err := r.deployIn(run, 0)
+	if err != nil || run.Status == "completed" || st.outcome == "deployed" {
+		return st, err
 	}
-	// A rerun gives the same run new jobs, so the jobs read before it are not reused.
-	key := jobsKey{run.DatabaseID, run.UpdatedAt}
-	jobs, seen := r.jobs[key]
-	if !seen {
-		var view struct{ Jobs []ghJob }
-		if err := r.gh(&view, "run", "view", strconv.FormatInt(run.DatabaseID, 10), "-R", r.repo(), "--json", "jobs"); err != nil {
+	// A rerun of every job lists only the new jobs: until its deploy job ends, the deploy of the attempt before stands.
+	if run.Attempt > 1 {
+		if st, err = r.deployIn(run, run.Attempt-1); err != nil || st.outcome == "deployed" {
 			return st, err
 		}
-		jobs = view.Jobs
-		r.jobs[key] = jobs
 	}
-	st.outcome = "no-deploy"
+	return deployState{run: run, outcome: "running"}, nil
+}
+
+func (r *release) deployIn(run ghRun, attempt int) (deployState, error) {
+	st := deployState{run: run, outcome: "no-deploy"}
+	jobs, err := r.jobsOf(run, attempt)
+	if err != nil {
+		return st, err
+	}
 	for _, j := range jobs {
 		name := plainText(j.Name, 80)
 		ran := j.Conclusion != "skipped" && j.Conclusion != ""
@@ -487,13 +517,14 @@ func (r *release) deployResult(dr deployRuns, st, current *deployState, pin stri
 	res.subject = append([]string{fmt.Sprintf("deploy: %s/%s %s on %s, run %d is %s", r.project, r.app, run.version, env, run.DatabaseID, state)}, dr.notes...)
 	res.detail = []string{fmt.Sprintf("run: https://github.com/%s/actions/runs/%d", r.repo(), run.DatabaseID), "workflow: " + run.workflow}
 	check := r.afterNoDeploy(current)
-	switch st.outcome {
-	case "running":
+	switch {
+	// A run that is being rerun has not ended, also when the deploy of an earlier attempt counts.
+	case run.Status != "completed":
 		res.verdict = "running"
-	case "failed":
+	case st.outcome == "failed":
 		res.verdict, res.code, res.next = "failed", 1, check
 		res.subject = append(res.subject, fmt.Sprintf("deploy job %s did not succeed; what runs on %s now is not known from here", st.job, env))
-	case "no-deploy":
+	case st.outcome == "no-deploy":
 		res.verdict, res.code, res.next = "no-deploy", 1, check
 		res.subject = append(res.subject, "no deploy job succeeded in this run: nothing was deployed")
 	default:
