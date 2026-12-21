@@ -236,7 +236,8 @@ func watchScan(root string, pos []string, kv map[string]string, out io.Writer) e
 	line := watchRunLine{At: now().UTC().Format(time.RFC3339), Task: taskKey(t), Preflight: true}
 	rows := map[string][]watchRow{}
 	for _, s := range cfg.Sources {
-		run, found := scanWatchSource(root, t, cfg, earlier, s)
+		from, gap := watchWindow(cfg, earlier, s.Name, utcDay(now()))
+		run, found := scanWatchSource(root, t, s, watchSourceRun{Name: s.Name, From: from.Format(dayLayout), Gap: gap})
 		line.Sources = append(line.Sources, run)
 		rows[s.Name] = found
 	}
@@ -244,7 +245,7 @@ func watchScan(root string, pos []string, kv map[string]string, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	text := renderWorklist(cfg, earlier, line, patterns, filepath.Join(dir, "patterns.jsonl"))
+	text := worklistHead(cfg, earlier, line) + "ids and signatures: " + filepath.Join(dir, "patterns.jsonl") + "\n\n" + worklistBody(cfg, line, patterns)
 	if err := os.WriteFile(filepath.Join(t.dir, "worklist.md"), []byte(text), 0o644); err != nil {
 		return err
 	}
@@ -347,15 +348,13 @@ func watchWindow(cfg watchConfig, runs []watchRunLine, source string, today time
 	return from, gap
 }
 
-func scanWatchSource(root string, t task, cfg watchConfig, earlier []watchRunLine, s watchSource) (watchSourceRun, []watchRow) {
-	from, gap := watchWindow(cfg, earlier, s.Name, utcDay(now()))
-	run := watchSourceRun{Name: s.Name, From: from.Format(dayLayout), Gap: gap}
+func scanWatchSource(root string, t task, s watchSource, run watchSourceRun) (watchSourceRun, []watchRow) {
 	scratch := filepath.Join(t.dir, "scratch")
 	// A new name each run: a source that writes nothing must not pass on an older run's file.
 	name := firstFree(s.Name+"-"+now().UTC().Format("20060102T150405Z"), func(name string) bool {
 		return pathExists(filepath.Join(scratch, name+".json"))
 	}) + ".json"
-	script := strings.NewReplacer("{from}", from.Format(time.RFC3339), "{out}", filepath.Join(scratch, name), "{profiles}", filepath.Join(root, "_profiles")).Replace(s.Run)
+	script := strings.NewReplacer("{from}", run.From+"T00:00:00Z", "{out}", filepath.Join(scratch, name), "{profiles}", filepath.Join(root, "_profiles")).Replace(s.Run)
 	output, code := watchRun(t.dir, watchTimeout, script)
 	if code != 0 {
 		run.Error = fmt.Sprintf("exit %d: %s", code, watchFailure(output))
@@ -582,9 +581,9 @@ func (p *watchPattern) verdictLabel() string {
 	return p.Verdict
 }
 
-func watchFlags(cfg watchConfig, p *watchPattern, since string, today time.Time, days int) []string {
+func (p *watchPattern) flags(cfg watchConfig, since string, today time.Time) []string {
 	var flags []string
-	recurring := days >= cfg.Classes.Improve.MinDays
+	recurring := p.daysWithEvents(today, cfg.Classes.Improve.WithinDays) >= cfg.Classes.Improve.MinDays
 	switch {
 	case p.Verdict == "":
 		flags = append(flags, "new")
@@ -616,7 +615,7 @@ func worklistRows(cfg watchConfig, patterns map[string]*watchPattern, from map[s
 				row.affected = max(row.affected, cell.Affected)
 			}
 		}
-		row.flags = watchFlags(cfg, p, since, today, row.days)
+		row.flags = p.flags(cfg, since, today)
 		switch {
 		case len(row.flags) > 0:
 			rows = append(rows, row)
@@ -699,17 +698,23 @@ func sourceLine(run watchSourceRun, affected string) string {
 	return line + ", " + run.Out
 }
 
-func renderWorklist(cfg watchConfig, earlier []watchRunLine, line watchRunLine, patterns map[string]*watchPattern, patternFile string) string {
+func worklistHead(cfg watchConfig, earlier []watchRunLine, line watchRunLine) string {
 	today := utcDay(now())
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n", coverageLine(line, today.Format(dayLayout)), lastOKLine(cfg, earlier, today))
-	from := map[string]string{}
 	for i, run := range line.Sources {
-		from[run.Name] = run.From
 		b.WriteString(sourceLine(run, cfg.Sources[i].Affected) + "\n")
 	}
-	fmt.Fprintf(&b, "ids and signatures: %s\n\n", patternFile)
-	rows, known := worklistRows(cfg, patterns, from, today)
+	return b.String()
+}
+
+func worklistBody(cfg watchConfig, line watchRunLine, patterns map[string]*watchPattern) string {
+	from := map[string]string{}
+	for _, run := range line.Sources {
+		from[run.Name] = run.From
+	}
+	var b strings.Builder
+	rows, known := worklistRows(cfg, patterns, from, utcDay(now()))
 	if len(rows) == 0 {
 		b.WriteString("no rows\n")
 	} else {
