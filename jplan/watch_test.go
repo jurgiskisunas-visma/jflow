@@ -168,6 +168,35 @@ func TestWatchRunStringsOfTheShippedProfilesQuoteTheirPathPlaceholders(t *testin
 	}
 }
 
+func TestWatchBackendSignatureDropsTheCompilerNamesThatMoveBetweenBuilds(t *testing.T) {
+	// Kusto and Go share the RE2 syntax, so the shipped rewrites run here as they are.
+	kql := readFile(t, "../sets/ato/profiles/ato.watch.backend-exceptions.kql")
+	rewrites := regexp.MustCompile(`@'([^']+)', @?'([^']*)'\)`).FindAllStringSubmatch(kql, -1)
+	if len(rewrites) == 0 {
+		t.Fatal("no replace_regex rule found in the query")
+	}
+	for problemID, want := range map[string]string{
+		"E at Foo.Bar+<FetchTokenAsync>d__26.MoveNext":                    "E at Foo.Bar.FetchTokenAsync",
+		"E at Foo.Bar+<>c__DisplayClass12_0+<<Handle>b__0>d.MoveNext":     "E at Foo.Bar.Handle",
+		"E at Foo.Bar+<>c__DisplayClass13_0+<<Handle>b__0>d.MoveNext":     "E at Foo.Bar.Handle",
+		"E at Foo.Bar+<>c__DisplayClass5_1.<ConfigureOAuth>b__12":         "E at Foo.Bar.ConfigureOAuth",
+		"E at Foo.Bar+<>c.<GetFinancialYears>b__23_5":                     "E at Foo.Bar.GetFinancialYears",
+		"E at Foo.Bar+<>c+<<Handle>b__23_5>d.MoveNext":                    "E at Foo.Bar.Handle",
+		"E at Foo.Bar+<>c.<.ctor>b__0_0":                                  "E at Foo.Bar..ctor",
+		"E at Foo.Bar.Get(System.String id)":                              "E at Foo.Bar.Get",
+		"E at Foo.Bar.Load 3f2504e0-4f89-11d3-9a0c-0305e82c3301 of 12345": "E at Foo.Bar.Load {guid} of {n}",
+		"E at Foo.IValueTaskSource<System.Int32>.GetResult":               "E at Foo.IValueTaskSource<System.Int32>.GetResult",
+	} {
+		got := problemID
+		for _, r := range rewrites {
+			got = regexp.MustCompile(r[1]).ReplaceAllString(got, strings.ReplaceAll(r[2], `\1`, "${1}"))
+		}
+		if got != want {
+			t.Errorf("%s\n got %s\nwant %s", problemID, got, want)
+		}
+	}
+}
+
 func TestWatchWindowStartsAtTheLastOkDayMinusTheOverlap(t *testing.T) {
 	for _, c := range []struct {
 		name      string
