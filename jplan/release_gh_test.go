@@ -125,7 +125,9 @@ func TestReleaseProductionNowKeepsTheDeployOfAnEarlierAttemptAfterARerunThatDepl
 	prodNow := "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n"
 	f.rerunAll(50261832263, "2026-12-21T06:45:00Z")
 	f.jobs["50261832263"] = []ghJob{{Name: "Step 1 - Determine Environment", Status: "completed", Conclusion: "cancelled"}}
-	f.edit(50261832263, func(run *ghRun) { run.Status, run.Conclusion, run.UpdatedAt = "completed", "cancelled", "2026-12-21T06:46:00Z" })
+	f.edit(50261832263, func(run *ghRun) {
+		run.Status, run.Conclusion, run.UpdatedAt = "completed", "cancelled", "2026-12-21T06:46:00Z"
+	})
 	out, code := rel(root, "tests", "core")
 	wantRelease(t, out, code, 0, prodNow)
 	out, code = rel(root, "rollback", "core")

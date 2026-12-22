@@ -214,7 +214,9 @@ func TestReleaseTelemetryWindowEndsWhereTheRerunOfAnOlderCandidateRunStarted(t *
 func TestReleaseTelemetryWindowEndsAtTheNextDeployAfterThatRunWasRerunInPart(t *testing.T) {
 	root, f := releaseFixture(t)
 	version := "20261217.102949"
-	f.edit(50328524595, func(run *ghRun) { run.Attempt, run.StartedAt, run.UpdatedAt = 2, "2026-12-20T10:00:00Z", "2026-12-20T10:01:00Z" })
+	f.edit(50328524595, func(run *ghRun) {
+		run.Attempt, run.StartedAt, run.UpdatedAt = 2, "2026-12-20T10:00:00Z", "2026-12-20T10:01:00Z"
+	})
 	rel(root, "telemetry", "core", "version="+version)
 	if query := rendered(t, root, version, "telemetry-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-18T15:43:17Z);") {
 		t.Fatalf("a rerun of some jobs does not move the end of the window past the deploy that run made:\n%s", query)
