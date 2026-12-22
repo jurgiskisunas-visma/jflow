@@ -14,7 +14,7 @@ import (
 var (
 	tiers            = []string{"light", "standard", "full"}
 	configExts       = []string{".json", ".yml", ".yaml", ".bicep", ".config", ".xml", ".tf", ".ini", ".env.example"}
-	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens"}
+	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens", "sceptic": "sceptic brief"}
 	classLine        = regexp.MustCompile(`(?i)Class:\W*(simple|normal|hard)\b`)
 	floorLine        = regexp.MustCompile(`(?mi)^\W*Review floor:\W*(light|standard|full)\b`)
 )
@@ -79,9 +79,9 @@ func effortFor(tier string, max bool) string {
 }
 
 func rolesFor(tier string, p profile, security bool) []string {
-	roles := []string{"code", "lens"}
+	roles := []string{"code", "sceptic", "lens"}
 	if tier != "light" {
-		roles = []string{"code", "testCoverage", "featureFlag", "lean", "lens"}
+		roles = []string{"code", "sceptic", "testCoverage", "featureFlag", "lean", "lens"}
 	}
 	if tier == "full" {
 		for _, role := range sortedKeys(p.Reviewers) {
@@ -103,8 +103,10 @@ func agentFor(p profile, role string) string {
 	if a := defaultReviewers[role]; a != "" {
 		return a
 	}
-	return "(none in profile)"
+	return noAgent
 }
+
+const noAgent = "(none in profile)"
 
 func computeTier(t task, wt string, p profile) (tierResult, error) {
 	base, err := baseRef(wt)
@@ -115,6 +117,21 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	if err != nil {
 		return tierResult{}, err
 	}
+	class, floor := planClass(t.dir)
+	classText := "no plan class"
+	if class != "" {
+		classText = "plan class " + class
+	}
+	r := classify(numstat, class, floor, classText, p)
+	// A role no agent can run has no report, and a review round without it is never clean: name it instead.
+	if idle := without(r.roles, staffed(p, r.roles)...); len(idle) > 0 {
+		r.roles = staffed(p, r.roles)
+		r.reasons = append(r.reasons, "no agent in the profile for "+strings.Join(idle, ", ")+": skipped")
+	}
+	return r, nil
+}
+
+func classify(numstat, class, floor, classText string, p profile) tierResult {
 	total, nonTest := 0, 0
 	var codeHits, configHits []string
 	for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
@@ -139,11 +156,6 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 			}
 		}
 	}
-	class, floor := planClass(t.dir)
-	classText := "no plan class"
-	if class != "" {
-		classText = "plan class " + class
-	}
 	r := tierResult{tier: "standard", reasons: []string{fmt.Sprintf("%d non-test lines changed, %d in total", nonTest, total), classText}}
 	for _, h := range codeHits {
 		r.reasons = append(r.reasons, "sensitive path in code: "+h)
@@ -167,7 +179,7 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	}
 	r.effort = effortFor(r.tier, class == "hard" || len(codeHits) > 0)
 	r.roles = rolesFor(r.tier, p, security)
-	return r, nil
+	return r
 }
 
 func cmdTier(root string, pos []string, out io.Writer) error {
@@ -218,7 +230,7 @@ func setTier(root string, t task, kv map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.m["reviewers"] = rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security"))
+	t.m["reviewers"] = staffed(p, rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security")))
 	t.m["reviewEffort"] = effortFor(v, t.s("reviewEffort") == "max")
 	return nil
 }

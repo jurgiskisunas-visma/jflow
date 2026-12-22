@@ -10,7 +10,9 @@ export const meta = {
   ],
 }
 
-const SKILL_REVIEWERS = new Set(['code-review', 'security-review', 'ponytail:ponytail-review', 'j-peer-review lens'])
+const SKILL_REVIEWERS = new Set(['code-review', 'security-review', 'ponytail:ponytail-review', 'j-peer-review lens', 'sceptic brief'])
+const SCEPTIC_BRIEF = 'Review as a sceptic: how does this change fail in production? Hostile or unusual input, races and ordering, partial failure and retries, a dependency that is slow or gone, what an operator sees when it breaks. Report only failures you can show on the lines.'
+const HOSTILE_INPUT = 'Every value interpolated into a shell command, SQL, a URL, a regex or a path: try it with an apostrophe, a double quote, a space, &, %, $ and non-ASCII text. A value that breaks the string is a finding.'
 const MAX_ROUNDS = 3
 
 const TIER = {
@@ -95,7 +97,9 @@ log(`tier ${tier.tier}, effort ${tier.effort}, ${tier.roles.length} reviewers, $
 
 const reviewerPrompt = (r, round, scope, dismissed) => {
   const how = SKILL_REVIEWERS.has(r.agent)
-    ? r.agent === 'j-peer-review lens'
+    ? r.agent === 'sceptic brief'
+      ? SCEPTIC_BRIEF
+      : r.agent === 'j-peer-review lens'
       ? 'Review with the lens of the j-peer-review skill: read its lens.md next to its SKILL.md and apply it.'
       : r.agent === 'code-review'
         ? `Invoke the code-review skill at effort ${tier.effort} on this branch, without --comment and without --fix.`
@@ -109,8 +113,9 @@ const reviewerPrompt = (r, round, scope, dismissed) => {
     `Scope: ${scope}. Open and read every changed file in your scope before judging; list them in filesRead.`,
     `Read ${taskDir}/plan.md acceptance criteria. Read the plan's claims last: they are claims to test, not facts.`,
     `A finding needs a concrete failing case: this input or situation leads to this wrong result. No case, no finding. A \`shortcut:\` comment that names its limit is a decision, not a finding.`,
+    HOSTILE_INPUT,
     dismissed.length ? `Already dismissed in earlier rounds, do not raise again:\n${dismissed.map(d => `- ${d.summary} (${d.reason})`).join('\n')}` : '',
-    `First write your report to ${r.report}; its line 1 is \`Coverage: complete|partial|unknown; read <what>; not read <what>\`. Then return the findings.`,
+    `First write your report to ${taskDir}/${r.report}; its line 1 is \`Coverage: complete|partial|unknown; read <what>; not read <what>\`. Then return the findings.`,
   ].filter(Boolean).join('\n\n')
 }
 
@@ -158,7 +163,18 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
   dismissed.push(...coord.dismissed)
   open = coord.kept
   log(`round ${round}: ${open.length} kept, ${coord.dismissed.length} dismissed`)
-  if (!open.length) return { tier: tier.tier, effort: tier.effort, rounds, open: [], dismissed, missing, head, result: 'clean' }
+  if (!open.length && missing.length) {
+    return { error: `round ${round} is clean only because ${missing.join(', ')} gave no usable report`, tier: tier.tier, rounds, open, dismissed, missing, head, stop: true }
+  }
+  if (!open.length) {
+    // The push gate only lets a reviewed HEAD leave the machine.
+    const marked = await agent(
+      `In ${worktree}: run \`jplan delta ${key} done review=full head=${head}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report its output. If it refused, put its message in error.`,
+      { label: 'mark reviewed', model: 'haiku', effort: 'low', schema: { type: 'object', properties: { output: { type: 'string' }, error: { type: 'string' } }, required: ['output'] } },
+    )
+    if (!marked || marked.error) return { error: `clean, but jplan delta done review=full refused: ${(marked && marked.error) || 'no answer'}`, tier: tier.tier, rounds, open: [], dismissed, missing, head, stop: true }
+    return { tier: tier.tier, effort: tier.effort, rounds, open: [], dismissed, missing, head, result: 'clean' }
+  }
   if (round === MAX_ROUNDS) break
 
   phase('Fix')
