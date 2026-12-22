@@ -265,8 +265,11 @@ func cmdPushGate(root string, kv map[string]string, out io.Writer) error {
 	}
 	unit, err := unitKey(dir)
 	if err != nil {
-		// Nothing to push from outside a work tree (gh pr create -R): the branch went through this gate when it was pushed.
-		return nil
+		// gh pr create -R from outside a work tree pushes nothing: the branch passed this gate when it was pushed.
+		if st, statErr := os.Stat(dir); kv["pr"] == "1" && statErr == nil && st.IsDir() {
+			return nil
+		}
+		return undecided(err)
 	}
 	var matches, mine []task
 	for _, t := range tasks {

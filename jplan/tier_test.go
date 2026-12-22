@@ -75,17 +75,20 @@ func TestTierIsStandardForAHundredLinesOrANormalPlan(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "main.go", lines(100))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,sceptic,testCoverage,featureFlag,lean,lens")
-	for _, want := range []string{"testCoverage=(none in profile) -> ", "lean=ponytail:ponytail-review -> "} {
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
+	for _, want := range []string{"no agent in the profile for testCoverage, featureFlag: skipped", "lean=ponytail:ponytail-review -> "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, noAgent) {
+		t.Fatalf("a role without an agent is listed:\n%s", out)
 	}
 	root, wt = repoFixture(t, nil)
 	writePlan(t, root, "# Plan\n\nClass: normal\n")
 	commitFile(t, wt, "main.go", lines(3))
 	_, got = tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,sceptic,testCoverage,featureFlag,lean,lens")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
 }
 
 func TestTierIsFullWithMaxEffortForAHardPlan(t *testing.T) {
@@ -94,7 +97,7 @@ func TestTierIsFullWithMaxEffortForAHardPlan(t *testing.T) {
 	writePlan(t, root, "# Plan\n\nClass: hard (touches the hooks)\n")
 	commitFile(t, wt, "main.go", lines(3))
 	_, got := tierOf(t, root)
-	wantTier(t, got, "full", "max", "code,sceptic,testCoverage,featureFlag,lean,lens,architecture,security")
+	wantTier(t, got, "full", "max", "code,sceptic,lean,lens,architecture,security")
 }
 
 func TestTierIsFullWithMaxEffortForASensitivePathInCode(t *testing.T) {
@@ -102,7 +105,7 @@ func TestTierIsFullWithMaxEffortForASensitivePathInCode(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "src/Auth/Login.cs", lines(2))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "full", "max", "code,sceptic,testCoverage,featureFlag,lean,lens,architecture,security")
+	wantTier(t, got, "full", "max", "code,sceptic,lean,lens,architecture,security")
 	if !strings.Contains(out, "sensitive path in code: src/Auth/Login.cs") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -113,7 +116,7 @@ func TestTierIsFullWithHighEffortForMoreThanSixHundredLines(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "main.go", lines(601))
 	_, got := tierOf(t, root)
-	wantTier(t, got, "full", "high", "code,sceptic,testCoverage,featureFlag,lean,lens,architecture,security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,architecture,security")
 }
 
 func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
@@ -121,7 +124,7 @@ func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "infra/secrets.bicep", lines(5))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,sceptic,testCoverage,featureFlag,lean,lens,security")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens,security")
 	if !strings.Contains(out, "security=my-sec -> ") || !strings.Contains(out, "(D2)") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -129,7 +132,7 @@ func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "infra/secrets.bicep", lines(6))
 	_, got = tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,sceptic,testCoverage,featureFlag,lean,lens")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
 }
 
 func TestReviewFloorInThePlanRaisesTheTier(t *testing.T) {
@@ -138,7 +141,7 @@ func TestReviewFloorInThePlanRaisesTheTier(t *testing.T) {
 	writePlan(t, root, "# Plan\n\nClass: simple\n\n## Decisions\n\n- **Review floor:** full\n")
 	commitFile(t, wt, "main.go", lines(3))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "full", "high", "code,sceptic,testCoverage,featureFlag,lean,lens,architecture,security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,architecture,security")
 	if !strings.Contains(out, "plan sets Review floor: full") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -157,7 +160,7 @@ func TestSetRefusesATierBelowTheComputedOneUnlessForcedAndRaisesFreely(t *testin
 	}
 	pp(t, root, "set", "a", "tier=full")
 	got, _ := find(root, "a")
-	wantTier(t, got, "full", "high", "code,sceptic,testCoverage,featureFlag,lean,lens,architecture,security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,architecture,security")
 	pp(t, root, "set", "a", "tier=light", "force=one-line rename")
 	got, _ = find(root, "a")
 	wantTier(t, got, "light", "medium", "code,sceptic,lens")

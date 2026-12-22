@@ -217,14 +217,20 @@ func TestPushGateAllowsWhenAnyTaskOfTheRepoReviewedIt(t *testing.T) {
 	}
 }
 
-func TestPushGateAllowsOutsideALedgerOrAWorkTree(t *testing.T) {
+func TestPushGateAllowsOutsideALedgerAndAsksForAnUnreadableFolder(t *testing.T) {
 	_, wt := repoFixture(t, nil)
 	if code := gateCode(t, filepath.Join(t.TempDir(), "missing"), "dir="+wt); code != 0 {
 		t.Fatalf("no ledger: exit %d", code)
 	}
 	root, _ := repoFixture(t, nil)
-	if code := gateCode(t, root, "dir="+t.TempDir()); code != 0 {
-		t.Fatalf("not a work tree: exit %d", code)
+	if code := gateCode(t, root, "dir="+t.TempDir(), "pr=1"); code != 0 {
+		t.Fatalf("gh pr create outside a work tree: exit %d", code)
+	}
+	if code := gateCode(t, root, "dir="+t.TempDir()); code != 3 {
+		t.Fatalf("a push from a folder that is not a work tree: exit %d", code)
+	}
+	if code := gateCode(t, root, "dir="+filepath.Join(t.TempDir(), "$WT"), "pr=1"); code != 3 {
+		t.Fatalf("a folder that does not exist: exit %d", code)
 	}
 }
 

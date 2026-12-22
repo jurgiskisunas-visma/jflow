@@ -44,7 +44,7 @@ const usage = `jplan - task ledger
                                                     always) and report paths; done checks the reports and records HEAD as
                                                     reviewed
   jplan delta <key> done review=full head=<sha>     after a clean jflow-review: records the worktree HEAD, which must be head=
-  jplan push-gate dir=<dir> [session=<id>] [refs=<a,b>] [all=1]
+  jplan push-gate dir=<dir> [session=<id>] [refs=<a,b>] [all=1] [pr=1]
                                                     push hook: exit 0 when every pushed ref (default HEAD) is reviewed or the
                                                     repo belongs to no task, 1 when not, 3 when it cannot decide
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;

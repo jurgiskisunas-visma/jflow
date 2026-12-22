@@ -122,7 +122,13 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	if class != "" {
 		classText = "plan class " + class
 	}
-	return classify(numstat, class, floor, classText, p), nil
+	r := classify(numstat, class, floor, classText, p)
+	// A role no agent can run has no report, and a review round without it is never clean: name it instead.
+	if idle := without(r.roles, staffed(p, r.roles)...); len(idle) > 0 {
+		r.roles = staffed(p, r.roles)
+		r.reasons = append(r.reasons, "no agent in the profile for "+strings.Join(idle, ", ")+": skipped")
+	}
+	return r, nil
 }
 
 func classify(numstat, class, floor, classText string, p profile) tierResult {
@@ -224,7 +230,7 @@ func setTier(root string, t task, kv map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.m["reviewers"] = rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security"))
+	t.m["reviewers"] = staffed(p, rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security")))
 	t.m["reviewEffort"] = effortFor(v, t.s("reviewEffort") == "max")
 	return nil
 }
