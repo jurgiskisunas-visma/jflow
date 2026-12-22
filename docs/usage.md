@@ -9,6 +9,7 @@ What you type, what happens, and where you are asked. For installation see the [
 /jflow PROJ-1 PROJ-2 PROJ-3         a batch: all plans first, one plan gate
 /jflow investigate <question>       answer a question, ends in findings and ticket drafts
 /jflow prototype <idea>             an MVP end to end on this machine, no gates, ends in a report
+/jflow watch [project]              scan production logs since the last run, ends in ticket drafts by severity
 /jpeerreview                        review the PRs that request your review, ends in drafted comments
 /j-release <app>                    check the release candidate, stop for your decision, watch the deploy you start
 jplan ls                            what is open, and what each task waits for
@@ -170,6 +171,39 @@ After the deploy the watch runs at 10, 20, 30 and 60 minutes. An `unusual` tick 
 
 The profile's `release` section holds every name the track uses: `org`, `envs`, `runTitle`, `versionTag`, `tests`, `telemetry` (login text, query files, baseline, thresholds), `alerts`, `watch.ticksMin`, `links`, and per app `repo`, `cd`, `deployJob`, `roles`, `tests`, `deployHow`, `rollbackNote`. The starter profile carries a disabled `_release` block to copy from.
 
+## Watch production logs
+
+```text
+/jflow watch                 the only project whose profile has a watch entry
+/jflow watch shop            a named project
+```
+
+The daily check of a project's production telemetry. No code changes, and read-only against production.
+
+`jplan watch scan` does the exact part without a model. It runs the profile's sign-in check and prints the fix when that fails. Then it runs one query per source, each from the day of that source's last good scan minus an overlap of 2 days. The first scan reads 7 days. A window never starts more than 14 days back: the skipped days are named on every scan until one with `cap=<days>` reads them. Counts are kept per signature and day in `_watch/<project>/patterns.jsonl`. A scanned day replaces what was stored, so the overlap, a rerun and a source that failed yesterday cannot count twice. Every scan is a line in `runs.jsonl`. The run is a ledger task, `watch-<date>`: it is created past the queue limit and reused until its gate is answered.
+
+`worklist.md` starts with a `Coverage:` line: how many sources ran, which days, and what was not scanned. A source that returns nothing after it had events counts as failed: its stored counts and verdicts stay and the same days are read again next time, so a broken query does not pass as a quiet day. A source that has never returned a row is named there until it does, and every scan until then reads its first 7 days again. Each source line gives the day rows the query returned and the patterns they make: a pattern seen on three days is three day rows.
+
+Below that the worklist has two parts. First the rows to judge:
+- `new`: a signature nobody judged yet; it stays `new` until it gets a verdict. It is a row when its count or its reach is at or over a `bad` number of the profile, or when it is recurring or a spike.
+- `recurring`: seen on 3 of the last 7 days.
+- `spike`: a day count at 5 times the pattern's usual day and at least 20, also for a pattern that already has a ticket or is ignored. Recording its verdict again acknowledges what the last scan stored: only a later day, or more events on the newest day that scan stored, raises it again.
+
+A row's `count` is the events after the pattern's verdict, or of the last 7 days and today when nobody judged it. `affected (peak day)` is the highest day in that span, not a total over it. Neither depends on the days a scan read, so a second scan on an open run changes no row unless new events came in. `days` is the days with events in the last 7, `first` the first sighting, `last` the newest day with events. A legend line under the table says the same.
+
+Then the quiet list: every other unjudged pattern, one line each, under a heading with the totals. The session does not classify it and it gets no verdict. A quiet pattern becomes a row by itself when it crosses a number. A profile without `bad` numbers has no quiet list: every unjudged pattern is a row.
+
+Patterns with a verdict are listed under `known` with their count since the verdict and are not raised again. The numbers come from the profile.
+
+The session sorts the rows:
+- **CRITICAL**: users are stopped now or soon will be. You get a card at once: what happens, who is hit, since when, which change, which flag can be turned off, which version to roll back to. The flow never turns a flag off and never rolls back.
+- **BAD**: a real defect with limited reach. A ticket draft with evidence, a suggested fix, a proposed assignee and one attempt to reproduce. A row tied to recent work names that work's ticket and goes to its owner.
+- **TO IMPROVE**: only a recurring row with a visible cost. A draft without assignee.
+
+One gate per run shows the coverage line, the CRITICAL cards, at most 10 drafts, the proposed ignores and the size of the quiet list. After your yes the flow creates the tickets and records every row with `jplan watch set`: a ticket key, `ignore` with a reason, or `watch`, which hides the row for 14 days and shows it again only if it still recurs. A run with nothing to report closes itself with one line.
+
+The profile's `watch` entry names the sources and the recipes (tracker search, recent work, flags, rollback, assignee). `_watch` in `_profiles/_template.json` shows the shape and the rows a source must return.
+
 ## The ledger
 
 ```text
@@ -180,6 +214,7 @@ The profile's `release` section holds every name the track uses: `org`, `envs`, 
   _profiles/_template.json     the starter profile for a new project
   _release/<project>/<app>/<version>/
                                one release: tests, telemetry, candidate, deploy, watch ticks, rollback
+  _watch/<project>/            log watch: runs.jsonl (every scan), patterns.jsonl (counts per signature and day, verdicts)
   <project>/<key>/
     task.json                  status, stage, next, worktree, branch, PR, tier, events
     task.md, plan.md, decisions.md, handoff.md
@@ -202,6 +237,8 @@ jplan event PROJ-123 correction "plan missed the flag-off path"
 jplan stats detail                         # repeating problem classes
 jplan mine days=7                          # failed-then-fixed tool calls in your transcripts
 jplan idea "numbered validation slots"
+jplan watch scan shop                      # scan the log sources since the last good scan, write worklist.md
+jplan watch set shop ticket=PROJ-456 p-1a2b3c4d   # or ignore="reason", watch, clear
 jplan clean                                # add apply to remove scratch of closed tasks
 ```
 

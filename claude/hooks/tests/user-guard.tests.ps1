@@ -61,7 +61,30 @@ $cases = @(
     @('ask',   'Bash', 'gh api graphql -F query=@reply.graphql'),
     @('allow', 'Bash', 'gh pr view 123 --json state'),
     @('allow', 'Bash', 'gh pr list --repo o/r'),
-    @('allow', 'Bash', 'gh pr create --draft --title x --body y'),
+    @('allow', 'Bash', 'gh pr create --draft --title x --body y', '0|reviewed at abc1234'),
+    @('deny',  'Bash', 'gh pr create --draft --title x --body y', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('allow', 'Bash', 'git push -u origin feat', '0|reviewed'),
+    @('deny',  'Bash', 'git -C D:/wt/core-kill push', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('deny',  'PowerShell', 'cd D:\wt\core-kill; git push', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('deny',  'Bash', 'git --no-pager push origin feat', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('deny',  'PowerShell', '& "C:\Program Files\Git\cmd\git.exe" push', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('deny',  'Bash', 'git fetch && git -c user.name=x push', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('ask',   'Bash', 'JFLOW_FORCE_PUSH="owner accepts" git push', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('ask',   'Bash', 'git push', '3|not a git work tree'),
+    @('ask',   'Bash', 'git push', '1|jplan: unknown command "push-gate"'),
+    @('allow', 'Bash', 'git pull --rebase=false', '1|jflow delta gate: never called'),
+    @('allow', 'Bash', 'git commit -m "make git push retry"', '1|jflow delta gate: never called'),
+    @('allow', 'Bash', 'grep -n "git push" build.ps1', '1|jflow delta gate: never called'),
+    @('ask',   'Bash', 'env X=1 git push', '0|never called'),
+    @('ask',   'Bash', 'time git push origin feat', '0|never called'),
+    @('ask',   'Bash', 'cd ~/x && git push', '0|reviewed'),
+    @('ask',   'Bash', 'GIT_DIR=/x/.git git push', '0|reviewed'),
+    @('ask',   'Bash', 'git push origin feat && env X=1 git push', '0|reviewed'),
+    @('ask',   'Bash', 'cd D:/x && bash -c "git push"', '0|reviewed'),
+    @('ask',   'PowerShell', 'pushd D:\x; git push; popd', '0|reviewed'),
+    @('allow', 'Bash', 'git -C "D:/My path" push origin feat', '0|reviewed'),
+    @('deny',  'PowerShell', 'if ($x) { git push }', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
+    @('deny',  'Bash', 'bash -c "git push origin feat"', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
     @('allow', 'Bash', 'gh api repos/o/r/compare/a...main --jq .ahead_by'),
     @('allow', 'Bash', 'gh api -X GET repos/o/r/pulls -f state=open'),
     @('allow', 'Bash', 'gh api graphql -f query=''query { viewer { login } }'''),
@@ -134,14 +157,16 @@ $cases = @(
 $failed = 0
 foreach ($c in $cases) {
     $expected, $tool, $command, $stub = $c
-    $payload = @{ tool_name = $tool; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
+    $payload = @{ tool_name = $tool; cwd = 'C:\cwd'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
     $env:JFLOW_FEEDBACK_STUB = $stub
+    $env:JFLOW_PUSHGATE_STUB = $stub
     $errFile = New-TemporaryFile
     $out = $payload | pwsh -NoProfile -File $Script 2>$errFile
     $code = $LASTEXITCODE
     $err = Get-Content $errFile -Raw
     Remove-Item $errFile
     $env:JFLOW_FEEDBACK_STUB = $null
+    $env:JFLOW_PUSHGATE_STUB = $null
     # A merge gate verdict must show the open items, or the human says yes blind.
     $items = if ($stub -match '^1\|') { [regex]::Escape(($stub -split '\|', 2)[1].Trim()) }
     if ($items -and $code -eq 2 -and "$err" -notmatch $items) { $code = 99 }
@@ -150,5 +175,45 @@ foreach ($c in $cases) {
     $label = if ($command) { "$tool :: $command" } else { $tool }
     if ($actual -eq $expected) { "ok    $expected  $label" } else { $failed++; "FAIL  expected $expected got $actual  $label" }
 }
-"--- $($cases.Count) cases, $failed failed"
+# Push gate parsing: the folder and refs handed to jplan, payload cwd C:\cwd.
+$parse = @(
+    @('Bash', 'git push', 'dir=C:\cwd|refs='),
+    @('Bash', 'git -C D:/wt/core-kill push origin feat', 'dir=D:/wt/core-kill|refs=feat'),
+    @('Bash', 'git -C D:/a fetch && git -C D:/b push', 'dir=D:/b|refs='),
+    @('Bash', 'cd /d/wt/x && git push origin +feat:feat other', 'dir=d:/wt/x|refs=feat,other'),
+    @('PowerShell', "cd 'D:\it''s here'; git push", "dir=D:\it's here|refs="),
+    @('Bash', 'git fetch; cd sub && git push origin HEAD:refs/heads/x', 'dir=C:\cwd\sub|refs=HEAD'),
+    @('Bash', 'git push --all origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'gh pr create --head fork:feat --title x', 'dir=C:\cwd|refs=feat|pr=1'),
+    @('Bash', 'git -c user.name=x push', 'dir=C:\cwd|refs='),
+    @('PowerShell', "git -C 'D:\it''s repo' push", "dir=D:\it's repo|refs="),
+    @('Bash', 'git -c user.name="a b" push origin feat', 'dir=C:\cwd|refs=feat'),
+    @('Bash', 'git push origin :', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git push --branches origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git push -o ci.skip origin feat', 'dir=C:\cwd|refs=feat'),
+    @('PowerShell', 'Git push origin feat', 'dir=C:\cwd|refs=feat'),
+    @('Bash', 'git -C D:/a push && git -C D:/b push origin x', 'dir=D:/a|refs=|dir=D:/b|refs=x'),
+    @('PowerShell', 'Set-Location -Path D:\wt\y; git push', 'dir=D:\wt\y|refs='),
+    @('PowerShell', 'Push-Location D:\wt\z; git push', 'dir=D:\wt\z|refs='),
+    @('Bash', 'bash -c "git -C D:/q push"', 'dir=D:/q|refs='),
+    @('Bash', 'cd ~/x && git push', '(not called)'),
+    @('Bash', 'git push --al origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git push --mir=x origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git -c alias.x="-C D:/y" push origin feat', 'dir=C:\cwd|refs=feat'),
+    @('PowerShell', 'git -C "D:\My path" push', 'dir=D:\My path|refs='),
+    @('Bash', 'grep -n "git push" build.ps1', '(not called)')
+)
+$argsFile = Join-Path ([IO.Path]::GetTempPath()) "pushgate-args-$PID.txt"
+foreach ($p in $parse) {
+    $tool, $command, $want = $p
+    $payload = @{ tool_name = $tool; cwd = 'C:\cwd'; session_id = 's'; tool_input = @{ command = $command } } | ConvertTo-Json -Compress
+    Remove-Item -LiteralPath $argsFile -ErrorAction SilentlyContinue
+    $env:JFLOW_PUSHGATE_ARGS_FILE = $argsFile
+    $null = $payload | pwsh -NoProfile -File $Script 2>$null
+    $env:JFLOW_PUSHGATE_ARGS_FILE = $null
+    $got = if (Test-Path -LiteralPath $argsFile) { (Get-Content -LiteralPath $argsFile | Where-Object { $_ -notmatch '^(push-gate|session=)' }) -join '|' } else { '(not called)' }
+    if ($got -eq $want) { "ok    parse  $command" } else { $failed++; "FAIL  parse  $command`n      want $want`n      got  $got" }
+}
+Remove-Item -LiteralPath $argsFile -ErrorAction SilentlyContinue
+"--- $($cases.Count + $parse.Count) cases, $failed failed"
 exit $failed

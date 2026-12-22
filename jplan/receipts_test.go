@@ -279,6 +279,7 @@ func TestReviewStatusNeedsACoverageReportForEveryReviewerRole(t *testing.T) {
 	putEvidence(t, root, "verify-"+head[:7]+".md", "commit "+head+"\ncheck build: exit 0\nresult: pass\n")
 	pp(t, root, "tier", "a")
 	putEvidence(t, root, "review-"+head[:7]+"/code.md", "Coverage: complete; read main.go\n\nNo findings.\n")
+	putEvidence(t, root, "review-"+head[:7]+"/sceptic.md", "Coverage: complete; read main.go\n")
 	putEvidence(t, root, "review-"+head[:7]+"/lens.md", "No findings.\nCoverage: complete\n")
 	_, err := runErr(root, "set", "a", "status=review")
 	if err == nil || !strings.HasPrefix(err.Error(), "status=review needs evidence/review-*/lens.md whose first line starts with Coverage:;") {

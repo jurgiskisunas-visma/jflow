@@ -26,6 +26,7 @@ type profile struct {
 	SensitivePaths []string                   `json:"sensitivePaths"`
 	Checks         map[string]json.RawMessage `json:"checks"`
 	Release        json.RawMessage            `json:"release"`
+	Watch          json.RawMessage            `json:"watch"`
 }
 
 type check struct {

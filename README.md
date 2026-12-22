@@ -70,7 +70,7 @@ flowchart LR
 | **Evidence gate** | **you** | ready, more work, or drop |
 | Land | the orchestrator; you merge | CI green, conflicts merged, reviewers asked |
 
-Other tracks use the same ledger: **investigate** a question (findings, options, ticket drafts), **review** a colleague's PR (`/jpeerreview`), and **prototype** an MVP end to end on your machine with no gates (`/jflow prototype ...`). **Release** (`/j-release <app>`) takes an app from its candidate environment to production with no ledger task: `jplan release` computes the verdicts on tests, telemetry and alerts, you decide and start the deploy, and it watches the hour after.
+Other tracks use the same ledger: **investigate** a question (findings, options, ticket drafts), **review** a colleague's PR (`/jpeerreview`), **prototype** an MVP end to end on your machine with no gates (`/jflow prototype ...`), and **watch** a project's production logs every day (`/jflow watch`): a scan since the last run, ticket drafts sorted CRITICAL, BAD and TO IMPROVE, one gate. **Release** (`/j-release <app>`) takes an app from its candidate environment to production with no ledger task: `jplan release` computes the verdicts on tests, telemetry and alerts, you decide and start the deploy, and it watches the hour after.
 
 ## What the agent cannot skip
 
@@ -127,7 +127,7 @@ Everything project-specific lives in one JSON file per project, `<planning root>
 | Preset | For | What it brings |
 |---|---|---|
 | **starter** (`sets/core/profiles/_template.json`) | any repository | check blocks for Node, .NET, Go and Python, general reviewers, one local validation slot |
-| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure, the release track for core, tna, Recon and taxation |
+| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure, the daily log watch over Application Insights, the release track for core, tna, Recon and taxation |
 | **eaccounting** (`-PluginSets eaccounting`) | Visma eAccounting | PR guidelines checked line by line, Spiris design system, local-app slots |
 
 No profile yet? On the first `/jflow` in a new project, the flow copies the starter, fills in what the repo tells it (build and test commands from its README, CLAUDE.md, package or solution files), and asks you once for the rest. A project's tooling stays in that project: ATO's reviewers never review your side project.

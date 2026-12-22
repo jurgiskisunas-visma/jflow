@@ -39,6 +39,14 @@ const usage = `jplan - task ledger
                                                     (baseline: evidence/baseline-<sha>.md, on the fresh worktree); exit 1 on fail
   jplan tier <key>                                  review tier, reasons, /code-review effort and reviewer roles from the diff;
                                                     stored in task.json; set tier= below it needs force="reason"
+  jplan delta <key> [dir] [done]                    the unreviewed range of a task repo (dir: default the worktree; a new repo
+                                                    starts at its merge base), files in scope, tier, roles (sceptic and code
+                                                    always) and report paths; done checks the reports and records HEAD as
+                                                    reviewed
+  jplan delta <key> done review=full head=<sha>     after a clean jflow-review: records the worktree HEAD, which must be head=
+  jplan push-gate dir=<dir> [session=<id>] [refs=<a,b>] [all=1] [pr=1]
+                                                    push hook: exit 0 when every pushed ref (default HEAD) is reviewed or the
+                                                    repo belongs to no task, 1 when not, 3 when it cannot decide
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
   jplan release candidate [<project>] <app> [version=<v>]
@@ -63,13 +71,18 @@ const usage = `jplan - task ledger
                                                     every profile repo; writes evidence/consumers.md
   jplan debt <key>                                  shortcut:, ponytail: and PROTOTYPE: comments the branch adds;
                                                     no-trigger marks one without "<limit>, <when to upgrade>"
+  jplan watch scan [<project>] [cap=<days>]         daily log watch: run the profile's watch sources from each one's last good day,
+                                                    count per signature and day, write the run's worklist.md; cap= lifts capDays once,
+                                                    also for the days an earlier scan skipped
+  jplan watch set <project> ticket=<KEY>|ignore="<reason>"|watch[=<days>]|clear <id>...
+                                                    record the verdict on worklist rows
   jplan root                                        print the planning root
   jplan inbox [all]                                 Mayor inbox (opt-in); add health key= title=, accept <id> [note], dismiss <id> [note]
   jplan sync                                        Mayor tick: poll GitHub and T3, update BOARD.md and the inbox (opt-in)
   jplan hook                                        Claude Code hook entry point: reads the event JSON on stdin
   jplan usage                                       hook entry point (Stop, UserPromptSubmit): token use per task, hand-off notice
   jplan card                                        hook entry point (SessionStart compact): ledger line, status, next, stage and its card
-                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|followup|evidence|land|close|investigate|prototype
+                                                    stage: jplan set <key> stage=intake|plan|implement|verify|review|browser|pr|followup|evidence|land|close|investigate|prototype|watch
   jplan mine [days=7]                               read-only: tool calls in Claude Code transcripts that failed, then worked within 3 calls
   jplan health                                      Mayor pipeline health: metrics and the ones that tripped (opt-in)
   jplan mayor brief daily | verdict <id> <verdict> [note=] | done daily <nothing|reported> [note=] | run daily|jobs
@@ -191,6 +204,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdConsumers(root, pos, out)
 	case "debt":
 		return cmdDebt(root, pos, out)
+	case "watch":
+		return cmdWatch(root, pos, kv, out)
 	case "root":
 		fmt.Fprintln(out, root)
 		return nil
@@ -200,6 +215,10 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdHook(root, hookInput, out)
 	case "followup-gate":
 		return cmdFollowupGate(root, hookInput, out)
+	case "delta":
+		return cmdDelta(root, pos, kv, out)
+	case "push-gate":
+		return cmdPushGate(root, kv, out)
 	case "usage":
 		return cmdUsage(root, out)
 	case "card":
@@ -340,7 +359,7 @@ func apply(t task, kv map[string]string) error {
 			return fmt.Errorf("status %q; use one of %s", v, strings.Join(statuses, ", "))
 		case k == "type" && !contains(types, v):
 			return fmt.Errorf("type %q; use one of %s", v, strings.Join(types, ", "))
-		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads":
+		case k == "id" || k == "project" || k == "created" || k == "updated" || k == "events" || k == "sessions" || k == "threads" || k == "reviewed":
 			return fmt.Errorf("field %q is not settable", k)
 		case v == "":
 			delete(t.m, k)
@@ -375,8 +394,12 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 	if err := queueGate(root, t, kv); err != nil {
 		return err
 	}
+	return createLedgerTask(root, t, kv, out)
+}
+
+func createLedgerTask(root string, t task, kv map[string]string, out io.Writer) error {
 	delete(kv, "force")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(t.dir, 0o755); err != nil {
 		return err
 	}
 	if err := apply(t, kv); err != nil {
@@ -393,14 +416,14 @@ func cmdNew(root string, pos []string, kv map[string]string, out io.Writer) erro
 		"feedback.md":  "# Feedback\n\nOne line per PR feedback item: - <nodeId> <fixed|answered|declined|deferred|noise> <evidence>. Every disposition but noise carries the reply URL.\n",
 	}
 	for name, body := range seed {
-		path := filepath.Join(dir, name)
+		path := filepath.Join(t.dir, name)
 		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 				return err
 			}
 		}
 	}
-	fmt.Fprintln(out, "created", dir)
+	fmt.Fprintln(out, "created", t.dir)
 	return writeIndex(root, io.Discard)
 }
 
@@ -532,8 +555,14 @@ type classCount struct {
 	tasks, events int
 }
 
+// A quiet watch run carries no event; counting it would push real patterns out of the window.
 func recentTasks(tasks []task, last int) []task {
-	recent := append([]task(nil), tasks...)
+	var recent []task
+	for _, t := range tasks {
+		if t.s("track") != "watch" || len(taskEvents(t)) > 0 {
+			recent = append(recent, t)
+		}
+	}
 	sort.SliceStable(recent, func(i, j int) bool { return recent[i].s("updated") > recent[j].s("updated") })
 	if len(recent) > last {
 		recent = recent[:last]

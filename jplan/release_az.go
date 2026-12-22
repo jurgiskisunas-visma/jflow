@@ -121,7 +121,7 @@ func parseCounts(rows []teleRow) (map[string][]teleCount, error) {
 	return parts, nil
 }
 
-func total(totals []teleCount, id string) (teleCount, bool) {
+func teleTotal(totals []teleCount, id string) (teleCount, bool) {
 	for _, t := range totals {
 		if t.id == id {
 			return t, true
@@ -144,7 +144,7 @@ func judgeTelemetry(rows []teleRow, th thresholds, minutesSinceDeploy float64) (
 		return teleJudgement{}, err
 	}
 	j := teleJudgement{verdict: "ok", totals: parts["total"], roles: parts["role"], all: parts["problem"]}
-	requests, found := total(j.totals, "requests")
+	requests, found := teleTotal(j.totals, "requests")
 	if !found {
 		return j, errors.New("the query result has no total named requests")
 	}
@@ -154,7 +154,7 @@ func judgeTelemetry(rows []teleRow, th thresholds, minutesSinceDeploy float64) (
 		return j, nil
 	}
 	scale := requests.window / requests.baseline
-	otel, _ := total(j.totals, "otelRequests")
+	otel, _ := teleTotal(j.totals, "otelRequests")
 	if math.Abs(share(otel.window, requests.window)-share(otel.baseline, requests.baseline)) > shapeShift {
 		j.byType, j.all = true, parts["type"]
 	}
@@ -191,7 +191,7 @@ func (j teleJudgement) summary() string {
 	}
 	text := fmt.Sprintf("%s - %d new, %d spikes; %s requests", upper(j.verdict, "ok"), len(j.fresh), len(j.spikes), num(j.requests.window))
 	for _, known := range totalNames {
-		if t, found := total(j.totals, known.id); found {
+		if t, found := teleTotal(j.totals, known.id); found {
 			text += fmt.Sprintf(", %s %s (expected %s)", known.name, num(t.window), num(t.expected))
 		}
 	}
