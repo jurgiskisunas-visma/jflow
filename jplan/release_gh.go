@@ -486,21 +486,22 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 	}
 }
 
-// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a run from before another version was deployed.
-func (r *release) notStarted(st, current *deployState, pin string) string {
+// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a run that started before the owner was shown the version.
+func (r *release) notStarted(st *deployState, pin string) string {
 	env := r.cfg.Envs.Target
 	switch {
 	case st == nil:
 		return strings.TrimSpace(fmt.Sprintf("deploy: %s/%s has no run on %s %s", r.project, r.app, env, pin))
-	case pin == "" || current == nil || current.run.version == pin || st.run.Status != "completed":
+	case pin == "" || st.run.Status != "completed":
 		return ""
 	}
-	replaced := st.outcome == "deployed" && current.t0.After(st.t0)
-	ended := st.run.UpdatedAt <= current.t0.Format(time.RFC3339)
-	if replaced || ended {
-		return fmt.Sprintf("deploy: %s/%s %s has no run on %s since %s was deployed %s (run %d)", r.project, r.app, pin, env, current.run.version, hm(current.t0), current.run.DatabaseID)
+	shown := r.shownAt(pin)
+	// A rerun moves the start of the run: an old run the owner starts again is the owner's run.
+	started, err := time.Parse(time.RFC3339, st.run.StartedAt)
+	if shown.IsZero() || err != nil || !started.Before(shown) {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("deploy: %s/%s %s has no run on %s since it was shown %s; run %d started before", r.project, r.app, pin, env, hm(shown), st.run.DatabaseID)
 }
 
 // afterNoDeploy names the last real deploy: rollback takes that one as current and shows the version before it, not the one to restore.
@@ -516,7 +517,7 @@ func (r *release) afterNoDeploy(current *deployState) string {
 func (r *release) deployResult(dr deployRuns, st, current *deployState, pin string) (stepResult, error) {
 	env := r.cfg.Envs.Target
 	res := stepResult{file: "deploy.md", version: pin, verdict: "not-started", code: 2, next: r.cmd("deploy", "wait", pinArg(pin))}
-	if line := r.notStarted(st, current, pin); line != "" {
+	if line := r.notStarted(st, pin); line != "" {
 		res.subject = append([]string{line}, dr.notes...)
 		return res, nil
 	}
@@ -569,14 +570,20 @@ func (r *release) gateShown(dr deployRuns, st *deployState) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	shown := r.shownAt(st.run.version)
+	return !shown.IsZero() && (replaced == nil || shown.After(replaced.t0)), nil
+}
+
+// shownAt returns when the owner was last shown the version, by its receipt candidate.md or rollback.md; zero without one.
+func (r *release) shownAt(version string) time.Time {
+	var shown time.Time
 	for _, name := range []string{"candidate.md", "rollback.md"} {
-		file := filepath.Join(r.dir(st.run.version), name)
-		info, statErr := os.Stat(file)
-		if statErr == nil && fileLine(file, "verdict: ") != "" && (replaced == nil || info.ModTime().After(replaced.t0)) {
-			return true, nil
+		file := filepath.Join(r.dir(version), name)
+		if info, err := os.Stat(file); err == nil && fileLine(file, "verdict: ") != "" && info.ModTime().After(shown) {
+			shown = info.ModTime()
 		}
 	}
-	return false, nil
+	return shown
 }
 
 func (r *release) stepRollback() (int, error) {

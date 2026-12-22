@@ -407,8 +407,9 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 	root, f := releaseFixture(t)
 	version := "20261217.102949"
 	rel(root, "rollback", "core")
+	shownAt(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 	out, code := rel(root, "deploy", "core", "version="+version)
-	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since 20261217.144153 was deployed 2026-12-18 09:09Z (run 50261832263)\n",
+	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50040263611 started before\n",
 		"verdict: not-started\n", "next: jplan release deploy ato core wait version=20261217.102949\n")
 
 	f.onSleep = func() {
@@ -496,6 +497,14 @@ func TestReleaseDeployGateCountsTheReceiptAcrossTwoRunsOfTheSameVersion(t *testi
 	}
 }
 
+// shownAt dates the receipt of a release step at the fake clock, as the step would have written it then.
+func shownAt(t *testing.T, file string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(file, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDeploy(t *testing.T) {
 	version := "20261217.102949"
 	for conclusion, jobs := range map[string][]ghJob{
@@ -506,10 +515,30 @@ func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDe
 		f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000008, DisplayTitle: "CD ATO Core Container #360 - prod " + version, Status: "completed", Conclusion: conclusion,
 			CreatedAt: "2026-12-17T16:30:00Z", UpdatedAt: "2026-12-17T16:39:00Z"}, "")
 		f.jobs["50800000008"] = jobs
+		rel(root, "rollback", "core")
+		shownAt(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 		out, code := rel(root, "deploy", "core", "wait", "version="+version)
-		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since 20261217.144153 was deployed 2026-12-18 09:09Z (run 50261832263)\n", "verdict: not-started\n")
-		if strings.Contains(out, "50800000008") {
-			t.Fatalf("%s: a run that ended before the current deploy is not the owner's new run:\n%s", conclusion, out)
+		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50800000008 started before\n", "verdict: not-started\n")
+	}
+}
+
+func TestReleaseDeployReportsAFailedRunOfThePinThatStartedAfterItWasShown(t *testing.T) {
+	version := "20261218.150239"
+	for name, receipt := range map[string]bool{"shown before the run": true, "no receipt": false} {
+		root, f := releaseFixture(t)
+		f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000009, DisplayTitle: "CD ATO Core Container #361 - prod " + version, Status: "completed", Conclusion: "failure",
+			CreatedAt: "2026-12-18T08:50:00Z", UpdatedAt: "2026-12-18T09:00:00Z"}, "")
+		f.jobs["50800000009"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "failure", CompletedAt: "2026-12-18T09:00:00Z"}}
+		if receipt {
+			file := releaseFile(root, "core", version, "candidate.md")
+			os.MkdirAll(filepath.Dir(file), 0o755)
+			os.WriteFile(file, []byte("verdict: clean\n"), 0o644)
+			shownAt(t, file, time.Date(2026, 12, 18, 8, 40, 0, 0, time.UTC))
+		}
+		f.at("2026-12-18T09:20:00Z")
+		out, code := rel(root, "deploy", "core", "version="+version)
+		if code != 1 || !strings.Contains(out, "run 50800000009 is completed failure\n") || !strings.Contains(out, "verdict: failed\n") {
+			t.Fatalf("%s: exit %d, the owner's failed run is reported as it is:\n%s", name, code, out)
 		}
 	}
 }
