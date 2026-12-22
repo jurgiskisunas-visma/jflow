@@ -144,7 +144,7 @@ No ledger task. `jplan release` reads the deploy runs, the test runs, the teleme
 | `jplan release tests <app>` | The test runs of that version | green, mixed, red, missing, uncounted, pending |
 | `jplan release telemetry <app>` | The time since the deploy against the seven days before it | ok, unusual, no-data, pending |
 | `jplan release accept <app> <version> reason="..."` | Records that you let a non-green test result through | - |
-| `jplan release deploy <app> wait version=<v>` | The production deploy run of that version, polled until it ends; `not-started` while no run of it exists, or only a run of it that started before the version was shown (`candidate.md` or `rollback.md`); without that receipt the newest run is reported as it is | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
+| `jplan release deploy <app> wait version=<v>` | The production deploy run of that version, polled until it ends; `not-started` while no run of it exists, or only a run of it that ended before the version was shown (`candidate.md` or `rollback.md`); without that receipt the newest run is reported as it is | deployed, deployed-with-failures, failed, no-deploy, running, not-started |
 | `jplan release watch <app> wait version=<v>` | One tick after the deploy: telemetry, fired alerts, the tests on production | ok, unusual, no-data, pending, complete |
 | `jplan release rollback <app>` | The previous version that really deployed, the commits that would go, how to deploy it | target, none |
 | `jplan release status <app>` | Where the newest release stands and what comes next | - |

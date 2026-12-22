@@ -411,7 +411,7 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 	rel(root, "rollback", "core")
 	receiptWritten(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 	out, code := rel(root, "deploy", "core", "version="+version)
-	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50040263611 started before\n",
+	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50040263611 ended before\n",
 		"verdict: not-started\n", "next: jplan release deploy ato core wait version=20261217.102949\n")
 
 	f.onSleep = func() {
@@ -520,8 +520,23 @@ func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDe
 		rel(root, "rollback", "core")
 		receiptWritten(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 		out, code := rel(root, "deploy", "core", "wait", "version="+version)
-		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50800000008 started before\n", "verdict: not-started\n")
+		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50800000008 ended before\n", "verdict: not-started\n")
 	}
+}
+
+func TestReleaseDeployReportsARunThatWaitedWhileTheVersionWasShownAgain(t *testing.T) {
+	root, f := releaseFixture(t)
+	version := "20261218.150239"
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000019, DisplayTitle: "CD ATO Core Container #362 - prod " + version, Status: "completed", Conclusion: "success",
+		CreatedAt: "2026-12-18T09:20:00Z", UpdatedAt: "2026-12-18T10:41:00Z"}, "")
+	f.jobs["50800000019"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-18T10:40:00Z"}}
+	file := releaseFile(root, "core", version, "candidate.md")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	os.WriteFile(file, []byte("verdict: clean\n"), 0o644)
+	receiptWritten(t, file, time.Date(2026, 12, 18, 9, 30, 0, 0, time.UTC))
+	f.at("2026-12-18T10:45:00Z")
+	out, code := rel(root, "deploy", "core", "version="+version)
+	wantRelease(t, out, code, 0, "run 50800000019 is completed success\n", "deployed 2026-12-18T10:40:00Z by job ", "verdict: deployed\n")
 }
 
 func TestReleaseDeployReportsAFailedRunOfThePinThatStartedAfterItWasShown(t *testing.T) {

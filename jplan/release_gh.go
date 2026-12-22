@@ -486,7 +486,7 @@ func (r *release) stepDeploy(pin string, wait bool) (int, error) {
 	}
 }
 
-// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a run that started before the owner was shown the version.
+// notStarted gives the line for a run that is not listed yet: no run at all, or for a pin only a run that ended before the owner was shown the version.
 func (r *release) notStarted(st *deployState, pin string) string {
 	env := r.cfg.Envs.Target
 	switch {
@@ -496,12 +496,12 @@ func (r *release) notStarted(st *deployState, pin string) string {
 		return ""
 	}
 	shown := r.shownAt(pin)
-	// A rerun moves the start of the run: an old run the owner starts again is the owner's run.
-	started, err := time.Parse(time.RFC3339, st.run.StartedAt)
-	if shown.IsZero() || err != nil || !started.Before(shown) {
+	// A run that waited for approval while the version was shown again, or an old run the owner reran, ends after the receipt.
+	ended, err := time.Parse(time.RFC3339, st.run.UpdatedAt)
+	if shown.IsZero() || err != nil || ended.After(shown) {
 		return ""
 	}
-	return fmt.Sprintf("deploy: %s/%s %s has no run on %s since it was shown %s; run %d started before", r.project, r.app, pin, env, hm(shown), st.run.DatabaseID)
+	return fmt.Sprintf("deploy: %s/%s %s has no run on %s since it was shown %s; run %d ended before", r.project, r.app, pin, env, hm(shown), st.run.DatabaseID)
 }
 
 // afterNoDeploy names the last real deploy: rollback takes that one as current and shows the version before it, not the one to restore.
