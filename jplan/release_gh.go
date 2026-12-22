@@ -558,9 +558,14 @@ func (r *release) deployedResult(dr deployRuns, st *deployState, res stepResult)
 	return res, err
 }
 
+// replacedDeploy returns the deploy this one replaced: the newest deploy of another version before it on its environment.
+func (r *release) replacedDeploy(dr deployRuns, dep *deployState) (*deployState, error) {
+	return r.latestDeploy(dr, dep.t0, func(run ghRun) bool { return run.env == dep.run.env && run.version != dep.run.version })
+}
+
 // gateShown reports whether the owner was shown this version since the deploy it replaced: the version folder also keeps the receipts of an earlier deploy of that version.
 func (r *release) gateShown(dr deployRuns, st *deployState) (bool, error) {
-	replaced, err := r.latestDeploy(dr, st.t0, func(run ghRun) bool { return run.env == st.run.env && run.DatabaseID != st.run.DatabaseID })
+	replaced, err := r.replacedDeploy(dr, st)
 	if err != nil {
 		return false, err
 	}
@@ -587,7 +592,7 @@ func (r *release) stepRollback() (int, error) {
 	if current == nil {
 		return 0, noDeploy(env, "")
 	}
-	previous, err := r.latestDeploy(dr, current.t0, func(run ghRun) bool { return run.env == env && run.version != current.run.version })
+	previous, err := r.replacedDeploy(dr, current)
 	if err != nil {
 		return 0, err
 	}

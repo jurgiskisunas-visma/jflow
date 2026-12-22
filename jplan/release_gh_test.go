@@ -481,6 +481,21 @@ func TestReleaseDeployGateCountsOnlyAReceiptWrittenSinceTheDeployThatWasReplaced
 	wantRelease(t, out, code, 0, "verdict: deployed\nevidence: ")
 }
 
+func TestReleaseDeployGateCountsTheReceiptAcrossTwoRunsOfTheSameVersion(t *testing.T) {
+	root, f := releaseFixture(t)
+	receipt := releaseFile(root, "tna", "20261214.084939", "candidate.md")
+	os.MkdirAll(filepath.Dir(receipt), 0o755)
+	os.WriteFile(receipt, []byte("verdict: clean\n"), 0o644)
+	shown := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	os.Chtimes(receipt, shown, shown)
+	f.at("2026-12-14T11:30:00Z")
+	out, code := rel(root, "deploy", "tna", "version=20261214.084939")
+	wantRelease(t, out, code, 0, "run 49272739387 is completed success\n", "verdict: deployed\n")
+	if strings.Contains(out, "gate:") {
+		t.Fatalf("the earlier run of the same version is not the deploy this one replaced:\n%s", out)
+	}
+}
+
 func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDeploy(t *testing.T) {
 	version := "20261217.102949"
 	for conclusion, jobs := range map[string][]ghJob{
