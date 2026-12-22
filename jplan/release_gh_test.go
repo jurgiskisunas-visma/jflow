@@ -409,7 +409,7 @@ func TestReleaseDeployOfARollbackTargetWaitsForItsNewDeployNotTheOneThatWasRepla
 	root, f := releaseFixture(t)
 	version := "20261217.102949"
 	rel(root, "rollback", "core")
-	shownAt(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
+	receiptWritten(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 	out, code := rel(root, "deploy", "core", "version="+version)
 	wantRelease(t, out, code, 2, "deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50040263611 started before\n",
 		"verdict: not-started\n", "next: jplan release deploy ato core wait version=20261217.102949\n")
@@ -499,8 +499,8 @@ func TestReleaseDeployGateCountsTheReceiptAcrossTwoRunsOfTheSameVersion(t *testi
 	}
 }
 
-// shownAt dates the receipt of a release step at the fake clock, as the step would have written it then.
-func shownAt(t *testing.T, file string, at time.Time) {
+// receiptWritten dates a receipt at the fake clock, as the step would have written it then.
+func receiptWritten(t *testing.T, file string, at time.Time) {
 	t.Helper()
 	if err := os.Chtimes(file, at, at); err != nil {
 		t.Fatal(err)
@@ -518,7 +518,7 @@ func TestReleaseDeployOfARollbackTargetIsNotStartedAfterAnOldRunOfItThatDidNotDe
 			CreatedAt: "2026-12-17T16:30:00Z", UpdatedAt: "2026-12-17T16:39:00Z"}, "")
 		f.jobs["50800000008"] = jobs
 		rel(root, "rollback", "core")
-		shownAt(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
+		receiptWritten(t, releaseFile(root, "core", version, "rollback.md"), releaseNow)
 		out, code := rel(root, "deploy", "core", "wait", "version="+version)
 		wantRelease(t, out, code, 2, "poll 25: deploy: ato/core 20261217.102949 has no run on prod since it was shown 2026-12-21 06:50Z; run 50800000008 started before\n", "verdict: not-started\n")
 	}
@@ -535,7 +535,7 @@ func TestReleaseDeployReportsAFailedRunOfThePinThatStartedAfterItWasShown(t *tes
 			file := releaseFile(root, "core", version, "candidate.md")
 			os.MkdirAll(filepath.Dir(file), 0o755)
 			os.WriteFile(file, []byte("verdict: clean\n"), 0o644)
-			shownAt(t, file, time.Date(2026, 12, 18, 8, 40, 0, 0, time.UTC))
+			receiptWritten(t, file, time.Date(2026, 12, 18, 8, 40, 0, 0, time.UTC))
 		}
 		f.at("2026-12-18T09:20:00Z")
 		out, code := rel(root, "deploy", "core", "version="+version)
