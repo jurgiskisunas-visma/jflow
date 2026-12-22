@@ -342,13 +342,13 @@ func (r *release) alerts(env, dir, prefix string, w teleWindow) (measurement, er
 	return m, nil
 }
 
-// windowEnd closes the window where the next run that deployed started. A run in progress closes it on the candidate environment only: on the target it can wait hours for approval while the version serves.
+// windowEnd closes the window where the next run that deployed started, or at its deploy when a rerun moved its start past it. A run in progress closes it on the candidate environment only: on the target it can wait hours for approval while the version serves.
 func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, closed bool, err error) {
 	end = r.clock().Add(-time.Duration(r.cfg.Telemetry.IngestLagMin * float64(time.Minute)))
 	t0 := dep.t0.Format(time.RFC3339)
 	onTarget := dep.run.env == r.cfg.Envs.Target
-	for i := len(dr.runs) - 1; i >= 0; i-- {
-		run := dr.runs[i]
+	// A rerun moves the start of a run, so no run order says which one closes the window first.
+	for _, run := range dr.runs {
 		if run.env != dep.run.env || run.DatabaseID == dep.run.DatabaseID || run.UpdatedAt <= t0 {
 			continue
 		}
@@ -360,16 +360,19 @@ func (r *release) windowEnd(dr deployRuns, dep *deployState) (end time.Time, clo
 		if !replaced && (onTarget || run.Status == "completed") {
 			continue
 		}
-		started, err := time.Parse(time.RFC3339, run.StartedAt)
-		if err != nil || !started.Before(end) {
-			break
+		stop, err := time.Parse(time.RFC3339, run.StartedAt)
+		if replaced && (err != nil || st.t0.Before(stop)) {
+			stop, err = st.t0, nil
 		}
-		if started.Before(dep.t0) {
-			started = dep.t0
+		if err != nil || !stop.Before(end) {
+			continue
 		}
-		return started, true, nil
+		if stop.Before(dep.t0) {
+			stop = dep.t0
+		}
+		end, closed = stop, true
 	}
-	return end, false, nil
+	return end, closed, nil
 }
 
 func (r *release) windowOf(dr deployRuns, dep *deployState) (teleWindow, error) {
