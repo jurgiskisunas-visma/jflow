@@ -1,0 +1,13 @@
+[
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "sample message one", "id": "System.FormatException at Core.Api.Infrastructure.SharedAppConfig.TryReadBearerTokenIssuer", "part": "problem", "window": "1735"},
+  {"TableName": "PrimaryResult", "baseline": "2", "example": "sample message two", "id": "Azure.RequestFailedException at Azure.Messaging.ServiceBus.Administration.HttpRequestAndResponse.ThrowIfRequestFailed", "part": "problem", "window": "1"},
+  {"TableName": "PrimaryResult", "baseline": "588488", "example": "", "id": "ca-ato-core-web-stage", "part": "role", "window": "57866"},
+  {"TableName": "PrimaryResult", "baseline": "40613", "example": "", "id": "ca-ato-core-job-stage", "part": "role", "window": "7342"},
+  {"TableName": "PrimaryResult", "baseline": "11126", "example": "", "id": "app-ato-core-jobdocconv-stage", "part": "role", "window": "193"},
+  {"TableName": "PrimaryResult", "baseline": "640227", "example": "", "id": "requests", "part": "total", "window": "65401"},
+  {"TableName": "PrimaryResult", "baseline": "230", "example": "", "id": "errorTraces", "part": "total", "window": "23"},
+  {"TableName": "PrimaryResult", "baseline": "955", "example": "", "id": "serverFailures", "part": "total", "window": "19"},
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "", "id": "otelRequests", "part": "total", "window": "0"},
+  {"TableName": "PrimaryResult", "baseline": "1046", "example": "", "id": "System.FormatException", "part": "type", "window": "1735"},
+  {"TableName": "PrimaryResult", "baseline": "2", "example": "", "id": "Azure.RequestFailedException", "part": "type", "window": "1"}
+]

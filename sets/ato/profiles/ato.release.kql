@@ -1,0 +1,27 @@
+let roles = @'{roles}';
+let wFrom = datetime({from});
+let wTo = datetime({to});
+let bFrom = datetime({baselineFrom});
+let Exc = AppExceptions
+    | where TimeGenerated >= bFrom and TimeGenerated < wTo and AppRoleName matches regex roles
+    | extend inW = TimeGenerated >= wFrom, n = todouble(ItemCount),
+             pid = replace_regex(tostring(ProblemId), @':[0-9]+$', '');
+let Req = AppRequests
+    | where TimeGenerated >= bFrom and TimeGenerated < wTo and AppRoleName matches regex roles
+    | extend inW = TimeGenerated >= wFrom, otel = SDKVersion contains ':otel',
+             rate = todouble(Properties['microsoft.sample_rate'])
+    | extend n = iff(isnotnull(rate) and rate > 0, 100.0 / rate, todouble(ItemCount));
+let Trc = AppTraces
+    | where TimeGenerated >= bFrom and TimeGenerated < wTo and AppRoleName matches regex roles and SeverityLevel >= 3
+    | extend inW = TimeGenerated >= wFrom, n = todouble(ItemCount);
+union
+    (Exc | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)), example = take_anyif(OuterMessage, inW)
+        by key = iff(isempty(pid), ExceptionType, pid) | where window > 0 | extend part = 'problem'),
+    (Exc | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) by key = ExceptionType | where window > 0 | extend part = 'type'),
+    (Req | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) by key = AppRoleName | extend part = 'role'),
+    (Req | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) | extend part = 'total', key = 'requests'),
+    (Req | where Success == false and ResultCode !startswith '4' | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) | extend part = 'total', key = 'serverFailures'),
+    (Req | where otel | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) | extend part = 'total', key = 'otelRequests'),
+    (Trc | summarize window = sumif(n, inW), baseline = sumif(n, not(inW)) | extend part = 'total', key = 'errorTraces')
+| project part, id = key, window = round(window, 1), baseline = round(baseline, 1), example = substring(example, 0, 160)
+| order by part asc, window desc

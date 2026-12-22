@@ -1,0 +1,116 @@
+{
+  "50328524595": [
+    {"completedAt":"2026-12-18T15:37:28Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-18T15:37:40Z","conclusion":"success","name":"Step 1b - Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-12-18T15:38:30Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-18T15:43:17Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"},
+    {"completedAt":"2026-12-18T15:38:30Z","conclusion":"skipped","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-18T15:48:26Z","conclusion":"success","name":"Step 4 - Deploy DocConversion (App Service)","status":"completed"},
+    {"completedAt":"2026-12-18T15:48:38Z","conclusion":"success","name":"Step 6 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-18T15:49:04Z","conclusion":"success","name":"Step 7 - Slack Notification","status":"completed"}
+  ],
+  "50261832263": [
+    {"completedAt":"2026-12-18T09:00:02Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-18T09:00:12Z","conclusion":"success","name":"Step 1b - Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-12-18T09:01:04Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-18T09:09:05Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"},
+    {"completedAt":"2026-12-18T09:01:20Z","conclusion":"success","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-18T09:14:25Z","conclusion":"success","name":"Step 4 - Deploy DocConversion (App Service)","status":"completed"},
+    {"completedAt":"2026-12-18T09:14:38Z","conclusion":"success","name":"Step 6 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-18T09:15:15Z","conclusion":"success","name":"Step 7 - Slack Notification","status":"completed"}
+  ],
+  "50040263611": [
+    {"completedAt":"2026-12-17T15:47:37Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "50036425311": [
+    {"completedAt":"2026-12-17T11:01:43Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "49512120318": [
+    {"completedAt":"2026-12-15T09:56:42Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "49507623172": [
+    {"completedAt":"2026-12-15T09:26:21Z","conclusion":"success","name":"Step 1b - Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-12-15T09:32:38Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "49503611577": [
+    {"completedAt":"2026-12-15T09:03:48Z","conclusion":"success","name":"Step 1b - Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-12-15T09:08:49Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "49502656436": [
+    {"completedAt":"2026-12-15T09:08:49Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "49307282338": [
+    {"completedAt":"2026-12-14T14:19:15Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-14T14:19:29Z","conclusion":"success","name":"Step 1b - Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-12-14T14:20:52Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-14T14:21:07Z","conclusion":"success","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:07Z","conclusion":"failure","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:08Z","conclusion":"skipped","name":"Step 4 - Deploy DocConversion (App Service)","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:08Z","conclusion":"skipped","name":"Step 6 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:28Z","conclusion":"success","name":"Step 7 - Slack Notification","status":"completed"}
+  ],
+  "49275473390": [
+    {"completedAt":"2026-12-14T11:35:31Z","conclusion":"success","name":"Step 3 - Deploy Core (DB + containers)","status":"completed"}
+  ],
+  "45390436352": [
+    {"completedAt":"2026-11-24T12:07:23Z","conclusion":"success","name":"Step 1b Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-11-24T12:20:56Z","conclusion":"success","name":"Step 3 Deploy CORE","status":"completed"}
+  ],
+  "45197266396": [
+    {"completedAt":"2026-11-24T09:26:58Z","conclusion":"success","name":"Step 1b Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-11-24T09:41:12Z","conclusion":"success","name":"Step 3 Deploy CORE","status":"completed"}
+  ],
+  "45194635912": [
+    {"completedAt":"2026-11-23T14:28:56Z","conclusion":"success","name":"Step 1 Determine Env and Version","status":"completed"},
+    {"completedAt":"2026-11-23T14:29:05Z","conclusion":"success","name":"Step 1b Deploy-mode gate","status":"completed"},
+    {"completedAt":"2026-11-23T14:29:05Z","conclusion":"skipped","name":"Step 5 Playwright Tests","status":"completed"},
+    {"completedAt":"2026-11-23T14:29:05Z","conclusion":"skipped","name":"Step 3 Deploy CORE","status":"completed"},
+    {"completedAt":"2026-11-23T14:29:05Z","conclusion":"skipped","name":"Step 2 Create VCDM Issue","status":"completed"},
+    {"completedAt":"2026-11-23T14:29:05Z","conclusion":"skipped","name":"Step 5 Slack Notification","status":"completed"}
+  ],
+  "50321253142": [
+    {"completedAt":"2026-12-18T15:06:41Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "50300127798": [
+    {"completedAt":"2026-12-18T13:05:27Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "49763816318": [
+    {"completedAt":"2026-12-16T09:26:29Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-16T09:27:48Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-16T09:28:03Z","conclusion":"success","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-16T09:35:11Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"},
+    {"completedAt":"2026-12-16T09:35:18Z","conclusion":"success","name":"Step 4 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-16T09:35:51Z","conclusion":"success","name":"Step 6 - Slack Notification","status":"completed"}
+  ],
+  "49496431579": [
+    {"completedAt":"2026-12-15T08:27:47Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "49308270894": [],
+  "49307355293": [
+    {"completedAt":"2026-12-14T14:19:28Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-14T14:21:04Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:16Z","conclusion":"failure","name":"Step 3 - Deploy TNA Containers","status":"completed"},
+    {"completedAt":"2026-12-14T14:21:30Z","conclusion":"success","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:17Z","conclusion":"skipped","name":"Step 4 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-14T14:35:35Z","conclusion":"success","name":"Step 6 - Slack Notification","status":"completed"}
+  ],
+  "49272739387": [
+    {"completedAt":"2026-12-14T11:18:54Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "49260600521": [
+    {"completedAt":"2026-12-14T10:02:27Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"2026-12-14T10:03:16Z","conclusion":"success","name":"Step 2 - Determine Image Version","status":"completed"},
+    {"completedAt":"2026-12-14T10:10:03Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"},
+    {"completedAt":"2026-12-14T10:05:03Z","conclusion":"failure","name":"Step 2b - Create VCDM Issue (prod)","status":"completed"},
+    {"completedAt":"2026-12-14T10:10:11Z","conclusion":"success","name":"Step 4 - Playwright Tests","status":"completed"},
+    {"completedAt":"2026-12-14T10:10:10Z","conclusion":"failure","name":"Step 5 - VCDM Post-Deploy & Confluence","status":"completed"},
+    {"completedAt":"2026-12-14T10:10:19Z","conclusion":"success","name":"Step 6 - Slack Notification","status":"completed"}
+  ],
+  "48742847977": [
+    {"completedAt":"2026-12-11T08:21:09Z","conclusion":"success","name":"Step 3 - Deploy TNA Containers","status":"completed"}
+  ],
+  "50759266385": [
+    {"completedAt":"2026-12-21T08:21:46Z","conclusion":"success","name":"Step 1 - Determine Environment","status":"completed"},
+    {"completedAt":"0001-01-01T00:00:00Z","conclusion":"","name":"Step 2 - Determine Image Version","status":"in_progress"}
+  ]
+}

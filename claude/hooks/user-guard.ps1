@@ -240,6 +240,11 @@ if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+merge\b') {
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+pr\s+(review|comment|close|ready)\b') { Ask "gh pr $($Matches[1]) [$short]" }
 if ($cmd -match '(?is)\bgh(?:\.exe)?\s+pr\s+edit\b.*?--(add|remove)-(reviewer|assignee)') { Ask "gh pr edit reviewers or assignees [$short]" }
 if ($cmd -match '(?i)\bgh(?:\.exe)?\s+issue\s+(comment|create|close)\b') { Ask "gh issue $($Matches[1]) [$short]" }
+# Any word may be quoted, a line may continue (` or \), the executable may be called with &, and flags may sit between the words of one command.
+$joined = ($cmd -replace '[`\\]\r?\n', ' ') -replace '["'']', ''
+if ($joined -match '(?i)\bjplan(?:\.exe)?\s[^|;&\r\n]*?(?<![\w.-])release\s[^|;&\r\n]*?(?<![\w.-])accept(?![\w.-])') { Ask "jplan release accept, a non-green test result is let through [$short]" }
+if ($joined -match '(?i)\bgh(?:\.exe)?\s[^|;&\r\n]*?(?<![\w.-])workflow\s[^|;&\r\n]*?(?<![\w.-])run(?![\w.-])') { Ask "gh workflow run [$short]" }
+if ($joined -match '(?i)\bgh(?:\.exe)?\s[^|;&\r\n]*?(?<![\w.-])run\s[^|;&\r\n]*?(?<![\w.-])rerun(?![\w.-])') { Ask "gh run rerun, a deploy run starts again [$short]" }
 
 $ghApi = [regex]::Match($cmd, '(?i)\bgh(?:\.exe)?\s+api\b([^|;&\r\n]*)')
 if ($ghApi.Success) {

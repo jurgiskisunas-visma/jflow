@@ -43,6 +43,35 @@
       "release": "jplan set <key> slot="
     }
   ],
+  "_release": {
+    "_note": "Off until renamed to release. Read by jplan release (the /j-release skill): every repo, workflow, workspace and role name of the release track. A deploy is a CD run whose title gives the environment and the version (runTitle, named groups env and version) and whose job matching deployJob succeeded. Each query file sits beside this profile, takes {roles}, {from}, {to}, {baselineFrom} and returns the columns part (problem, type, role, total), id, window, baseline, example, with totals named requests, serverFailures, errorTraces, otelRequests. deployHow says how the owner starts a deploy by hand; jplan never starts one.",
+    "org": "<GitHub organisation>",
+    "envs": { "candidate": "staging", "target": "production" },
+    "runTitle": "\\b(?P<env>staging|production)\\b\\s+(?P<version>[0-9][0-9.]*)\\s*$",
+    "versionTag": "v{version}",
+    "tests": {
+      "repo": "<repo of the end-to-end tests>",
+      "workflow": "<name of the test workflow>",
+      "title": "<run title of the tests, with {env}, {tests} and {version}>",
+      "log": { "passed": "(\\d+) passed", "failed": "(\\d+) failed", "skipped": "(\\d+) skipped", "retried": "" }
+    },
+    "telemetry": {
+      "login": "<the az login command the owner runs when the token has expired>",
+      "queries": [
+        { "name": "main", "file": "<project>.release.kql", "workspace": { "staging": "<Log Analytics workspace id>", "production": "<Log Analytics workspace id>" } }
+      ],
+      "baselineDays": 7, "ingestLagMin": 3, "minSoakMin": 20,
+      "thresholds": { "newMin": 3, "spikeMin": 10, "spikeFactor": 3, "totalFactor": 2 }
+    },
+    "alerts": { "subscription": { "production": "<Azure subscription id>" }, "alwaysCount": "(?i)smart detector" },
+    "watch": { "ticksMin": [10, 20, 30, 60] },
+    "links": { "dashboard": "<dashboard URL, printed with every verdict that is not ok>" },
+    "apps": {
+      "<app>": { "repo": "<repo>", "cd": ["<name of the CD workflow>"], "deployJob": "^Deploy", "roles": "(?i)<part of the role names of the app>", "tests": "<name of the app in the test run title>",
+        "deployHow": "https://github.com/{org}/{repo}/actions > Run workflow: environment=production, version={version}",
+        "rollbackNote": "<what a rollback leaves behind, for example database migrations>" }
+    }
+  },
   "_watch": {
     "_note": "Daily log watch (cards/watch.md). Rename to watch to switch it on. jplan watch scan runs preflight.run, then each source's run with {from} (UTC midnight, ISO), {out} (the file to write) and {profiles} (this folder) filled in. {out} and {profiles} are paths that may hold a space: write them in single quotes. A source is ok when it exits 0 and {out} holds a JSON array of rows: sig (the signature, stable between builds and requests), day, count, affected, service, title, sample; numbers may be strings, other columns stay in the file. A row with sig *total carries the day's event count: events without a row then show as unattributed. An empty array is never a quiet day: it fails a source that had events before, and a source that never returned a row is named as not scanned. The four day numbers, improve and spike show what jplan uses when they are left out. jplan also reads bad: an unjudged pattern under both of its numbers that is neither recurring nor a spike goes to the worklist's quiet list, which the session does not classify; leave bad out and every unjudged pattern is a row to judge. critical, regressionGraceDays and the other keys are read by the session only.",
     "preflight": { "run": "<command that fails when the sign-in expired>", "fix": "<what to tell the owner, with the exact sign-in command>" },

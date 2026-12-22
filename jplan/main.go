@@ -49,6 +49,19 @@ const usage = `jplan - task ledger
                                                     repo belongs to no task, 1 when not, 3 when it cannot decide
   jplan pr <key>                                    state, checks, merge state and review of every PR in pr=, read from GitHub now;
                                                     exit 0 only when all are open or merged, green and mergeable
+  jplan release candidate [<project>] <app> [version=<v>]
+                                                    release track, no ledger task: tests and telemetry of the version on the
+                                                    candidate environment, commits since production; refuses while a non-green
+                                                    test result has no owner acceptance. jplan release never starts a deploy.
+  jplan release tests|telemetry [<project>] <app> [version=<v>] [at=<time>]
+                                                    one of the two checks alone
+  jplan release accept [<project>] <app> <version> reason="..."
+                                                    the owner lets a non-green test result through; the hook asks the owner
+  jplan release deploy|watch [<project>] <app> [wait]
+                                                    the production deploy run; one post-deploy tick against the baseline
+  jplan release rollback|status [<project>] <app>   the previous production version and how to deploy it; where a release stands
+                                                    exit 0 ok, 2 wait and run again, 1 needs attention; state in <root>/_release/;
+                                                    <project> may be left out when one profile holds the app
   jplan feedback <key|pr-url> [json=1] [html=<path>]
                                                     open review threads, reviews and comments not closed in feedback.md;
                                                     exit 0 only when none are open (the merge gate)
@@ -89,6 +102,7 @@ var (
 	statuses  = []string{"active", "review", "waiting", "todo", "done", "dropped"}
 	types     = []string{"implement", "investigate", "review"}
 	now       = func() time.Time { return time.Now() }
+	sleep     = time.Sleep
 	execCmd   = runCommand
 	stateDir  = defaultStateDir
 	claudeDir = defaultClaudeDir
@@ -182,6 +196,8 @@ func run(args []string, root string, out io.Writer) error {
 		return cmdTier(root, pos, out)
 	case "pr":
 		return cmdPR(root, pos, out)
+	case "release":
+		return cmdRelease(root, pos, kv, out)
 	case "feedback":
 		return cmdFeedback(root, pos, kv, out)
 	case "consumers":
