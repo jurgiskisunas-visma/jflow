@@ -311,6 +311,24 @@ func TestReleaseWatchOfASecondDeployOfTheSameVersionRunsItsOwnTicks(t *testing.T
 	wantRelease(t, out, code, 0, "all 4 ticks are done\n", "verdict: complete\n")
 }
 
+func TestReleaseStatusListsNoTickOfAnEarlierDeployBeforeTheNewDeployHasOne(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry, f.alerts = recorded(t, "telemetry-tna.json", nil), `{"data": [], "total_records": 0}`
+	version := "20261214.084939"
+	f.at("2026-12-14T11:12:00Z")
+	rel(root, "watch", "tna", "version="+version)
+	earlier := time.Now().Add(-time.Hour)
+	os.Chtimes(releaseFile(root, "tna", version, "watch-4.md"), earlier, earlier)
+
+	f.at("2026-12-14T11:20:00Z")
+	rel(root, "deploy", "tna", "version="+version)
+	out, code := rel(root, "status", "tna")
+	wantRelease(t, out, code, 0, "  deploy.md: deployed\n", "next: jplan release watch ato tna wait version="+version+"\n")
+	if strings.Contains(out, "watch-4.md") {
+		t.Fatalf("status lists a tick of run 49260600521 under the deploy of run 49272739387:\n%s", out)
+	}
+}
+
 func TestReleaseWatchOfAPinnedVersionEndsWhenAnotherDeployReplacedIt(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.telemetry = recorded(t, "telemetry-tna.json", nil)

@@ -500,6 +500,26 @@ func tickDeploy(file string) string {
 	return deploy
 }
 
+var runNamed = regexp.MustCompile(`\brun (\d+)`)
+
+// earlierTicks returns the tick files of an earlier deploy: the version folder keeps them when the version is deployed again.
+func earlierTicks(folder string) []string {
+	ticks, _ := filepath.Glob(filepath.Join(folder, "watch-[0-9]*.md"))
+	newest := newestFile(ticks)
+	watched := tickDeploy(newest)
+	deploy := filepath.Join(folder, "deploy.md")
+	if newestFile([]string{newest, deploy}) == deploy && runNamed.FindString(fileLine(deploy, "deploy: ")) != runNamed.FindString(watched) {
+		return ticks
+	}
+	var earlier []string
+	for _, f := range ticks {
+		if tickDeploy(f) != watched {
+			earlier = append(earlier, f)
+		}
+	}
+	return earlier
+}
+
 func (r *release) stepStatus() (int, error) {
 	files, _ := filepath.Glob(filepath.Join(r.root, "_release", r.project, r.app, "*", "*.md"))
 	newest := newestFile(files)
@@ -509,11 +529,9 @@ func (r *release) stepStatus() (int, error) {
 	}
 	folder := filepath.Dir(newest)
 	fmt.Fprintf(r.out, "status: %s/%s %s (%s)\n", r.project, r.app, filepath.Base(folder), folder)
-	ticks, _ := filepath.Glob(filepath.Join(folder, "watch-[0-9]*.md"))
-	watched := tickDeploy(newestFile(ticks))
+	earlier := earlierTicks(folder)
 	for _, f := range files {
-		// The version folder also keeps the ticks of an earlier deploy of that version: only those of the deploy watched last are listed.
-		if filepath.Dir(f) == folder && !(contains(ticks, f) && tickDeploy(f) != watched) {
+		if filepath.Dir(f) == folder && !contains(earlier, f) {
 			fmt.Fprintln(r.out, clip("  "+filepath.Base(f)+": "+noneIfEmpty(fileLine(f, "verdict: ")), maxLine))
 		}
 	}
