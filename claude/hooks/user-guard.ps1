@@ -153,14 +153,20 @@ function Get-PushGate($m, [string]$text, [bool]$isPr, [string]$cwd, [string]$ses
         if (-not $isPr) {
             $globals = $m.Groups[1].Value
             if ($globals -match '--git-dir|--work-tree') { return , @('err', 'a push with --git-dir or --work-tree cannot be checked') }
-            $c = [regex]::Matches($globals, '-C\s+("[^"]*"|''(?:[^'']|'''')*''|\S+)')
-            if ($c.Count -and $null -ne $dir) { $dir = ConvertTo-GatePath $c[$c.Count - 1].Groups[1].Value $dir }
+            # Walk tokens so a -C inside a -c value (-c alias.x="-C D:/y") is not read as the folder.
+            $g = @([regex]::Matches($globals, '(?:[^\s"'']|"[^"]*"|''(?:[^'']|'''')*'')+') | ForEach-Object Value)
+            for ($i = 0; $i -lt $g.Count; $i++) {
+                if ($g[$i] -ceq '-c') { $i++ }
+                elseif ($g[$i] -ceq '-C' -and $i + 1 -lt $g.Count -and $null -ne $dir) { $i++; $dir = ConvertTo-GatePath $g[$i] $dir }
+            }
             $tokens = @([regex]::Matches($m.Groups[2].Value, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value.Trim('"', "'") })
             $positional = @()
             for ($i = 0; $i -lt $tokens.Count; $i++) {
                 $t = $tokens[$i]
                 if ($t -match '^(-o|--push-option|--receive-pack|--exec|--repo)$') { $i++; continue }
-                if ($t -match '^--(all|mirror|tags|branches)$') { $all = $true }
+                # git takes any unambiguous prefix of a long option: --al is --all.
+                $name = ($t -split '=', 2)[0]
+                if ($name -match '^--\w' -and @('--all', '--mirror', '--tags', '--branches').Where({ $_.StartsWith($name) })) { $all = $true }
                 if ($t -notmatch '^-') { $positional += $t }
             }
             foreach ($spec in ($positional | Select-Object -Skip 1)) {
@@ -195,7 +201,11 @@ $pushes = @(foreach ($text in $texts) {
         foreach ($m in $prCreatePattern.Matches($text)) { , @($m, $text, $true) }
     })
 $forced = $cmd -match 'JFLOW_FORCE_PUSH\s*='
-if (-not $pushes.Count -and $blanked -match $broadPush) { Ask "this looks like a push the delta gate cannot read; check it is reviewed [$short]" }
+$strictOutside = $pushPattern.Matches($blanked).Count + $prCreatePattern.Matches($blanked).Count
+if ([regex]::Matches($blanked, $broadPush).Count -gt $strictOutside) { Ask "this looks like a push the delta gate cannot read; check it is reviewed [$short]" }
+$cdOutside = $blanked -match '(?i)(?:^|[;&|({\r\n])\s*(?:cd|chdir|Set-Location|sl|pushd|Push-Location)\b'
+if (@($pushes | Where-Object { $_[1] -ne $cmd }).Count -and $cdOutside) { Ask "push inside a shell string after a folder change, the delta gate cannot tell the folder [$short]" }
+if ($pushes.Count -and $blanked -match '(?i)\b(popd|Pop-Location)\b') { Ask "push with popd or Pop-Location, the delta gate cannot tell the folder [$short]" }
 if ($pushes.Count -and $cmd -match '\bGIT_(DIR|WORK_TREE)\b') { Ask "push with GIT_DIR or GIT_WORK_TREE set, the delta gate cannot check it [$short]" }
 $refusals, $undecided = @(), @()
 foreach ($p in $pushes) {

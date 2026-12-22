@@ -79,6 +79,10 @@ $cases = @(
     @('ask',   'Bash', 'time git push origin feat', '0|never called'),
     @('ask',   'Bash', 'cd ~/x && git push', '0|reviewed'),
     @('ask',   'Bash', 'GIT_DIR=/x/.git git push', '0|reviewed'),
+    @('ask',   'Bash', 'git push origin feat && env X=1 git push', '0|reviewed'),
+    @('ask',   'Bash', 'cd D:/x && bash -c "git push"', '0|reviewed'),
+    @('ask',   'PowerShell', 'pushd D:\x; git push; popd', '0|reviewed'),
+    @('allow', 'Bash', 'git -C "D:/My path" push origin feat', '0|reviewed'),
     @('deny',  'PowerShell', 'if ($x) { git push }', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
     @('deny',  'Bash', 'bash -c "git push origin feat"', '1|jflow delta gate: HEAD abc1234 is not reviewed'),
     @('allow', 'Bash', 'gh api repos/o/r/compare/a...main --jq .ahead_by'),
@@ -157,6 +161,10 @@ $parse = @(
     @('PowerShell', 'Push-Location D:\wt\z; git push', 'dir=D:\wt\z|refs='),
     @('Bash', 'bash -c "git -C D:/q push"', 'dir=D:/q|refs='),
     @('Bash', 'cd ~/x && git push', '(not called)'),
+    @('Bash', 'git push --al origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git push --mir=x origin', 'dir=C:\cwd|refs=|all=1'),
+    @('Bash', 'git -c alias.x="-C D:/y" push origin feat', 'dir=C:\cwd|refs=feat'),
+    @('PowerShell', 'git -C "D:\My path" push', 'dir=D:\My path|refs='),
     @('Bash', 'grep -n "git push" build.ps1', '(not called)')
 )
 $argsFile = Join-Path ([IO.Path]::GetTempPath()) "pushgate-args-$PID.txt"
