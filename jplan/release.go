@@ -500,15 +500,27 @@ func tickDeploy(file string) string {
 	return deploy
 }
 
-var runNamed = regexp.MustCompile(`\brun (\d+)`)
+var runNamed = regexp.MustCompile(`\brun \d+`)
 
-// earlierTicks returns the tick files of an earlier deploy: the version folder keeps them when the version is deployed again.
+// deployKey names the deploy of deploy.md as a tick's first line ends, "since <time> (run <id>)", or only "run <id>" when it reports no deploy.
+func deployKey(file string) string {
+	run := runNamed.FindString(fileLine(file, "deploy: "))
+	at, _, _ := strings.Cut(fileLine(file, "deployed "), " ")
+	if t0, err := time.Parse(time.RFC3339, at); err == nil {
+		return fmt.Sprintf("since %s (%s)", hm(t0), run)
+	}
+	return run
+}
+
+// earlierTicks returns the tick files of an earlier deploy: the version folder keeps them when the version is deployed again, also by a rerun of the same run.
 func earlierTicks(folder string) []string {
 	ticks, _ := filepath.Glob(filepath.Join(folder, "watch-[0-9]*.md"))
 	newest := newestFile(ticks)
 	watched := tickDeploy(newest)
 	deploy := filepath.Join(folder, "deploy.md")
-	if newestFile([]string{newest, deploy}) == deploy && runNamed.FindString(fileLine(deploy, "deploy: ")) != runNamed.FindString(watched) {
+	key := deployKey(deploy)
+	same := key != "" && (strings.HasSuffix(watched, key) || runNamed.FindString(watched) == key)
+	if newestFile([]string{newest, deploy}) == deploy && !same {
 		return ticks
 	}
 	var earlier []string

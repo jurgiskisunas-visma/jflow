@@ -341,6 +341,30 @@ func TestReleaseStatusListsNoTickOfAnEarlierDeployBeforeTheNewDeployHasOne(t *te
 	}
 }
 
+func TestReleaseStatusListsNoTickOfTheSameRunBeforeItsRerunDeployedAgain(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	version := "20261217.144153"
+	f.at("2026-12-18T10:10:00Z")
+	rel(root, "watch", "core")
+	earlier := time.Now().Add(-time.Hour)
+	os.Chtimes(releaseFile(root, "core", version, "watch-4.md"), earlier, earlier)
+
+	f.at("2026-12-21T06:50:00Z")
+	f.rerunAll(50261832263, "2026-12-21T06:45:00Z")
+	f.jobs["50261832263"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-21T06:49:00Z"}}
+	f.edit(50261832263, func(run *ghRun) {
+		run.Status, run.Conclusion, run.UpdatedAt = "completed", "success", "2026-12-21T06:49:30Z"
+	})
+	out, code := rel(root, "deploy", "core", "version="+version)
+	wantRelease(t, out, code, 1, "deployed 2026-12-21T06:49:00Z by job ")
+	out, code = rel(root, "status", "core")
+	wantRelease(t, out, code, 0, "  deploy.md: deployed\n")
+	if strings.Contains(out, "watch-4.md") {
+		t.Fatalf("status lists the tick of the deploy at 09:09 under the rerun's deploy at 06:49:\n%s", out)
+	}
+}
+
 func TestReleaseWatchOfAPinnedVersionEndsWhenAnotherDeployReplacedIt(t *testing.T) {
 	root, f := releaseFixture(t)
 	f.telemetry = recorded(t, "telemetry-tna.json", nil)
