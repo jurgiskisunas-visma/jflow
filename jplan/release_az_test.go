@@ -350,8 +350,8 @@ func TestReleaseWatchOfAPinnedVersionEndsWhenAnotherDeployReplacedIt(t *testing.
 	f.at("2026-12-18T09:22:00Z")
 	out, code := rel(root, "watch", "core", "version="+version)
 	wantRelease(t, out, code, 0, "(run 50261832263), tick 1 of 4 (10 minutes)\n")
-	if query := rendered(t, root, version, "watch-1-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-18T09:18:00Z);") {
-		t.Fatalf("the window ends where the next run on the target started:\n%s", query)
+	if query := rendered(t, root, version, "watch-1-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-18T09:19:00Z);") {
+		t.Fatalf("on the target the window ends at now - ingestLagMin; the replaced check ends the watch:\n%s", query)
 	}
 
 	f.at("2026-12-18T09:40:00Z")
@@ -381,6 +381,20 @@ func TestReleaseWatchWindowStaysOpenWhileALaterRunOnTheTargetHasNotDeployed(t *t
 	alerts := rendered(t, root, version, "watch-2-alerts.kql")
 	if !strings.Contains(query, "let wTo = datetime(2026-12-18T09:27:00Z);") || !strings.Contains(alerts, "fired < datetime(2026-12-18T09:27:00Z)") {
 		t.Fatalf("the version still serves while the later run waits, so its window runs to now:\nquery:\n%s\nalerts:\n%s", query, alerts)
+	}
+}
+
+func TestReleaseWatchReplayWindowEndsWhereTheLiveTickEnded(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	version := "20261217.144153"
+	f.addRun(coreWorkflow, ghRun{DatabaseID: 50800000005, DisplayTitle: "CD ATO Core Container #363 - prod 20261217.102949", Status: "completed", Conclusion: "success",
+		CreatedAt: "2026-12-18T09:12:00Z", UpdatedAt: "2026-12-18T12:01:00Z"}, "")
+	f.jobs["50800000005"] = []ghJob{{Name: "Step 3 - Deploy Core (DB + containers)", Status: "completed", Conclusion: "success", CompletedAt: "2026-12-18T12:00:00Z"}}
+	out, code := rel(root, "watch", "core", "version="+version, "at=2026-12-18T09:30:00Z")
+	wantRelease(t, out, code, 0, "(run 50261832263), tick 2 of 4 (20 minutes)\n")
+	if query := rendered(t, root, version, "watch-replay-backend.kql"); !strings.Contains(query, "let wTo = datetime(2026-12-18T09:27:00Z);") {
+		t.Fatalf("a replay at 09:30 reads the window the live tick read:\n%s", query)
 	}
 }
 
