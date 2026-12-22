@@ -119,6 +119,31 @@ func TestReleaseProductionNowCountsTheDeployOfARunThatIsBeingRerun(t *testing.T)
 	wantRelease(t, out, code, 0, "prod now: 20261217.102949 since 2026-12-17 15:47Z (run 50040263611)\n")
 }
 
+func TestReleaseProductionNowKeepsTheDeployOfAnEarlierAttemptAfterARerunThatDeployedNothing(t *testing.T) {
+	root, f := releaseFixture(t)
+	f.telemetry = recorded(t, "telemetry-tna.json", nil)
+	prodNow := "prod now: 20261217.144153 since 2026-12-18 09:09Z (run 50261832263)\n"
+	f.rerunAll(50261832263, "2026-12-21T06:45:00Z")
+	f.jobs["50261832263"] = []ghJob{{Name: "Step 1 - Determine Environment", Status: "completed", Conclusion: "cancelled"}}
+	f.edit(50261832263, func(run *ghRun) { run.Status, run.Conclusion, run.UpdatedAt = "completed", "cancelled", "2026-12-21T06:46:00Z" })
+	out, code := rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, prodNow)
+	out, code = rel(root, "rollback", "core")
+	wantRelease(t, out, code, 0, "previous: 20261217.102949, deployed 2026-12-17 15:47Z (run 50040263611)")
+	out, code = rel(root, "watch", "core", "version=20261217.144153")
+	wantRelease(t, out, code, 0, "watch: ato/core 20261217.144153 on prod since 2026-12-18 09:09Z (run 50261832263), tick 4 of 4")
+	out, code = rel(root, "deploy", "core", "version=20261217.144153")
+	wantRelease(t, out, code, 1, "run 50261832263 is completed cancelled\n", "verdict: no-deploy\n")
+
+	f.jobs["50261832263 --attempt 2"] = f.jobs["50261832263"]
+	f.jobs["50261832263"] = []ghJob{{Name: "Step 1 - Determine Environment", Status: "in_progress"}}
+	f.edit(50261832263, func(run *ghRun) {
+		run.Status, run.Conclusion, run.Attempt, run.StartedAt, run.UpdatedAt = "in_progress", "", 3, "2026-12-21T06:48:00Z", "2026-12-21T06:48:00Z"
+	})
+	out, code = rel(root, "tests", "core")
+	wantRelease(t, out, code, 0, prodNow)
+}
+
 func TestReleaseNewestDeployMergesTheWorkflowsAndSkipsRunsThatDidNotDeploy(t *testing.T) {
 	root, f := releaseFixture(t)
 	for _, c := range []struct {

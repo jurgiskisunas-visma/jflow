@@ -132,19 +132,23 @@ func (r *release) jobsOf(run ghRun, attempt int) ([]ghJob, error) {
 	return view.Jobs, nil
 }
 
-// deployOf judges a run by its deploy job: a green run can skip it and a red run can have deployed.
+// deployOf returns the deploy a run made in any attempt, judged by its deploy job: a green run can skip it and a red run can have deployed.
+// Without one it gives the newest attempt's outcome, running while the run has not ended.
 func (r *release) deployOf(run ghRun) (deployState, error) {
-	st, err := r.deployIn(run, 0)
-	if err != nil || run.Status == "completed" || st.outcome == "deployed" {
-		return st, err
+	newest, err := r.deployIn(run, 0)
+	if err != nil || newest.outcome == "deployed" {
+		return newest, err
 	}
-	// A rerun of every job lists only the new jobs: until its deploy job ends, the deploy of the attempt before stands.
-	if run.Attempt > 1 {
-		if st, err = r.deployIn(run, run.Attempt-1); err != nil || st.outcome == "deployed" {
+	// A rerun of every job lists only the new jobs: the deploy of an earlier attempt still serves.
+	for attempt := run.Attempt - 1; attempt >= 1; attempt-- {
+		if st, err := r.deployIn(run, attempt); err != nil || st.outcome == "deployed" {
 			return st, err
 		}
 	}
-	return deployState{run: run, outcome: "running"}, nil
+	if run.Status != "completed" {
+		return deployState{run: run, outcome: "running"}, nil
+	}
+	return newest, nil
 }
 
 func (r *release) deployIn(run ghRun, attempt int) (deployState, error) {
@@ -445,10 +449,11 @@ func (r *release) stepTests(pin string) (int, error) {
 	return r.finish(tests.stepResult)
 }
 
+// newestRun judges the run that started last by its newest attempt: a rerun that deployed nothing did not deploy, whatever an earlier attempt did.
 func (r *release) newestRun(dr deployRuns, env, pin string) (*deployState, error) {
 	for _, run := range dr.runs {
 		if run.env == env && (pin == "" || run.version == pin) {
-			st, err := r.deployOf(run)
+			st, err := r.deployIn(run, 0)
 			return &st, err
 		}
 	}
