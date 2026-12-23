@@ -22,7 +22,8 @@ const reviews = (rounds, roles = ['code', 'lens']) => Object.fromEntries(
 const coord = (...kept) => ({ kept, dismissed: [] })
 const fix = (head, notFixed = []) => ({ verifyResult: 'pass', head, notFixed })
 
-async function run(answers) {
+async function run(given) {
+  const answers = { 'mark reviewed': { output: 'ok' }, ...given }
   const calls = []
   const events = []
   const agent = async (prompt, opts) => {
@@ -45,8 +46,8 @@ const later = () => new Promise(resolve => setTimeout(resolve, 20))
 
 const scenarios = {
   'clean in round 1': async () => {
-    const { result, prompt } = await run({ 'jplan tier': tier(), ...reviews([1]), 'coordinate r1': coord() })
-    return result.result === 'clean' && result.rounds === 1 && isDeepStrictEqual(result.nonBlocking, [])
+    const { result, prompt, called } = await run({ 'jplan tier': tier(), ...reviews([1]), 'coordinate r1': coord() })
+    return result.result === 'clean' && result.rounds === 1 && isDeepStrictEqual(result.nonBlocking, []) && called('mark reviewed')
       && result.consumers === tier().consumers && prompt('coordinate r1').includes('consumers.md')
   },
   'a fix round that changes nothing stops': async () => {

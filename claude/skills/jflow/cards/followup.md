@@ -7,7 +7,7 @@ Runs every time something happens on an open PR of the task: a check finishes, a
    - PR_BUG: goes to the loop as an item.
    - FLAKY or INFRA: rerun once and record it as a `gate-failure` event.
    - MASTER_BUG: never fixed on this branch. Draft a separate fix for the owner.
-3. **Loop.** Run the Workflow `jflow-followup` with `{key, taskDir, worktree, input}`. `input` is the owner's message, if one woke you. Without the Workflow tool, do its steps by hand in the same order: collect, triage, fix, verify, light review, push, draft replies.
+3. **Loop.** Run the Workflow `jflow-followup` with `{key, taskDir, worktree, input}`. `input` is the owner's message, if one woke you. Without the Workflow tool, do its steps by hand in the same order: collect, triage, fix, verify, delta review (`jplan delta`, its reviewers, `jplan delta ... done`), push, draft replies. A fix in another repo of the task gets its own delta review there before its push.
 4. **It stops with `ask`.** Ask the owner every question in one round, each with your recommendation. Record each answer in `decisions.md` and run the loop again.
 5. **It stops with an error.** Report it and stop: a failed verify, review findings still open after the last round, or a push that did not land.
 6. **Replies.** Show the drafts as one list and post them in one batch, on the owner's yes:

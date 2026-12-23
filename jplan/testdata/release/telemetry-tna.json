@@ -1,0 +1,10 @@
+[
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "sample message three", "id": "Microsoft.Data.SqlClient.SqlException at Visma.TransactionAnalysis.WebApp.Controllers.Integration.Heartbeats.HealthChecks.HeartbeatAzureDatabase+<>c__DisplayClass4_0+<<CheckAsync>b__0>d.MoveNext", "part": "problem", "window": "1"},
+  {"TableName": "PrimaryResult", "baseline": "89174", "example": "", "id": "ca-ato-tna-web-stage", "part": "role", "window": "20404"},
+  {"TableName": "PrimaryResult", "baseline": "8581", "example": "", "id": "ca-ato-tna-job-stage", "part": "role", "window": "505"},
+  {"TableName": "PrimaryResult", "baseline": "97755", "example": "", "id": "requests", "part": "total", "window": "20909"},
+  {"TableName": "PrimaryResult", "baseline": "2", "example": "", "id": "serverFailures", "part": "total", "window": "1"},
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "", "id": "errorTraces", "part": "total", "window": "0"},
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "", "id": "otelRequests", "part": "total", "window": "0"},
+  {"TableName": "PrimaryResult", "baseline": "0", "example": "", "id": "Microsoft.Data.SqlClient.SqlException", "part": "type", "window": "1"}
+]

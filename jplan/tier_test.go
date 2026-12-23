@@ -47,9 +47,9 @@ func TestTierIsLightForASmallChangeWithoutAPlanClassAndTestsDoNotCount(t *testin
 	commitFile(t, wt, "main.go", lines(10))
 	head := commitFile(t, wt, "src/__tests__/big.ts", lines(400))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "light", "medium", "code,lens")
+	wantTier(t, got, "light", "medium", "code,sceptic,lens")
 	want := "tier: light\nreasons: 10 non-test lines changed, 410 in total; no plan class\neffort: medium\n" +
-		"code=code-review -> evidence/review-" + head[:7] + "/code.md\nlens=j-peer-review lens -> evidence/review-" + head[:7] + "/lens.md\n"
+		"code=code-review -> evidence/review-" + head[:7] + "/code.md\nsceptic=sceptic brief -> evidence/review-" + head[:7] + "/sceptic.md\nlens=j-peer-review lens -> evidence/review-" + head[:7] + "/lens.md\n"
 	if out != want {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -75,15 +75,18 @@ func TestTierIsStandardForAHundredLinesOrANormalPlan(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "main.go", lines(100))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,lean,lens")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
 	if !strings.Contains(out, "lean=ponytail:ponytail-review -> ") || strings.Contains(out, "testCoverage=") {
 		t.Fatalf("output:\n%s", out)
+	}
+	if strings.Contains(out, noAgent) {
+		t.Fatalf("a role without an agent is listed:\n%s", out)
 	}
 	root, wt = repoFixture(t, nil)
 	writePlan(t, root, "# Plan\n\nClass: normal\n")
 	commitFile(t, wt, "main.go", lines(3))
 	_, got = tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,lean,lens")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
 }
 
 func TestTierIsFullWithMaxEffortForAHardPlan(t *testing.T) {
@@ -92,7 +95,7 @@ func TestTierIsFullWithMaxEffortForAHardPlan(t *testing.T) {
 	writePlan(t, root, "# Plan\n\nClass: hard (touches the hooks)\n")
 	commitFile(t, wt, "main.go", lines(3))
 	_, got := tierOf(t, root)
-	wantTier(t, got, "full", "max", "code,lean,lens,security,project-architecture,project-code,project-security")
+	wantTier(t, got, "full", "max", "code,sceptic,lean,lens,security,project-architecture,project-code,project-security")
 }
 
 func TestTierIsFullWithMaxEffortForASensitivePathInCode(t *testing.T) {
@@ -100,7 +103,7 @@ func TestTierIsFullWithMaxEffortForASensitivePathInCode(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "src/Auth/Login.cs", lines(2))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "full", "max", "code,lean,lens,security,project-architecture,project-code,project-security")
+	wantTier(t, got, "full", "max", "code,sceptic,lean,lens,security,project-architecture,project-code,project-security")
 	if !strings.Contains(out, "sensitive path in code: src/Auth/Login.cs") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -111,7 +114,7 @@ func TestTierIsFullWithHighEffortForMoreThanSixHundredLines(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "main.go", lines(601))
 	_, got := tierOf(t, root)
-	wantTier(t, got, "full", "high", "code,lean,lens,security,project-architecture,project-code,project-security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,security,project-architecture,project-code,project-security")
 }
 
 func TestTierUsesProfileReviewersOnlyAtFull(t *testing.T) {
@@ -137,7 +140,7 @@ func TestTierSkipsAProfileReviewerThatIsAGenericOne(t *testing.T) {
 	writePlan(t, root, "# Plan\n\nClass: hard\n")
 	commitFile(t, wt, "main.go", lines(3))
 	_, got := tierOf(t, root)
-	wantTier(t, got, "full", "max", "code,lean,lens,security")
+	wantTier(t, got, "full", "max", "code,sceptic,lean,lens,security")
 }
 
 func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
@@ -145,7 +148,7 @@ func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "infra/secrets.bicep", lines(5))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,lean,lens,security")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens,security")
 	if !strings.Contains(out, "security=security-review -> ") || !strings.Contains(out, "(D2)") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -153,7 +156,7 @@ func TestTierAddsSecurityForASmallSensitiveConfigChange(t *testing.T) {
 	tierProfile(t, root)
 	commitFile(t, wt, "infra/secrets.bicep", lines(6))
 	_, got = tierOf(t, root)
-	wantTier(t, got, "standard", "high", "code,lean,lens")
+	wantTier(t, got, "standard", "high", "code,sceptic,lean,lens")
 }
 
 func TestReviewFloorInThePlanRaisesTheTier(t *testing.T) {
@@ -162,7 +165,7 @@ func TestReviewFloorInThePlanRaisesTheTier(t *testing.T) {
 	writePlan(t, root, "# Plan\n\nClass: simple\n\n## Decisions\n\n- **Review floor:** full\n")
 	commitFile(t, wt, "main.go", lines(3))
 	out, got := tierOf(t, root)
-	wantTier(t, got, "full", "high", "code,lean,lens,security,project-architecture,project-code,project-security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,security,project-architecture,project-code,project-security")
 	if !strings.Contains(out, "plan sets Review floor: full") {
 		t.Fatalf("output:\n%s", out)
 	}
@@ -181,10 +184,10 @@ func TestSetRefusesATierBelowTheComputedOneUnlessForcedAndRaisesFreely(t *testin
 	}
 	pp(t, root, "set", "a", "tier=full")
 	got, _ := find(root, "a")
-	wantTier(t, got, "full", "high", "code,lean,lens,security,project-architecture,project-code,project-security")
+	wantTier(t, got, "full", "high", "code,sceptic,lean,lens,security,project-architecture,project-code,project-security")
 	pp(t, root, "set", "a", "tier=light", "force=one-line rename")
 	got, _ = find(root, "a")
-	wantTier(t, got, "light", "medium", "code,lens")
+	wantTier(t, got, "light", "medium", "code,sceptic,lens")
 	if got.s("force") != "" || strings.Join(overrides(t, root), "|") != "one-line rename" {
 		t.Fatalf("force is an override event, not a field: %+v", got.m)
 	}

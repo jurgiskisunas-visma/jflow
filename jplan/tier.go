@@ -16,7 +16,7 @@ const projectRole = "project-"
 var (
 	tiers            = []string{"light", "standard", "full"}
 	configExts       = []string{".json", ".yml", ".yaml", ".bicep", ".config", ".xml", ".tf", ".ini", ".env.example"}
-	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens"}
+	defaultReviewers = map[string]string{"code": "code-review", "security": "security-review", "lean": "ponytail:ponytail-review", "lens": "j-peer-review lens", "sceptic": "sceptic brief"}
 	classLine        = regexp.MustCompile(`(?i)Class:\W*(simple|normal|hard)\b`)
 	floorLine        = regexp.MustCompile(`(?mi)^\W*Review floor:\W*(light|standard|full)\b`)
 )
@@ -82,9 +82,9 @@ func effortFor(tier string, max bool) string {
 
 // rolesFor runs the general reviewers at every tier and adds the profile's own as project-<role> at full only.
 func rolesFor(tier string, p profile, security bool) []string {
-	roles := []string{"code", "lens"}
+	roles := []string{"code", "sceptic", "lens"}
 	if tier != "light" {
-		roles = []string{"code", "lean", "lens"}
+		roles = []string{"code", "sceptic", "lean", "lens"}
 	}
 	if tier == "full" || security {
 		roles = append(roles, "security")
@@ -96,13 +96,7 @@ func rolesFor(tier string, p profile, security bool) []string {
 			}
 		}
 	}
-	var kept []string
-	for _, role := range roles {
-		if agentFor(p, role) != "" {
-			kept = append(kept, role)
-		}
-	}
-	return kept
+	return staffed(p, roles)
 }
 
 func hasAgent(p profile, roles []string, agent string) bool {
@@ -115,11 +109,17 @@ func hasAgent(p profile, roles []string, agent string) bool {
 }
 
 func agentFor(p profile, role string) string {
+	a := defaultReviewers[role]
 	if name, ok := strings.CutPrefix(role, projectRole); ok {
-		return p.Reviewers[name]
+		a = p.Reviewers[name]
 	}
-	return defaultReviewers[role]
+	if a == "" {
+		return noAgent
+	}
+	return a
 }
+
+const noAgent = "(none in profile)"
 
 func computeTier(t task, wt string, p profile) (tierResult, error) {
 	base, err := baseRef(wt)
@@ -130,6 +130,15 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	if err != nil {
 		return tierResult{}, err
 	}
+	class, floor := planClass(t.dir)
+	classText := "no plan class"
+	if class != "" {
+		classText = "plan class " + class
+	}
+	return classify(numstat, class, floor, classText, p), nil
+}
+
+func classify(numstat, class, floor, classText string, p profile) tierResult {
 	total, nonTest := 0, 0
 	var codeHits, configHits []string
 	for _, line := range strings.Split(strings.TrimSpace(numstat), "\n") {
@@ -154,11 +163,6 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 			}
 		}
 	}
-	class, floor := planClass(t.dir)
-	classText := "no plan class"
-	if class != "" {
-		classText = "plan class " + class
-	}
 	r := tierResult{tier: "standard", reasons: []string{fmt.Sprintf("%d non-test lines changed, %d in total", nonTest, total), classText}}
 	for _, h := range codeHits {
 		r.reasons = append(r.reasons, "sensitive path in code: "+h)
@@ -182,7 +186,7 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	}
 	r.effort = effortFor(r.tier, class == "hard" || len(codeHits) > 0)
 	r.roles = rolesFor(r.tier, p, security)
-	return r, nil
+	return r
 }
 
 func cmdTier(root string, pos []string, out io.Writer) error {
@@ -233,7 +237,7 @@ func setTier(root string, t task, kv map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.m["reviewers"] = rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security"))
+	t.m["reviewers"] = staffed(p, rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security")))
 	t.m["reviewEffort"] = effortFor(v, t.s("reviewEffort") == "max")
 	return nil
 }
