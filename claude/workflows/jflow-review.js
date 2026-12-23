@@ -190,8 +190,8 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
       `In ${worktree}: run \`jplan delta ${key} done review=full head=${head}\` (if jplan is not on PATH: $HOME/.claude/bin/jplan, jplan.exe on Windows) and report its output. If it refused, put its message in error.`,
       { label: 'mark reviewed', model: 'haiku', effort: 'low', schema: { type: 'object', properties: { output: { type: 'string' }, error: { type: 'string' } }, required: ['output'] } },
     )
-    if (!marked || marked.error) return outcome({ error: `clean, but jplan delta done review=full refused: ${(marked && marked.error) || 'no answer'}`, open: [], missing, stop: true })
-    return outcome({ open: [], missing, result: 'clean' })
+    if (!marked || marked.error) return outcome({ error: `clean, but jplan delta done review=full refused: ${(marked && marked.error) || 'no answer'}`, missing, stop: true })
+    return outcome({ missing, result: 'clean' })
   }
   if (round === MAX_ROUNDS) break
 

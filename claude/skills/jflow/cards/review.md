@@ -13,6 +13,5 @@
 **Fix loop.** At most three rounds: the implementer fixes, `jplan verify`, re-review only the changed parts. From round 2 only `must` findings block; kept `should` findings are listed as not blocking for the evidence gate. A fix round that changes nothing stops, with the implementer's reasons, for the human. A finding is raised once. In a batch, a finding fixed in one unit is grepped for in the siblings and fixed there in the same round. Still open after round three: stop and hand the list to the human. A clean end runs `jplan delta <key> done review=full head=<sha the last round read>`, which records the worktree HEAD as reviewed for the push hook.
 
 **After review.** Any later commit, in the worktree or another repo of the task, is a delta: `jplan delta <key> [dir]`, its reviewers (sceptic and code always, more as it says), fix and re-review at most twice, `jplan delta <key> [dir] done`, then push.
->>>>>>> origin/main
 
 Kept findings are events: `jplan event <key> review-finding "<what> Generator: <step>"`.

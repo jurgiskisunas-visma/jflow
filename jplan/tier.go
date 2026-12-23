@@ -237,7 +237,7 @@ func setTier(root string, t task, kv map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.m["reviewers"] = staffed(p, rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security")))
+	t.m["reviewers"] = rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security"))
 	t.m["reviewEffort"] = effortFor(v, t.s("reviewEffort") == "max")
 	return nil
 }
