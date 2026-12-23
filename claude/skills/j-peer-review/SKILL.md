@@ -38,6 +38,7 @@ git -C <repo> worktree add --detach <repo>/.claude/worktrees/pr-<N> origin/pr/<N
 
    The diff under review is `git -C <worktree> diff origin/<base>...HEAD`. The worktree is for reading: no build, no `npm ci`, no services, no edits. No local clone: review from `gh pr diff` and say in `review.md` that surrounding code was not read.
 7. `jplan set <key> head=<short sha> tier=<tier> status=active`.
+8. Logs, when the PR claims to fix production behaviour and the profile has `telemetry`: read them as the **Logs** paragraph of `jflow` `cards/plan.md` says, into `evidence/telemetry.md`. In a batch, ask about the login once. Pass the file to the reviewers.
 
 ## 3. Tier
 

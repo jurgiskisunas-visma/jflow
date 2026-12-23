@@ -97,11 +97,11 @@ Every refusal says what is missing and names its override, `force="reason"`. An 
 
 | Tier | When | Reviewers | `/code-review` |
 |---|---|---|---|
-| light | under 100 changed lines, no sensitive path, simple plan | code, lens | `medium` |
-| standard | everything else | code, test coverage, feature flag, lean, lens | `high` |
-| full | hard plan, sensitive code, or over 600 lines | every reviewer the profile names, lean, lens | `high`; `max` for hard plans or sensitive code |
+| light | under 100 changed lines, no sensitive path, simple plan | code, sceptic, lens | `medium` |
+| standard | everything else | code, sceptic, lean, lens | `high` |
+| full | hard plan, sensitive code, or over 600 lines | code, sceptic, lean, lens, security, and every reviewer the profile names | `high`; `max` for hard plans or sensitive code |
 
-A one-line change to a config value on a sensitive path stays standard, with the security reviewer added. Test files do not count towards the size. Every reviewer of a round starts at once.
+A one-line change to a config value on a sensitive path stays standard, with the security reviewer added. Test files do not count towards the size. The profile's own reviewers run at full tier only, beside the general ones. Every reviewer of a round starts at once; at full tier, `/code-review` starts after the others return.
 
 ## Profiles: one pipeline, any project
 
@@ -127,7 +127,7 @@ Everything project-specific lives in one JSON file per project, `<planning root>
 | Preset | For | What it brings |
 |---|---|---|
 | **starter** (`sets/core/profiles/_template.json`) | any repository | check blocks for Node, .NET, Go and Python, general reviewers, one local validation slot |
-| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure, the daily log watch over Application Insights, the release track for core, tna, Recon and taxation |
+| **ato** (`-PluginSets ato`) | Visma Advisory Tools: core, Recon, taxation, tna | nine specialised reviewers at full tier, production logs in planning, Jira Cloud TAC, validation slots, Confluence lookup, flag-removal procedure, the daily log watch over Application Insights, the release track for core, tna, Recon and taxation |
 | **eaccounting** (`-PluginSets eaccounting`) | Visma eAccounting | PR guidelines checked line by line, Spiris design system, local-app slots |
 
 No profile yet? On the first `/jflow` in a new project, the flow copies the starter, fills in what the repo tells it (build and test commands from its README, CLAUDE.md, package or solution files), and asks you once for the rest. A project's tooling stays in that project: ATO's reviewers never review your side project.

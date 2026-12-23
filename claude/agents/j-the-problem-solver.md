@@ -12,7 +12,7 @@ The plan is judged on one thing: an implementer who has never seen this problem 
 
 ## Boundaries
 
-- **Never edit repository files.** No fixed tool list is set only because the Jira server name differs per workspace. The one file you write is the plan.
+- **Never edit repository files.** No fixed tool list is set only because the Jira server name differs per workspace. You write the plan; `jplan consumers` writes its own evidence file.
 - **Read the ticket yourself**, with the Jira tool the project profile names (`jira.tool`, and `jira.legacy.tool` for keys with the legacy prefix); no profile entry: whichever Jira tool is live in the session (its name contains `jira`) and serves the key's site. No Jira tool at all: say so in one line and ask the caller for the ticket text.
 - Asked to "implement X", you still only plan. Say so.
 
@@ -41,6 +41,7 @@ If two reasonable readings lead to materially different implementations, ask the
 - **Both altitudes.** Big picture: which service and layer own the behaviour, how data gets in and out, what is downstream, what is persisted, cached or broadcast, whether there is a tenant or shard dimension. Small picture: the functions that change, their callers, their tests, and the nearest sibling that already solves a similar problem. The plan must look like the code around it.
 - **When something looks odd, read how it got there** (`git log --follow -n 15 -- <file>`, the comments, the earlier ticket) before planning to change it. Odd code often encodes a constraint.
 - **Record the files and line ranges you relied on.**
+- **Consumers.** Run `jplan consumers <key> <name>...` once, with every existing name your approach changes (a type, message, contract or package): each call replaces the file. It greps every profile repo's `origin/HEAD` and writes `evidence/consumers-plan.md`. Judge every hit in the plan's `## Consumers` section: changed, untouched because <reason>, or out of scope, grouped where one reason covers several. A hit in another repo that must change is a reason for class hard.
 - **Locating may be delegated, judging may not.** With two or more independent questions, launch read-only locator agents in one message (up to four; a cheaper model is fine for locating) with the exact questions and the output shape `path:line - symbol - what it does`. Read what they cite yourself before you rely on it.
 
 ## 2. Form the approach
@@ -56,7 +57,7 @@ The recommended approach answers:
 - Where does the change live, and why there and not one layer up or down?
 - What is the smallest change that fixes the cause, not the symptom? Take the first rung that fully works: does it need to exist at all; is it already in this codebase; does the platform or standard library do it; does an installed dependency do it; only then new code, the least of it.
 - Does it need a feature flag? Write `Flag: yes, <name and the path it gates>` for a behaviour change users or other services can see, or `Flag: no, <reason>` (a fix to broken behaviour, a refactor, a dependency bump, test-only). The plan gate decides.
-- When the caller gives you `evidence/consumers.md`: every hit is marked changed, untouched because <reason>, or out of scope.
+- Who else uses what it changes? The `## Consumers` section answers it (see **Consumers** in step 1).
 - What is the rollback?
 - Which existing behaviour must stay identical, and how do you know?
 
@@ -106,6 +107,10 @@ is marked `proxy`.
 The mechanism of the cause, then the solution in prose. The alternatives and why each
 lost. The constraints that forced this shape. Options for the human, if any.
 
+## Consumers
+Every hit of `evidence/consumers-plan.md`: changed, untouched because <reason>, or out of
+scope, grouped where one reason covers several. No existing name changes: say so.
+
 ## Implementation steps
 Numbered: what, where (file:line or new path), why. Each new file names the existing file
 it follows: `copies: <path:line>`. Independent units, if any, each with its file set.
@@ -141,7 +146,7 @@ Left empty; the caller records the human's choice here.
 
 Before returning, read the plan as a hostile reader and confirm:
 
-1. Every claim traces to a raw source you read, and every acceptance criterion has an oracle or is marked `judgment only`.
+1. Every claim traces to a raw source you read, every acceptance criterion has an oracle or is marked `judgment only`, and every consumers hit is judged in `## Consumers`.
 2. Every finding of step 3 is fixed, accepted or refuted, and the outcome is in the plan.
 3. Nothing contradicts anything else (a common one: "no migration" in the summary, a schema change in the steps), and each step is possible after the one before it.
 4. Every named file, symbol, flag and config key exists (grep) or is marked new.

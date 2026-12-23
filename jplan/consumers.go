@@ -19,6 +19,7 @@ const (
 
 var (
 	hunkHeader   = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	consumerName = regexp.MustCompile(`^[@A-Za-z_$][\w$@./-]*$`)
 	packageName  = regexp.MustCompile(`^\s*"name"\s*:\s*"([^"]+)"`)
 	declarations = []struct {
 		exts []string
@@ -127,11 +128,12 @@ func declaredNames(lines []diffLine) []string {
 	return names
 }
 
+// cmdConsumers searches the given names, or without names those the branch changed or removed.
 func cmdConsumers(root string, pos []string, out io.Writer) error {
-	if len(pos) != 1 {
-		return errors.New("usage: jplan consumers <key>")
+	if len(pos) == 0 {
+		return errors.New("usage: jplan consumers <key> [name...]")
 	}
-	t, wt, err := taskWorktree(root, pos[0])
+	t, err := find(root, pos[0])
 	if err != nil {
 		return err
 	}
@@ -142,13 +144,56 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 	if p.Root == "" || len(p.Repos) == 0 {
 		return fmt.Errorf("%s needs \"root\" and \"repos\" to search for consumers", p.path)
 	}
+	var b strings.Builder
+	file, names := "consumers-plan.md", pos[1:]
+	skip := func(string, string) bool { return false }
+	if len(names) > maxNames {
+		return fmt.Errorf("%d names; give at most %d", len(names), maxNames)
+	}
+	if len(names) > 0 {
+		for _, n := range names {
+			if !consumerName.MatchString(n) {
+				return fmt.Errorf("name %q: give a type, member or package name", n)
+			}
+		}
+		fmt.Fprintf(&b, "# Consumers of %s, names given by the planner\n\nSearched with git grep -w on each profile repo's origin/HEAD, not fetched.\n\n", taskKey(t))
+	} else {
+		file = "consumers.md"
+		if names, skip, err = branchNames(root, t, &b); err != nil {
+			return err
+		}
+	}
+	summary, repos := searchConsumers(p, names, skip, &b)
+	if len(names) == 0 {
+		b.WriteString("\nNo declared names on removed or changed lines.\n")
+	}
+	if err := os.MkdirAll(filepath.Join(t.dir, "evidence"), 0o755); err != nil {
+		return err
+	}
+	file = filepath.Join(t.dir, "evidence", file)
+	if err := os.WriteFile(file, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	for _, s := range summary {
+		fmt.Fprintln(out, s)
+	}
+	fmt.Fprintf(out, "%d names, %d with consumers in %d repos; wrote %s\n", len(names), len(summary), repos, file)
+	return nil
+}
+
+// branchNames writes the diff-mode header and returns the names declared on removed or changed lines of the branch.
+func branchNames(root string, t task, b *strings.Builder) ([]string, func(repo, file string) bool, error) {
+	_, wt, err := taskWorktree(root, taskKey(t))
+	if err != nil {
+		return nil, nil, err
+	}
 	lines, err := branchDiff(wt)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	head, err := headSHA(wt)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	own := worktreeRepo(wt)
 	changed := map[string]bool{}
@@ -156,29 +201,30 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 		changed[l.file] = true
 	}
 	names := declaredNames(lines)
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Consumers of %s at %s\n\nNames declared on removed or changed lines of BASE...HEAD, searched with git grep -w on each profile repo's origin/HEAD, not fetched.\n\n", taskKey(t), short(head))
+	fmt.Fprintf(b, "# Consumers of %s at %s\n\nNames declared on removed or changed lines of BASE...HEAD, searched with git grep -w on each profile repo's origin/HEAD, not fetched.\n\n", taskKey(t), short(head))
+	skip := func(repo, file string) bool { return strings.EqualFold(filepath.Base(repo), own) && changed[file] }
+	return names, skip, nil
+}
+
+// searchConsumers greps each name on origin/HEAD of every profile repo into b; it returns one line per name with hits and the repos searched.
+func searchConsumers(p profile, names []string, skip func(repo, file string) bool, b *strings.Builder) ([]string, int) {
 	type repo struct{ name, dir string }
 	var repos []repo
 	for _, r := range p.Repos {
 		dir := filepath.Join(p.Root, r)
 		if _, err := os.Stat(dir); err != nil {
-			fmt.Fprintf(&b, "- %s: folder missing, skipped\n", r)
+			fmt.Fprintf(b, "- %s: folder missing, skipped\n", r)
 			continue
 		}
 		info, err := gitOut(dir, "log", "-1", "--format=%H %cI", "origin/HEAD")
 		f := strings.Fields(info)
 		if err != nil || len(f) != 2 {
-			fmt.Fprintf(&b, "- %s: no origin/HEAD, skipped\n", r)
+			fmt.Fprintf(b, "- %s: no origin/HEAD, skipped\n", r)
 			continue
 		}
-		fmt.Fprintf(&b, "- %s: origin/HEAD %s, committed %s\n", r, short(f[0]), f[1])
+		fmt.Fprintf(b, "- %s: origin/HEAD %s, committed %s\n", r, short(f[0]), f[1])
 		repos = append(repos, repo{r, dir})
 	}
-	if len(names) == 0 {
-		b.WriteString("\nNo declared names on removed or changed lines.\n")
-	}
-	used := 0
 	var summary []string
 	for _, name := range names {
 		var hits []string
@@ -187,7 +233,7 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 			found, _ := gitOut(r.dir, "grep", "-F", "-w", "-l", "-e", name, "origin/HEAD")
 			for _, f := range strings.Split(strings.TrimSpace(found), "\n") {
 				f = strings.TrimPrefix(f, "origin/HEAD:")
-				if f == "" || (strings.EqualFold(filepath.Base(r.name), own) && changed[f]) {
+				if f == "" || skip(r.name, f) {
 					continue
 				}
 				if len(hits) == maxConsumers {
@@ -197,31 +243,19 @@ func cmdConsumers(root string, pos []string, out io.Writer) error {
 				hits = append(hits, r.name+": "+f)
 			}
 		}
-		fmt.Fprintf(&b, "\n## %s\n\n", name)
+		fmt.Fprintf(b, "\n## %s\n\n", name)
 		if len(hits) == 0 {
 			b.WriteString("(none)\n")
 		}
 		for _, h := range hits {
-			fmt.Fprintf(&b, "- %s\n", h)
+			fmt.Fprintf(b, "- %s\n", h)
 		}
 		if more {
-			fmt.Fprintf(&b, "- (more than %d files, not listed)\n", maxConsumers)
+			fmt.Fprintf(b, "- (more than %d files, not listed)\n", maxConsumers)
 		}
 		if len(hits) > 0 {
-			used++
 			summary = append(summary, fmt.Sprintf("%s: %d files", name, len(hits)))
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(t.dir, "evidence"), 0o755); err != nil {
-		return err
-	}
-	file := filepath.Join(t.dir, "evidence", "consumers.md")
-	if err := os.WriteFile(file, []byte(b.String()), 0o644); err != nil {
-		return err
-	}
-	for _, s := range summary {
-		fmt.Fprintln(out, s)
-	}
-	fmt.Fprintf(out, "%d names, %d with consumers in %d repos; wrote %s\n", len(names), used, len(repos), file)
-	return nil
+	return summary, len(repos)
 }

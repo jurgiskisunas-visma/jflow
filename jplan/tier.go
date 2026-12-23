@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const projectRole = "project-"
+
 var (
 	tiers            = []string{"light", "standard", "full"}
 	configExts       = []string{".json", ".yml", ".yaml", ".bicep", ".config", ".xml", ".tf", ".ini", ".env.example"}
@@ -78,32 +80,43 @@ func effortFor(tier string, max bool) string {
 	return "high"
 }
 
+// rolesFor runs the general reviewers at every tier and adds the profile's own as project-<role> at full only.
 func rolesFor(tier string, p profile, security bool) []string {
 	roles := []string{"code", "sceptic", "lens"}
 	if tier != "light" {
-		roles = []string{"code", "sceptic", "testCoverage", "featureFlag", "lean", "lens"}
+		roles = []string{"code", "sceptic", "lean", "lens"}
+	}
+	if tier == "full" || security {
+		roles = append(roles, "security")
 	}
 	if tier == "full" {
 		for _, role := range sortedKeys(p.Reviewers) {
-			if !strings.HasPrefix(role, "_") && !contains(roles, role) {
-				roles = append(roles, role)
+			if !strings.HasPrefix(role, "_") && !hasAgent(p, roles, p.Reviewers[role]) {
+				roles = append(roles, projectRole+role)
 			}
 		}
 	}
-	if security && !contains(roles, "security") {
-		roles = append(roles, "security")
+	return staffed(p, roles)
+}
+
+func hasAgent(p profile, roles []string, agent string) bool {
+	for _, role := range roles {
+		if agentFor(p, role) == agent {
+			return true
+		}
 	}
-	return roles
+	return false
 }
 
 func agentFor(p profile, role string) string {
-	if a := p.Reviewers[role]; a != "" {
-		return a
+	a := defaultReviewers[role]
+	if name, ok := strings.CutPrefix(role, projectRole); ok {
+		a = p.Reviewers[name]
 	}
-	if a := defaultReviewers[role]; a != "" {
-		return a
+	if a == "" {
+		return noAgent
 	}
-	return noAgent
+	return a
 }
 
 const noAgent = "(none in profile)"
@@ -122,13 +135,7 @@ func computeTier(t task, wt string, p profile) (tierResult, error) {
 	if class != "" {
 		classText = "plan class " + class
 	}
-	r := classify(numstat, class, floor, classText, p)
-	// A role no agent can run has no report, and a review round without it is never clean: name it instead.
-	if idle := without(r.roles, staffed(p, r.roles)...); len(idle) > 0 {
-		r.roles = staffed(p, r.roles)
-		r.reasons = append(r.reasons, "no agent in the profile for "+strings.Join(idle, ", ")+": skipped")
-	}
-	return r, nil
+	return classify(numstat, class, floor, classText, p), nil
 }
 
 func classify(numstat, class, floor, classText string, p profile) tierResult {
@@ -230,7 +237,7 @@ func setTier(root string, t task, kv map[string]string) error {
 	if err != nil {
 		return err
 	}
-	t.m["reviewers"] = staffed(p, rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security")))
+	t.m["reviewers"] = rolesFor(v, p, cur != "full" && contains(stringList(t.m["reviewers"]), "security"))
 	t.m["reviewEffort"] = effortFor(v, t.s("reviewEffort") == "max")
 	return nil
 }

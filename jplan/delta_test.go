@@ -36,7 +36,7 @@ func TestDeltaGateRefusesAnUnreviewedHeadUntilEveryReportAndVerifyExist(t *testi
 		t.Fatalf("unreviewed head: exit %d", code)
 	}
 	out := pp(t, root, "delta", "a")
-	for _, want := range []string{"files: main.go\n", "tier: light\n", "code=my-code -> evidence/delta-" + head[:7] + "/code.md\n", "sceptic=sceptic brief -> evidence/delta-" + head[:7] + "/sceptic.md\n", "lens=j-peer-review lens -> "} {
+	for _, want := range []string{"files: main.go\n", "tier: light\n", "code=code-review -> evidence/delta-" + head[:7] + "/code.md\n", "sceptic=sceptic brief -> evidence/delta-" + head[:7] + "/sceptic.md\n", "lens=j-peer-review lens -> "} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
